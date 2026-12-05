@@ -34,9 +34,19 @@ class TokenOut(BaseModel):
 
 @router.post("/login")
 async def login(body: LoginRequest, request: Request) -> TokenOut:
+    throttle = request.app.state.login_throttle
+    client = request.client.host if request.client else "unknown"
+    if wait := throttle.retry_after(body.email, client):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many failed sign-in attempts; try again later",
+            headers={"Retry-After": str(wait)},
+        )
     found = await get_user_by_email(pool(request), body.email)
     if found is None or not verify_password(body.password, found[1]):
+        throttle.failed(body.email, client)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid email or password")
+    throttle.succeeded(body.email)
     token, ttl = issue_token(request.app.state.settings, found[0])
     return TokenOut(access_token=token, expires_in=ttl, user=UserOut.of(found[0]))
 

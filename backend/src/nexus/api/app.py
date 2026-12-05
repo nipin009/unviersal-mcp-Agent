@@ -31,6 +31,7 @@ from nexus.observability.logging import configure_logging, get_logger
 from nexus.observability.tracing import configure_tracing, shutdown_tracing
 from nexus.runtime import Runtime, open_document_library, open_memory_store, open_runtime
 from nexus.security.auth import ensure_admin
+from nexus.security.hardening import LoginThrottle, production_problems, security_headers
 
 log = get_logger(__name__)
 
@@ -104,7 +105,11 @@ def create_app(
         stack.push_async_callback(runs.shutdown)
         app.state.runtime, app.state.runs = rt, runs
 
+    if problems := production_problems(settings):
+        raise RuntimeError("unsafe production settings:\n- " + "\n- ".join(problems))
     app = FastAPI(title="Nexus", version=__version__, lifespan=lifespan)
+    app.state.login_throttle = LoginThrottle()
+    app.middleware("http")(security_headers)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

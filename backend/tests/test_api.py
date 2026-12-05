@@ -309,3 +309,15 @@ async def test_runs_are_recorded_and_metrics_scoped(test_settings: Settings) -> 
         theirs = (await client.get("/metrics/overview?days=1", headers=other)).json()
         assert theirs["scope"] == "mine" and theirs["totals"]["runs"] == 0  # non-admins: own only
         assert theirs["failures"] == [] and theirs["servers"] == []
+
+
+async def test_login_throttled_and_security_headers(test_settings: Settings) -> None:
+    async with running_app(test_settings, []) as (client, _):
+        r = await client.get("/health")
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["X-Frame-Options"] == "DENY"
+        for _ in range(8):
+            r = await client.post("/auth/login", json={"email": ADMIN[0], "password": "wrong"})
+            assert r.status_code == 401
+        r = await client.post("/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})
+        assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0  # even the right one

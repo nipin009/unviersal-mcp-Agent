@@ -28,7 +28,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from nexus.config import Settings
-from nexus.runtime import Runtime, open_runtime
+from nexus.db.pool import create_pool
+from nexus.documents.library import DocumentLibrary
+from nexus.runtime import Runtime, open_document_library, open_runtime
 
 Check = Callable[["Outcome", "Truth"], Awaitable[list[str]]]  # returns failure reasons
 
@@ -105,6 +107,27 @@ async def _check_note(o: Outcome, t: Truth) -> list[str]:
     return [f"note lacks {s}={n}" for s, n in t.db["statuses"].items() if str(n) not in body]
 
 
+async def _check_pdf(o: Outcome, t: Truth) -> list[str]:
+    errs = _has(o.answer, "60")
+    if not any(x.startswith("documents__") for x in o.tools):
+        errs.append("did not use the documents tools")
+    return errs
+
+
+async def _check_web(o: Outcome, t: Truth) -> list[str]:
+    errs = _has(o.answer, "python.org")
+    if not any(x.startswith("web-search__") for x in o.tools):
+        errs.append("did not use web search")
+    return errs
+
+
+async def _check_docs(o: Outcome, t: Truth) -> list[str]:
+    errs = _has(o.answer, "APIRouter", "include_router")
+    if not any(x.startswith("context7__") for x in o.tools):
+        errs.append("did not use Context7")
+    return errs
+
+
 async def _check_browser(o: Outcome, t: Truth) -> list[str]:
     errs = _has(o.answer, "iana.org")
     if not any(x.startswith("playwright__") for x in o.tools):
@@ -146,6 +169,28 @@ TASKS = [
         "'Order status counts'.",
         _check_note,
         ["postgres", "nexus-core", "multi-step"],
+    ),
+    Task(
+        "pdf_lookup",
+        "In my uploaded Orion Labs handbook, what is the daily meal allowance when travelling "
+        "in North America?",
+        _check_pdf,
+        ["documents"],
+    ),
+    Task(
+        "web_lookup",
+        "Search the web for the official website of the Python Software Foundation and give me "
+        "its URL.",
+        _check_web,
+        ["web-search", "network"],
+    ),
+    Task(
+        "library_docs",
+        "Using the up-to-date library documentation tool, find out how to split a FastAPI app "
+        "into several files with routers. Name the class and the method used to add it to the "
+        "app.",
+        _check_docs,
+        ["context7", "network"],
     ),
     Task(
         "browser_link",
@@ -192,7 +237,7 @@ def _reset_side_effects(settings: Settings) -> None:
 
 async def run_task(rt: Runtime, task: Task) -> Outcome:
     thread: RunnableConfig = {
-        "configurable": {"thread_id": f"eval-{uuid.uuid4()}"},
+        "configurable": {"thread_id": str(uuid.uuid4())},
         "recursion_limit": 200,
     }
     started = time.perf_counter()
@@ -236,7 +281,12 @@ async def run_evals(
     tasks = [t for t in TASKS if not only or t.name in only]
     truth = Truth(settings, ground_truth(settings), settings.workspace_dir)
     results = []
-    async with open_runtime(settings, checkpointer=InMemorySaver()) as rt:
+    pool = create_pool(settings.database_url)
+    await pool.open()
+    documents = open_document_library(pool, settings)
+    if documents is not None and any("documents" in t.tags for t in tasks):
+        await _load_eval_documents(documents)
+    async with open_runtime(settings, checkpointer=InMemorySaver(), documents=documents) as rt:
         for task in tasks:
             for i in range(repeat):
                 _reset_side_effects(settings)
@@ -261,4 +311,26 @@ async def run_evals(
                     }
                 )
     _reset_side_effects(settings)
+    await _drop_eval_documents(pool)
+    await pool.close()
     return results
+
+
+EVAL_PDF = Path(__file__).resolve().parents[3] / "frontend/e2e/fixtures/orion-handbook.pdf"
+
+
+async def _load_eval_documents(documents: DocumentLibrary) -> None:
+    """The local operator's (user_id NULL) copy of the handbook, not attached to a thread."""
+    await _drop_eval_documents(documents.pool)
+    doc = await documents.create(None, None, "eval-orion-handbook.pdf", EVAL_PDF.read_bytes())
+    await documents.drain()
+    ready = await documents.get(None, doc.id)
+    if ready is None or ready.status != "ready":
+        raise RuntimeError(f"eval document failed: {ready and ready.error}")
+
+
+async def _drop_eval_documents(pool: Any) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "DELETE FROM documents WHERE user_id IS NULL AND filename LIKE 'eval-%%'"
+        )
