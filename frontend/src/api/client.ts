@@ -1,12 +1,4 @@
-import type {
-  ApprovalDecision,
-  RunEvent,
-  ServerStatus,
-  Thread,
-  ThreadDetail,
-  ToolInfo,
-  User,
-} from "./types";
+import type { ApprovalDecision, MemoryItem, RunEvent, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -118,6 +110,10 @@ export const api = {
   servers: () => request<ServerStatus[]>("GET", "/servers"),
   tools: () => request<ToolInfo[]>("GET", "/tools"),
   restartServer: (name: string) => request<ServerStatus>("POST", `/servers/${name}/restart`),
+  memories: () => request<MemoryItem[]>("GET", "/memories"),
+  addMemory: (text: string) => request<MemoryItem>("POST", "/memories", { text, kind: "fact" }),
+  editMemory: (id: string, text: string) => request<MemoryItem>("PATCH", `/memories/${id}`, { text }),
+  deleteMemory: (id: string) => request<void>("DELETE", `/memories/${id}`),
   oauthStart: (name: string) => request<{ authorize_url: string }>("POST", `/servers/${name}/oauth/start`),
   oauthDisconnect: (name: string) => request<ServerStatus>("DELETE", `/servers/${name}/oauth`),
 };

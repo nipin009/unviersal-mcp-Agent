@@ -78,6 +78,15 @@ export interface ServerStatus {
   oauth: OAuthGrantInfo | null;
 }
 
+export interface MemoryItem {
+  id: string;
+  text: string;
+  kind: "fact" | "preference" | "instruction";
+  created_at: string;
+  updated_at: string;
+  source_thread: string | null;
+}
+
 export interface OAuthGrantInfo {
   owner_user_id: string | null;
   scopes: string[];

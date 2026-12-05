@@ -27,16 +27,21 @@ def parse_dt(value: str, default_tz: ZoneInfo) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=default_tz)
 
 
-def now_in(timezone: str) -> dict[str, str]:
+def now_in(timezone: str, compare_to: str | None = None) -> dict[str, str]:
     z = tz(timezone)
     now = datetime.now(z)
-    return {
+    out = {
         "timezone": timezone,
         "iso": now.isoformat(timespec="seconds"),
         "date": now.date().isoformat(),
         "weekday": now.strftime("%A"),
         "utc_offset": now.strftime("%z"),
     }
+    if compare_to:
+        other = now.astimezone(tz(compare_to))
+        out[f"time_in_{compare_to}"] = other.isoformat(timespec="seconds")
+        out["difference"] = _difference(timezone, now, compare_to, other)
+    return out
 
 
 def convert(value: str, from_tz: str, to_tz: str) -> dict[str, str]:
@@ -47,7 +52,17 @@ def convert(value: str, from_tz: str, to_tz: str) -> dict[str, str]:
         "output": out.isoformat(timespec="minutes"),
         "to_timezone": to_tz,
         "weekday": out.strftime("%A"),
+        # Precomputed so callers (small LLMs especially) never do offset arithmetic.
+        "difference": _difference(to_tz, out, from_tz, dt),
     }
+
+
+def _difference(a_name: str, a: datetime, b_name: str, b: datetime) -> str:
+    delta = ((a.utcoffset() or timedelta()) - (b.utcoffset() or timedelta())).total_seconds() / 3600
+    if delta == 0:
+        return f"{a_name} and {b_name} are on the same time"
+    hours = f"{abs(delta):g} hour{'s' if abs(delta) != 1 else ''}"
+    return f"{a_name} is {hours} {'ahead of' if delta > 0 else 'behind'} {b_name}"
 
 
 @dataclass(frozen=True)

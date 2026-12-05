@@ -1,7 +1,13 @@
 """The Nexus agent graph (LangGraph).
 
-    START → agent ──tool calls──► tools ──► agent … ──no tool calls──► END
-                  └─step limit──► limit ──► END
+    START → prepare → agent ──tool calls──► tools ──► agent …
+                        │ └─step limit──► limit ──► END
+                        └─no tool calls─► [nudge → agent] [reflect → agent | END] END
+
+`prepare` runs once per user turn: recalls long-term memories and, for multi-step requests,
+makes a short plan. `agent` sees a token-budgeted window of the conversation (older turns are
+summarized). `nudge` handles "I'll do X" replies without a tool call; `reflect` checks a
+tool-using answer for completeness and can send the agent back once.
 
 `tools` consults the policy engine; calls that need human approval pause the graph with
 `interrupt()` *before anything executes* (on resume the node re-runs from the top, so no side
@@ -34,17 +40,21 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, interrupt
 
+from nexus.agent.context import ContextWindow, Prepared, current_turn, note
+from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflect
 from nexus.agent.prompts import build_system_prompt
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
 from nexus.mcp.hub import MCPHub, ToolNotFoundError, ToolSpec, result_to_text
+from nexus.memory.store import MemoryStore
 from nexus.observability.logging import get_logger
-from nexus.security.policy import Approval, Decision, PolicyEngine
+from nexus.security.policy import Approval, Decision, PolicyEngine, Risk
 
 log = get_logger(__name__)
 
 MAX_IDENTICAL_CALLS = 2
 MAX_NUDGES = 2
+MAX_REFLECTIONS = 1
 # "Let me check the tables…" with no tool call: the model announced work but stopped.
 _INTENT = re.compile(
     r"\b(i'?ll|i will|let me|let's|i am going to|i'm going to|next,? i)\b[^.?!]{0,80}?"
@@ -67,6 +77,11 @@ class AgentState(TypedDict):
     session_approvals: NotRequired[list[str]]  # tools the user approved for this thread
     discovered_tools: NotRequired[list[str]]  # found via find_tools during the current turn
     nudges: NotRequired[int]  # continuation nudges used in the current turn
+    reflections: NotRequired[int]  # self-checks used in the current turn
+    plan: NotRequired[str | None]  # plan for the current turn
+    memories: NotRequired[list[str]]  # long-term memories recalled for the current turn
+    summary: NotRequired[str | None]  # running summary of messages[:summary_upto]
+    summary_upto: NotRequired[int]
 
 
 class ApprovalResponse(TypedDict, total=False):
@@ -80,6 +95,10 @@ class AgentConfig:
     max_steps: int = 15
     timezone: str = "UTC"
     tool_result_max_chars: int = 30_000
+    planner: PlannerMode = "off"
+    reflect: bool = False
+    context_budget_tokens: int = 0  # 0 = send the whole conversation
+    recall_k: int = 5
 
 
 @dataclass
@@ -89,13 +108,6 @@ class _Planned:
     decision: Decision | None
     error: str | None = None
     meta: bool = False  # handled by the agent itself (find_tools), not an MCP server
-
-
-def _current_turn(messages: list[AnyMessage]) -> list[AnyMessage]:
-    for i in range(len(messages) - 1, -1, -1):
-        if isinstance(messages[i], HumanMessage):
-            return messages[i:]
-    return messages
 
 
 def announces_unfinished_work(message: AIMessage) -> bool:
@@ -133,41 +145,84 @@ def build_agent(
     checkpointer: Checkpointer = None,
     audit: AuditSink | None = None,
     selector: ToolSelector | None = None,
+    memory: MemoryStore | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     cfg = config or AgentConfig()
+    window = ContextWindow(model, cfg.context_budget_tokens) if cfg.context_budget_tokens else None
+
+    def usable_specs(config: RunnableConfig) -> list[ToolSpec]:
+        # Read live, so servers added at runtime are usable; hide accounts of other users.
+        user_id = config.get("configurable", {}).get("user_id")
+        return [s for s in hub.list_tools() if hub.can_use(s.server, user_id)]
+
+    async def visible_tools(
+        state: AgentState, config: RunnableConfig
+    ) -> tuple[list[ToolSpec], bool]:
+        specs = usable_specs(config)
+        if selector is None or not selector.active(specs):
+            return specs, False
+        turn = current_turn(state["messages"])
+        used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
+        keep = used | set(state.get("discovered_tools", []))
+        chosen = await selector.select(
+            specs, _turn_query(turn), keep, hub.server_descriptions(), hub.core_tools()
+        )
+        return chosen, True
 
     # ------------------------------------------------------------------ nodes
+    async def prepare(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        """Once per user turn: recall memories, maybe plan. Never fails the run."""
+        request = str(current_turn(state["messages"])[0].content) if state["messages"] else ""
+        out: dict[str, Any] = {"plan": None, "memories": [], "reflections": 0}
+        if memory is not None and request:
+            try:
+                user_id = config.get("configurable", {}).get("user_id")
+                found = await memory.recall(user_id, request, k=cfg.recall_k)
+                out["memories"] = [m.text for m in found]
+            except Exception as exc:
+                log.warning("memory_recall_failed", error=str(exc)[:200])
+        if cfg.planner == "always" or (cfg.planner == "auto" and looks_multistep(request)):
+            try:
+                specs, _ = await visible_tools(state, config)
+                names = [f"{s.qualified_name}: {s.description[:80]}" for s in specs]
+                out["plan"] = await make_plan(model, request, names)
+                log.info("plan_made", steps=(out["plan"] or "").count("\n") + 1)
+            except Exception as exc:
+                log.warning("planner_failed", error=str(exc)[:200])
+        return out
+
     async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         steps = state.get("steps", 0)
-        user_id = config.get("configurable", {}).get("user_id")
-        # Read live, so servers added at runtime are usable; hide accounts of other users.
-        specs = [s for s in hub.list_tools() if hub.can_use(s.server, user_id)]
-        partial = selector is not None and selector.active(specs)
+        specs, partial = await visible_tools(state, config)
+        tool_defs = [to_llm_tool(s) for s in specs]
         if partial:
-            assert selector is not None
-            turn = _current_turn(state["messages"])
-            used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
-            keep = used | set(state.get("discovered_tools", []))
-            chosen = await selector.select(
-                specs, _turn_query(turn), keep, hub.server_descriptions(), hub.core_tools()
-            )
-            tool_defs = [to_llm_tool(s) for s in chosen] + [find_tools_definition()]
-        else:
-            tool_defs = [to_llm_tool(s) for s in specs]
+            tool_defs.append(find_tools_definition())
         llm = model.bind_tools(tool_defs) if tool_defs else model
-        system = SystemMessage(
-            build_system_prompt(cfg.timezone, hub.server_instructions(), partial_tools=partial)
+        prepared = (
+            await window.prepare(dict(state))
+            if window
+            else Prepared(state["messages"], state.get("summary"), {})
         )
-        messages: list[AnyMessage] = [system, *state["messages"]]
+        system = SystemMessage(
+            build_system_prompt(
+                cfg.timezone,
+                hub.server_instructions(),
+                partial_tools=partial,
+                memories=state.get("memories") or [],
+                plan=state.get("plan"),
+                summary=prepared.summary,
+            )
+        )
+        messages: list[AnyMessage] = [system, *prepared.messages]
         if steps >= cfg.max_steps - 1:
             messages.append(
-                HumanMessage(
+                note(
                     "[system] Step budget almost exhausted. Do not call more tools; answer now "
                     "with what you have and say what remains undone."
                 )
             )
         response = await llm.ainvoke(messages, config)
-        return {"messages": [response], "steps": steps + 1}
+        return {"messages": [response], "steps": steps + 1, **prepared.updates}
 
     async def tools(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         configurable = config.get("configurable", {})
@@ -177,7 +232,7 @@ def build_agent(
 
         # Count identical calls earlier in this turn (excluding the current AI message).
         seen: dict[str, int] = {}
-        for m in _current_turn(state["messages"][:-1]):
+        for m in current_turn(state["messages"][:-1]):
             if isinstance(m, AIMessage):
                 for c in m.tool_calls:
                     k = _call_key(c["name"], c["args"])
@@ -212,6 +267,21 @@ def build_agent(
                 )
             else:
                 planned.append(_Planned(call, spec, decision))
+
+        # A write issued in the same step as reads usually depends on their results, which the
+        # model hasn't seen yet (it then writes placeholders). Hold the write back.
+        def is_read(p: _Planned) -> bool:
+            return p.decision is not None and p.decision.risk == Risk.READ
+
+        reads = [p for p in planned if p.spec and not p.error and is_read(p)]
+        if reads:
+            for p in planned:
+                if p.spec and not p.error and not is_read(p):
+                    p.error = (
+                        "Not executed: this action was requested in the same step as "
+                        f"{', '.join(r.call['name'] for r in reads)}. Wait for those results, "
+                        "then call it again with arguments based on them."
+                    )
 
         def needs_human(p: _Planned) -> bool:
             if p.error or p.decision is None or not p.decision.needs_approval:
@@ -367,30 +437,64 @@ def build_agent(
         return {"messages": [*skipped, final]}
 
     async def nudge(state: AgentState) -> dict[str, Any]:
-        return {"messages": [HumanMessage(NUDGE)], "nudges": state.get("nudges", 0) + 1}
+        return {"messages": [note(NUDGE)], "nudges": state.get("nudges", 0) + 1}
+
+    async def check(state: AgentState) -> dict[str, Any]:
+        """Reflection: is the answer complete? If not, send the agent back once."""
+        used = state.get("reflections", 0) + 1
+        try:
+            verdict = await reflect(model, current_turn(state["messages"]))
+        except Exception as exc:
+            log.warning("reflect_failed", error=str(exc)[:200])
+            return {"reflections": used}
+        log.info("reflected", complete=verdict.complete)
+        if verdict.complete or not verdict.missing.strip():
+            return {"reflections": used}
+        return {
+            "reflections": used,
+            "messages": [
+                note(
+                    "[system] A review of your answer found this gap: "
+                    f"{verdict.missing.strip()[:500]}\nIf it is real, continue working (call tools "
+                    "if needed) and then give the complete final answer. If the answer was "
+                    "already complete, repeat it briefly."
+                )
+            ],
+        }
 
     # ------------------------------------------------------------------ edges
-    def route(state: AgentState) -> Literal["tools", "limit", "nudge", "__end__"]:
+    def route(state: AgentState) -> Literal["tools", "limit", "nudge", "reflect", "__end__"]:
         last = state["messages"][-1]
+        steps = state.get("steps", 0)
         if isinstance(last, AIMessage) and last.tool_calls:
-            return "limit" if state.get("steps", 0) >= cfg.max_steps else "tools"
-        if (
-            isinstance(last, AIMessage)
-            and state.get("nudges", 0) < MAX_NUDGES
-            and state.get("steps", 0) < cfg.max_steps - 1
-            and announces_unfinished_work(last)
-        ):
+            return "limit" if steps >= cfg.max_steps else "tools"
+        if not isinstance(last, AIMessage) or steps >= cfg.max_steps - 1:
+            return "__end__"
+        if state.get("nudges", 0) < MAX_NUDGES and announces_unfinished_work(last):
             return "nudge"
+        if (
+            cfg.reflect
+            and state.get("reflections", 0) < MAX_REFLECTIONS
+            and any(isinstance(m, ToolMessage) for m in current_turn(state["messages"]))
+        ):
+            return "reflect"
         return "__end__"
 
+    def after_reflect(state: AgentState) -> Literal["agent", "__end__"]:
+        return "agent" if isinstance(state["messages"][-1], HumanMessage) else "__end__"
+
     graph = StateGraph(AgentState)
+    graph.add_node("prepare", prepare)
     graph.add_node("agent", agent)
     graph.add_node("tools", tools)
     graph.add_node("limit", limit)
     graph.add_node("nudge", nudge)
-    graph.add_edge(START, "agent")
+    graph.add_node("reflect", check)
+    graph.add_edge(START, "prepare")
+    graph.add_edge("prepare", "agent")
     graph.add_conditional_edges("agent", route)
     graph.add_edge("tools", "agent")
     graph.add_edge("limit", END)
     graph.add_edge("nudge", "agent")
+    graph.add_conditional_edges("reflect", after_reflect)
     return graph.compile(checkpointer=checkpointer, name="nexus")

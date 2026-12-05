@@ -1,4 +1,4 @@
-import { ArrowUp, Server } from "lucide-react";
+import { ArrowUp, Brain, Server } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import type { ToolInfo } from "../api/types";
 import { useThread } from "../hooks/useThread";
@@ -18,12 +18,14 @@ export function ChatView({
   title,
   tools,
   onOpenServers,
+  onOpenMemory,
   onRunFinished,
 }: {
   threadId: string;
   title: string;
   tools: Map<string, ToolInfo>;
   onOpenServers: () => void;
+  onOpenMemory: () => void;
   onRunFinished: () => void;
 }) {
   const { view, send, answer } = useThread(threadId, onRunFinished);
@@ -52,9 +54,14 @@ export function ChatView({
     >
       <header className="flex items-center justify-between border-b border-zinc-200 bg-white/80 px-4 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/80">
         <h1 className="truncate text-sm font-medium">{title}</h1>
-        <Button variant="ghost" onClick={onOpenServers}>
-          <Server size={15} /> Servers
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" onClick={onOpenMemory}>
+            <Brain size={15} /> Memory
+          </Button>
+          <Button variant="ghost" onClick={onOpenServers}>
+            <Server size={15} /> Servers
+          </Button>
+        </div>
       </header>
 
       <div className="flex-1 overflow-y-auto">

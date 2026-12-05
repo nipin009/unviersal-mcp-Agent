@@ -3,6 +3,7 @@ import { api } from "./api/client";
 import type { Thread, ToolInfo } from "./api/types";
 import { ChatView } from "./components/ChatView";
 import { LoginPage } from "./components/LoginPage";
+import { MemoryPanel } from "./components/MemoryPanel";
 import { ServersPanel } from "./components/ServersPanel";
 import { Sidebar } from "./components/Sidebar";
 import { Spinner } from "./components/ui";
@@ -25,6 +26,7 @@ function Workspace() {
   const [activeId, setActiveId] = useState<string | null>(() => location.hash.slice(1) || null);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [showServers, setShowServers] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
 
   const loadThreads = useCallback(() => api.threads().then(setThreads), []);
   const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
@@ -79,6 +81,7 @@ function Workspace() {
           title={active.title}
           tools={toolMap}
           onOpenServers={() => setShowServers(true)}
+          onOpenMemory={() => setShowMemory(true)}
           onRunFinished={loadThreads}
         />
       ) : (
@@ -89,6 +92,7 @@ function Workspace() {
           </button>
         </div>
       )}
+      {showMemory && <MemoryPanel onClose={() => setShowMemory(false)} />}
       {showServers && (
         <ServersPanel tools={tools} isAdmin={user.is_admin} onClose={() => setShowServers(false)} onChanged={loadTools} />
       )}

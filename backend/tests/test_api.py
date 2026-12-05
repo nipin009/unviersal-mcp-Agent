@@ -13,10 +13,12 @@ import psycopg
 import pytest
 from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage
+from langgraph.store.memory import InMemoryStore
 from nexus.api.app import create_app
 from nexus.config import Settings, get_settings
 from nexus.runtime import Runtime, open_runtime
 from pydantic import SecretStr
+from test_intelligence import WordEmbeddings
 
 pytestmark = pytest.mark.integration
 
@@ -36,6 +38,7 @@ def test_settings() -> Settings:
             "database_url": test_dsn,
             "admin_email": ADMIN[0],
             "admin_password": SecretStr(ADMIN[1]),
+            "memory_enabled": False,  # the test factory supplies an in-memory store
             "jwt_secret": SecretStr("x" * 48),
         }
     )
@@ -50,6 +53,7 @@ def factory_for(model: ScriptedModel, hub: FakeHub) -> Callable[..., Any]:
             audit=kwargs["audit"],
             hub=hub,  # type: ignore[arg-type]
             chat_model=model,
+            store=InMemoryStore(index={"dims": 9, "embed": WordEmbeddings(), "fields": ["text"]}),
         ) as rt:
             yield rt
 
@@ -226,3 +230,36 @@ async def test_oauth_routes_guarded(test_settings: Settings) -> None:
         )
         assert (await client.post("/servers/nope/oauth/start", headers=admin)).status_code == 404
         assert (await client.post("/servers/demo/oauth/start")).status_code == 401
+
+
+async def test_memory_api_is_private(test_settings: Settings) -> None:
+    async with running_app(test_settings, []) as (client, _):
+        admin = await login(client)
+        r = await client.post(
+            "/memories", json={"text": "User likes tea.", "kind": "preference"}, headers=admin
+        )
+        assert r.status_code == 201
+        mid = r.json()["id"]
+        assert [m["text"] for m in (await client.get("/memories", headers=admin)).json()] == [
+            "User likes tea."
+        ]
+        r = await client.patch(
+            f"/memories/{mid}", json={"text": "User likes green tea."}, headers=admin
+        )
+        assert r.json()["text"] == "User likes green tea."
+        # Another user can neither see nor delete it.
+        from nexus.db.pool import create_pool
+        from nexus.security.auth import create_user
+
+        email = f"m{uuid.uuid4().hex[:8]}@test.local"
+        pool = create_pool(test_settings.database_url)
+        await pool.open()
+        await create_user(pool, email, "another long password")
+        await pool.close()
+        eve = await login(client, email, "another long password")
+        assert (await client.get("/memories", headers=eve)).json() == []
+        assert (await client.delete(f"/memories/{mid}", headers=eve)).status_code == 404
+        assert (await client.delete(f"/memories/{mid}", headers=admin)).status_code == 204
+        assert (
+            await client.post("/memories", json={"text": "x", "kind": "bogus"}, headers=admin)
+        ).status_code == 422

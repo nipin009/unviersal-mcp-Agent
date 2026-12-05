@@ -6,6 +6,8 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
+from nexus.agent.context import is_note
+
 TOOL_CONTENT_PREVIEW = 4000
 
 
@@ -27,7 +29,7 @@ def message_text(content: Any) -> str:
 def serialize_message(m: BaseMessage) -> dict[str, Any] | None:
     if isinstance(m, HumanMessage):
         text = message_text(m.content)
-        if text.startswith("[system]"):  # internal nudges are not shown
+        if is_note(m):  # internal notes to the model are not shown
             return None
         return {"id": m.id, "role": "user", "content": text}
     if isinstance(m, AIMessage):

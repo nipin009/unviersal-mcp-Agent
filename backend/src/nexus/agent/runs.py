@@ -13,7 +13,7 @@ Event types (each a dict with "type"):
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
@@ -34,8 +34,15 @@ class RunConflictError(RuntimeError):
 
 
 class RunManager:
-    def __init__(self, agent: Any, hub: MCPHub, policy: PolicyEngine) -> None:
+    def __init__(
+        self,
+        agent: Any,
+        hub: MCPHub,
+        policy: PolicyEngine,
+        on_complete: Callable[[str | None, str], None] | None = None,
+    ) -> None:
         self.agent = agent
+        self.on_complete = on_complete  # (user_id, thread_id) after a completed run
         self.hub = hub
         self.policy = policy
         self._active: dict[str, asyncio.Task[None]] = {}
@@ -111,6 +118,8 @@ class RunManager:
         finally:
             emit({"type": "done", "status": status})
             queue.put_nowait(None)
+            if status == "completed" and self.on_complete is not None:
+                self.on_complete(user_id, thread_id)
 
     def _translate(self, messages: list[Any]) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []

@@ -22,6 +22,7 @@ servers:
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"]
+    core_tools: [read_text_file, write_file, create_directory, list_directory]
 
   # --------------------------------------------------------------- free / no key
   web-search:
@@ -84,6 +85,11 @@ servers:
     env:
       DATABASE_URI: ${NEXUS_MCP_DATABASE_URL:-postgresql://nexus_readonly:nexus_readonly@localhost:5433/nexus}
     connect_timeout_s: 120   # first run downloads the package
+    core_tools: [execute_sql, list_objects]
+    # DBA tools (index tuning, workload stats, health) distract a personal assistant; remove
+    # these lines to enable them.
+    exclude_tools: [analyze_workload_indexes, analyze_query_indexes, analyze_db_health,
+                    get_top_queries]
 
   context7:
     description: Up-to-date, version-specific documentation and code examples for libraries and frameworks.

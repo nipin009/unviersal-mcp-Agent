@@ -298,3 +298,19 @@ START → load_context (memories, user profile, selected tools)
 - Tests: 64 total. New ones cover the full connect flow against a mock provider (DCR, PKCE check, iss/state/error rejection), and a real HTTP MCP server requiring bearer tokens (connect, owner scoping, refresh + persist, revoked → needs_auth). The encrypted store test uses a different key to check unreadable grants are ignored.
 - Setup guide: `docs/connect-accounts.md`.
 - **Outstanding:** a live round-trip for each provider (needs the user's sign-in, plus a Google OAuth client / Slack app). Then the real-operation checks: inbox summary, draft + send with approval, find a slot + create an event, Drive search, a Notion page, a Slack post.
+
+**Phase 6 (done, 2026-12-05):**
+- **Long-term memory** (`memory/`): LangGraph `AsyncPostgresStore` with a pgvector index (nomic-embed-text with its task prefixes), namespaced per user.
+  - Recall: at the start of each turn (`prepare` node), memories go into the system prompt. Small collections (≤40) are included whole: measured cosine scores of 0.40–0.60 couldn't separate relevant from irrelevant short facts, so a score threshold doesn't work. Larger collections get every preference/instruction plus the top-k facts.
+  - Writing: after each completed turn, a background `MemoryWriter` runs. A regex gate skips impersonal turns; the LLM returns structured add/update/delete operations, guided by examples; secrets are filtered; it may only update or delete ids it was shown; no-op updates and duplicates are dropped.
+  - Live on qwen3:8b: stores name, diet and units; updates a manager change; deletes on "forget"; refuses a VPN password; recalls them in a new conversation.
+  - API `/memories` (list/add/edit/delete, private per user) and a Memory panel in the UI.
+- **Rolling summarization** (`agent/context.py`): a token budget per call (`NEXUS_CONTEXT_BUDGET_TOKENS`, default 6000). Older turns are summarized incrementally at user-turn boundaries (tool calls never split from their results); the summary is checkpointed. An oversized single turn has its older tool outputs truncated (as copies). Full history is kept for the UI. Verified live: after the first turn was summarized, the model answered a question about it from the summary without re-querying.
+- **Planner and reflection** (`agent/planning.py`): optional `prepare`-node plan and a `reflect` node (max 1 send-back). Both are **off by default**: across `nexus eval` runs on qwen3:8b, the planner fixed nothing and made `status_note` fail in all 3 runs with it on (it once planned an unrelated DBA workflow); reflection showed no measurable gain and adds 10–40 s per tool-using answer. Re-evaluate with a hosted model.
+- **Reliability fixes found by the evals:**
+  - Internal notes (nudges, step budget, reflection) are marked messages, not `[system]` text: they no longer restart the "turn" (which had broken duplicate detection and tool retrieval), and users can't forge them.
+  - Write-after-read guard: a write requested in the same step as reads is held back with an explanation, because it would use results the model hasn't seen. It had saved notes with placeholder content.
+  - Postgres: `execute_sql` is a core tool; four DBA tools are excluded (they dominated retrieval and derailed the model). Filesystem core tools include `create_directory` / `write_file`.
+  - `time_now(compare_to=…)` and `time_convert` return a precomputed "X is N hours ahead of Y". The model still sometimes does its own offset arithmetic wrongly, a known 8B limitation.
+- **Evals**: `nexus eval [--planner …] [--reflect] [--only …] [--json …]` runs 6 real-stack tasks (SQL analytics, multi-step SQL→file, SQL→note, time zones, browser) with ground truth from the DB and side-effect checks; results include tool traces. Current default config: 5–6/6 on qwen3:8b (~3 min).
+- 78 tests in total (66 unit + 12 integration); the e2e test passes.

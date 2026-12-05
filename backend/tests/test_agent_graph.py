@@ -102,7 +102,8 @@ async def test_session_approval_is_remembered_for_ask_tools() -> None:
     assert [a["q"] for _, a in hub.calls] == ["1", "2"]
 
 
-async def test_mixed_batch_only_runs_after_approval() -> None:
+async def test_write_alongside_read_is_deferred() -> None:
+    """A write requested in the same step as a read would use data the model hasn't seen."""
     agent, hub, cfg = make(
         [
             AIMessage(
@@ -113,10 +114,29 @@ async def test_mixed_batch_only_runs_after_approval() -> None:
         ]
     )
     out = await agent.ainvoke(turn("both"), cfg)
-    assert len(out["__interrupt__"][0].value["requests"]) == 1
-    assert hub.calls == []  # even the read waits, so a re-run never duplicates it
-    await agent.ainvoke(Command(resume={"c2": {"decision": "reject"}}), cfg)
+    assert "__interrupt__" not in out  # nothing to approve: the write was not attempted
     assert hub.calls == [("demo__lookup", {"q": "r"})]
+    deferred = next(m for m in tool_msgs(out) if m.tool_call_id == "c2")
+    assert deferred.status == "error" and "Wait for those results" in str(deferred.content)
+
+
+async def test_batch_of_writes_runs_only_after_approval() -> None:
+    agent, hub, cfg = make(
+        [
+            AIMessage(
+                "",
+                tool_calls=[call("demo__save", {"v": 1}, "c1"), call("demo__wipe", {}, "c2")],
+            ),
+            AIMessage("done"),
+        ]
+    )
+    out = await agent.ainvoke(turn("both"), cfg)
+    assert len(out["__interrupt__"][0].value["requests"]) == 2
+    assert hub.calls == []  # nothing runs before the decision, so a re-run never duplicates
+    await agent.ainvoke(
+        Command(resume={"c1": {"decision": "approve"}, "c2": {"decision": "reject"}}), cfg
+    )
+    assert hub.calls == [("demo__save", {"v": 1})]
 
 
 async def test_unknown_tool_reported_to_model() -> None:

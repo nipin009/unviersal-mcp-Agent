@@ -8,6 +8,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableLambda
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from nexus.mcp.hub import ToolNotFoundError, ToolSpec, qualify
 from pydantic import Field
@@ -18,6 +19,7 @@ class ScriptedModel(BaseChatModel):
 
     script: list[AIMessage]
     seen: list[list[BaseMessage]] = Field(default_factory=list)
+    structured: list[Any] = Field(default_factory=list)  # results for with_structured_output
 
     @property
     def _llm_type(self) -> str:
@@ -25,6 +27,13 @@ class ScriptedModel(BaseChatModel):
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> ScriptedModel:  # type: ignore[override]
         return self
+
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+        def answer(_: Any) -> Any:
+            value = self.structured.pop(0)
+            return schema.model_validate(value) if isinstance(value, dict) else value
+
+        return RunnableLambda(answer)
 
     def _generate(
         self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any

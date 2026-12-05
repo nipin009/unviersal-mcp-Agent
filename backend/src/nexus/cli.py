@@ -8,6 +8,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from rich.console import Console
@@ -34,6 +35,13 @@ def main() -> None:
 
     sub.add_parser("tools", help="list connected MCP servers and their tools")
 
+    ev = sub.add_parser("eval", help="run end-to-end task evals against the real stack")
+    ev.add_argument("--planner", choices=["auto", "always", "off"])
+    ev.add_argument("--reflect", action=argparse.BooleanOptionalAction, default=None)
+    ev.add_argument("--repeat", type=int, default=1)
+    ev.add_argument("--only", help="comma-separated task names")
+    ev.add_argument("--json", help="write results to this file")
+
     args = parser.parse_args()
     if args.command == "serve":
         import uvicorn
@@ -49,6 +57,8 @@ def main() -> None:
         asyncio.run(_chat(args))
     elif args.command == "tools":
         asyncio.run(_tools())
+    elif args.command == "eval":
+        asyncio.run(_eval(args))
 
 
 def _setup() -> Any:
@@ -61,20 +71,26 @@ def _setup() -> Any:
 
 
 @asynccontextmanager
-async def _token_store(settings: Any) -> AsyncIterator[Any]:
-    """Grants connected through the web UI, when the database is reachable."""
+async def _db(settings: Any) -> AsyncIterator[dict[str, Any]]:
+    """OAuth grants connected in the web UI and long-term memory, if Postgres is reachable."""
     from nexus.db.migrations import migrate
     from nexus.db.pool import create_pool
     from nexus.mcp.oauth import PostgresTokenStore
+    from nexus.runtime import open_memory_store
 
     pool = create_pool(settings.database_url)
     try:
         await pool.open(wait=True, timeout=5)
         await migrate(pool)
-        yield PostgresTokenStore(pool, settings.secret_key.get_secret_value())
+        resources = {
+            "token_store": PostgresTokenStore(pool, settings.secret_key.get_secret_value()),
+            "store": await open_memory_store(pool, settings),
+        }
     except Exception as exc:
-        console.print(f"[yellow]  ! OAuth tokens unavailable ({type(exc).__name__})[/]")
-        yield None
+        console.print(f"[yellow]  ! database unavailable: no OAuth accounts or memory ({exc})[/]")
+        resources = {}
+    try:
+        yield resources
     finally:
         await pool.close()
 
@@ -83,7 +99,7 @@ async def _tools() -> None:
     from nexus.runtime import open_runtime
 
     settings = _setup()
-    async with _token_store(settings) as tokens, open_runtime(settings, token_store=tokens) as rt:
+    async with _db(settings) as db, open_runtime(settings, **db) as rt:
         status = Table(title="MCP servers")
         for col in ("server", "state", "protocol", "tools", "error"):
             status.add_column(col)
@@ -112,13 +128,13 @@ async def _chat(args: argparse.Namespace) -> None:
 
     settings = _setup()
     async with (
-        _token_store(settings) as tokens,
+        _db(settings) as db,
         open_runtime(
             settings,
             checkpointer=InMemorySaver(),
             provider=args.provider,
             model=args.model,
-            token_store=tokens,
+            **db,
         ) as rt,
     ):
         connected = [s for s in rt.hub.status() if s["state"] == "connected"]
@@ -184,6 +200,7 @@ async def _run_turn(rt: Any, inp: Any, thread: dict[str, Any], auto_approve: boo
         if streaming:
             console.print()
         if interrupt_value is None:
+            rt.after_turn(None, thread["configurable"]["thread_id"])  # memory, in background
             return
         inp = Command(resume=_ask_approval(interrupt_value, auto_approve))
 
@@ -224,3 +241,40 @@ def _short(value: Any, limit: int = 100) -> str:
 
 if __name__ == "__main__":
     main()
+
+
+async def _eval(args: argparse.Namespace) -> None:
+    from nexus.evals import run_evals
+
+    settings = _setup()
+    overrides: dict[str, Any] = {"memory_enabled": False}  # evals must not depend on memories
+    if args.planner:
+        overrides["agent_planner"] = args.planner
+    if args.reflect is not None:
+        overrides["agent_reflect"] = args.reflect
+    settings = settings.model_copy(update=overrides)
+    only = args.only.split(",") if args.only else None
+    results = await run_evals(settings, only=only, repeat=args.repeat)
+    table = Table(
+        title=f"evals · planner={settings.agent_planner} reflect={settings.agent_reflect} "
+        f"model={settings.llm_model}"
+    )
+    for col in ("task", "run", "pass", "steps", "tools", "errors", "sec", "failures"):
+        table.add_column(col, overflow="fold")
+    for r in results:
+        table.add_row(
+            r["task"],
+            str(r["run"]),
+            "✅" if r["passed"] else "❌",
+            str(r["steps"]),
+            str(r["tool_calls"]),
+            str(r["tool_errors"]),
+            str(r["seconds"]),
+            "; ".join(r["failures"])[:120],
+        )
+    console.print(table)
+    passed = sum(r["passed"] for r in results)
+    secs = sum(r["seconds"] for r in results)
+    console.print(f"[bold]{passed}/{len(results)} passed[/] · {secs:.0f}s total")
+    if args.json:
+        Path(args.json).write_text(json.dumps(results, indent=2, default=str))  # noqa: ASYNC240

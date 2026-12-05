@@ -50,10 +50,21 @@ def _tz_or_error(name: str | None) -> str:
 @mcp.tool(annotations=READ)
 def time_now(
     timezone: Annotated[str | None, Field(description="IANA timezone, e.g. 'Asia/Kolkata'")] = None,
+    compare_to: Annotated[
+        str | None,
+        Field(
+            description="Optional second IANA timezone: also returns its current time and "
+            "how many hours apart the two zones are"
+        ),
+    ] = None,
 ) -> dict[str, str]:
     """Current date, time and weekday in a timezone. Call this before reasoning about
-    relative dates like 'tomorrow' or 'next Friday'."""
-    return timeutils.now_in(_tz_or_error(timezone))
+    relative dates like 'tomorrow' or 'next Friday'. For two places, pass compare_to instead of
+    calculating offsets yourself."""
+    try:
+        return timeutils.now_in(_tz_or_error(timezone), compare_to)
+    except timeutils.TimeError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 @mcp.tool(annotations=READ)
@@ -62,7 +73,8 @@ def time_convert(
     from_timezone: str,
     to_timezone: str,
 ) -> dict[str, str]:
-    """Convert a datetime from one IANA timezone to another."""
+    """Convert a datetime from one IANA timezone to another. Also returns how many hours
+    apart the two zones are (`difference`): use it for "how far apart" questions."""
     try:
         return timeutils.convert(datetime_iso, from_timezone, to_timezone)
     except timeutils.TimeError as exc:

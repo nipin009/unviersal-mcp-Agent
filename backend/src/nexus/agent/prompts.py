@@ -40,7 +40,13 @@ need a capability you don't see, call find_tools with a short description of it.
 
 
 def build_system_prompt(
-    timezone: str, server_instructions: dict[str, str], *, partial_tools: bool = False
+    timezone: str,
+    server_instructions: dict[str, str],
+    *,
+    partial_tools: bool = False,
+    memories: list[str] | None = None,
+    plan: str | None = None,
+    summary: str | None = None,
 ) -> str:
     try:
         now = datetime.now(ZoneInfo(timezone))
@@ -56,4 +62,22 @@ def build_system_prompt(
         weekday=now.strftime("%A"),
         servers=servers,
     )
-    return prompt + TOOLS_SUBSET_NOTE if partial_tools else prompt
+    if partial_tools:
+        prompt += TOOLS_SUBSET_NOTE
+    if memories:
+        prompt += (
+            "\n\n# What you remember about the user\nFrom earlier conversations (may be "
+            "outdated; the user's current words take precedence). Use when relevant; don't "
+            "recite them.\n" + "\n".join(f"- {m}" for m in memories)
+        )
+    if summary:
+        prompt += (
+            "\n\n# Earlier in this conversation (summary)\n" + summary + "\nThe messages "
+            "that follow are the most recent part of the conversation."
+        )
+    if plan:
+        prompt += (
+            "\n\n# Suggested plan for the current request\nFollow it unless results show a "
+            "better path; skip steps that turn out to be unnecessary.\n" + plan
+        )
+    return prompt

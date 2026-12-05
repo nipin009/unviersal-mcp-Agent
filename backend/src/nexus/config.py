@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     tool_retrieval_top_k: int = 12
     tool_retrieval_threshold: int = 20  # bind all tools when there are at most this many
     pinned_tools: list[str] = ["nexus-core__time_now"]
+    # Phase 6: intelligence
+    # Measured on qwen3:8b with `nexus eval` (see plan.md): neither improved results, both add
+    # latency; re-evaluate with stronger models.
+    agent_planner: Literal["auto", "always", "off"] = "off"
+    agent_reflect: bool = False
+    context_budget_tokens: int = 6000  # conversation tokens sent per call (tools/system extra)
+    memory_enabled: bool = True
+    memory_recall_k: int = 5
+    memory_min_score: float = 0.0
 
     data_dir: Path = Field(default=REPO_ROOT / "data")
     workspace_dir: Path = Field(default=REPO_ROOT / "workspace")
