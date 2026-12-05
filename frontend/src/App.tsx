@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api/client";
+import type { Thread, ToolInfo } from "./api/types";
+import { ChatView } from "./components/ChatView";
+import { LoginPage } from "./components/LoginPage";
+import { ServersPanel } from "./components/ServersPanel";
+import { Sidebar } from "./components/Sidebar";
+import { Spinner } from "./components/ui";
+import { useAuth } from "./hooks/useAuth";
+
+export default function App() {
+  const { user, loading } = useAuth();
+  if (loading)
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  return user ? <Workspace /> : <LoginPage />;
+}
+
+function Workspace() {
+  const { user, logout } = useAuth();
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(() => location.hash.slice(1) || null);
+  const [tools, setTools] = useState<ToolInfo[]>([]);
+  const [showServers, setShowServers] = useState(false);
+
+  const loadThreads = useCallback(() => api.threads().then(setThreads), []);
+  const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
+
+  useEffect(() => {
+    void loadThreads();
+    void loadTools();
+  }, [loadThreads, loadTools]);
+
+  useEffect(() => {
+    if (activeId) history.replaceState(null, "", `#${activeId}`);
+  }, [activeId]);
+
+  const toolMap = useMemo(() => new Map(tools.map((t) => [t.name, t])), [tools]);
+  const active = threads.find((t) => t.id === activeId);
+
+  async function newThread() {
+    const t = await api.createThread();
+    setThreads((ts) => [t, ...ts]);
+    setActiveId(t.id);
+  }
+
+  // Land on a conversation: the one in the URL, the latest, or a fresh one.
+  useEffect(() => {
+    if (threads.length && (!activeId || !threads.some((t) => t.id === activeId))) setActiveId(threads[0]!.id);
+  }, [threads, activeId]);
+
+  if (!user) return null;
+  return (
+    <div className="flex h-full">
+      <Sidebar
+        threads={threads}
+        activeId={activeId}
+        user={user}
+        onSelect={setActiveId}
+        onNew={newThread}
+        onRename={async (id, title) => {
+          await api.renameThread(id, title);
+          void loadThreads();
+        }}
+        onDelete={async (id) => {
+          await api.deleteThread(id);
+          if (id === activeId) setActiveId(null);
+          void loadThreads();
+        }}
+        onLogout={logout}
+      />
+      {active ? (
+        <ChatView
+          key={active.id}
+          threadId={active.id}
+          title={active.title}
+          tools={toolMap}
+          onOpenServers={() => setShowServers(true)}
+          onRunFinished={loadThreads}
+        />
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-zinc-500">
+          <p>Start a conversation to put your tools to work.</p>
+          <button type="button" className="text-sm text-indigo-600 hover:underline" onClick={newThread}>
+            New chat
+          </button>
+        </div>
+      )}
+      {showServers && (
+        <ServersPanel tools={tools} isAdmin={user.is_admin} onClose={() => setShowServers(false)} onChanged={loadTools} />
+      )}
+    </div>
+  );
+}

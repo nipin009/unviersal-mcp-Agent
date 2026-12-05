@@ -1,4 +1,4 @@
-.PHONY: up down logs sync lint fmt type test test-int check serve
+.PHONY: up down logs sync lint fmt type test test-int check serve web web-build e2e
 
 up:        ## start postgres + searxng
 	docker compose up -d --wait
@@ -21,3 +21,9 @@ test-int:  ## needs `make up`
 check: lint type test
 serve:
 	uv run nexus serve --reload
+web:       ## frontend dev server (http://localhost:5173), proxies /api to :8000
+	cd frontend && npm run dev
+web-build:
+	cd frontend && npm run build
+e2e:       ## browser end-to-end test against the real stack (needs make up + Ollama)
+	cd frontend && npx playwright test

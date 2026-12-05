@@ -242,3 +242,10 @@ START → load_context (memories, user profile, selected tools)
 - Approvals survive a process restart (tested). Unanswered requests count as rejections; unknown tool_call_ids get a 422.
 - Security: argon2id password hashes, HS256 JWT, threads scoped per user (404 for other users), admin-only routes. Audit log of every tool call with its decision, status and duration; secrets in arguments are redacted.
 - Verified end to end over HTTP with qwen3:8b and the real MCP servers. 45 tests in total.
+
+**Phase 3 (done, 2026-12-05):**
+- `frontend/`: Vite 8 + React 19 + TypeScript 7 (strict) + Tailwind 4, lucide icons, react-markdown. Dev proxy `/api` to `:8000`, so there's one origin and no CORS.
+- Login; conversation sidebar (new, rename, delete; title from the first message); streaming chat with a POST-SSE parser. Tool-call cards show status, server, risk badge, and expandable arguments and result. Approval panel offers approve, "always allow here" (session), edit arguments as JSON, and reject with a reason; several requests can be batched. Servers panel shows state, errors, per-tool risk and approval, and an admin reconnect button. Dark mode follows the system setting.
+- Runs still in progress when a thread is opened are polled; streamed state is reconciled with the server after every run.
+- Playwright e2e (`make e2e`) on the real stack and qwen3:8b: login, then tool use, then approval, then final answer, then the servers panel, then reload persistence.
+- Fix found through the UI: `tasks_complete` was missing `destructiveHint=false`, so it was classified destructive. A guard test now requires every write tool to declare it.

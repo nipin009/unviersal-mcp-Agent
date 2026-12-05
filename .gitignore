@@ -31,3 +31,5 @@ frontend/dist/
 data/
 workspace/
 evals/reports/
+frontend/test-results/
+frontend/playwright-report/

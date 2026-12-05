@@ -85,6 +85,11 @@ async def test_server_lists_annotated_tools_and_prompts() -> None:
         tools = {t.name: t for t in (await c.list_tools()).tools}
         assert tools["notes_delete"].annotations.destructive_hint is True
         assert tools["time_now"].annotations.read_only_hint is True
+        # every write tool must say whether it is destructive (unset = destructive per spec)
+        for t in tools.values():
+            assert t.annotations.read_only_hint or t.annotations.destructive_hint is not None, (
+                t.name
+            )
         r = await c.call_tool(
             "time_convert",
             {

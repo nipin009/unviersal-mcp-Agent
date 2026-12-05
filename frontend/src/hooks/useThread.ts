@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api/client";
+import type { ApprovalDecision, ApprovalRequest, Message, RunEvent } from "../api/types";
+
+export interface ThreadView {
+  messages: Message[];
+  draft: string; // assistant text streaming in right now
+  pending: ApprovalRequest | null;
+  running: boolean;
+  error: string | null;
+  loading: boolean;
+}
+
+const EMPTY: ThreadView = {
+  messages: [],
+  draft: "",
+  pending: null,
+  running: false,
+  error: null,
+  loading: true,
+};
+
+/**
+ * Chat state for one thread. Streamed events are applied optimistically; when a run ends
+ * the thread is reloaded from the server, which is the source of truth.
+ */
+export function useThread(threadId: string | null, onRunFinished?: () => void) {
+  const [view, setView] = useState<ThreadView>(EMPTY);
+  const abortRef = useRef<AbortController | null>(null);
+  const idRef = useRef(threadId);
+  idRef.current = threadId;
+
+  const load = useCallback(async (id: string) => {
+    try {
+      const t = await api.thread(id);
+      if (idRef.current !== id) return;
+      setView((v) => ({
+        ...v,
+        messages: t.messages,
+        pending: t.pending_approval,
+        running: t.running,
+        draft: t.running ? v.draft : "",
+        loading: false,
+      }));
+    } catch (e) {
+      if (idRef.current === id) setView((v) => ({ ...v, error: String(e), loading: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    abortRef.current?.abort();
+    setView(EMPTY);
+    if (threadId) void load(threadId);
+  }, [threadId, load]);
+
+  // A run that started elsewhere (other tab, closed browser) is polled until it ends.
+  useEffect(() => {
+    if (!threadId || !view.running || abortRef.current) return;
+    const timer = setInterval(() => void load(threadId), 2000);
+    return () => clearInterval(timer);
+  }, [threadId, view.running, load]);
+
+  const apply = useCallback((e: RunEvent) => {
+    setView((v) => {
+      switch (e.type) {
+        case "token":
+          return { ...v, draft: v.draft + e.text };
+        case "message":
+          return { ...v, messages: [...v.messages, e.message], draft: "" };
+        case "tool_result":
+          return {
+            ...v,
+            messages: [
+              ...v.messages,
+              {
+                id: null,
+                role: "tool",
+                tool_call_id: e.tool_call_id,
+                name: e.name,
+                status: e.status,
+                content: e.content,
+                truncated: e.truncated,
+              },
+            ],
+          };
+        case "approval_required":
+          return { ...v, pending: { type: "approval_request", requests: e.requests } };
+        case "error":
+          return { ...v, error: e.message };
+        case "done":
+          return { ...v, running: false };
+        default:
+          return v;
+      }
+    });
+  }, []);
+
+  const run = useCallback(
+    async (start: (signal: AbortSignal) => Promise<void>) => {
+      const id = idRef.current;
+      if (!id) return;
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      try {
+        await start(ctrl.signal);
+      } catch (e) {
+        if (!ctrl.signal.aborted) setView((v) => ({ ...v, error: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+        if (!ctrl.signal.aborted) {
+          await load(id);
+          onRunFinished?.();
+        }
+      }
+    },
+    [load, onRunFinished],
+  );
+
+  const send = useCallback(
+    (text: string) => {
+      const id = idRef.current;
+      if (!id) return;
+      setView((v) => ({
+        ...v,
+        messages: [...v.messages, { id: null, role: "user", content: text }],
+        running: true,
+        error: null,
+        draft: "",
+      }));
+      return run((signal) => api.sendMessage(id, text, apply, signal));
+    },
+    [run, apply],
+  );
+
+  const answer = useCallback(
+    (decisions: Record<string, ApprovalDecision>) => {
+      const id = idRef.current;
+      if (!id) return;
+      setView((v) => ({ ...v, pending: null, running: true, error: null }));
+      return run((signal) => api.answerApprovals(id, decisions, apply, signal));
+    },
+    [run, apply],
+  );
+
+  // Leaving the view stops listening; the run itself continues on the server.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  return { view, send, answer, reload: () => threadId && load(threadId) };
+}

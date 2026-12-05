@@ -1,0 +1,121 @@
+import type {
+  ApprovalDecision,
+  RunEvent,
+  ServerStatus,
+  Thread,
+  ThreadDetail,
+  ToolInfo,
+  User,
+} from "./types";
+
+const BASE = "/api";
+const TOKEN_KEY = "nexus.token";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+};
+
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+function headers(json = true): HeadersInit {
+  const h: Record<string, string> = {};
+  if (json) h["Content-Type"] = "application/json";
+  const t = tokenStore.get();
+  if (t) h["Authorization"] = `Bearer ${t}`;
+  return h;
+}
+
+async function errorFrom(res: Response): Promise<ApiError> {
+  let detail = res.statusText;
+  try {
+    const body = await res.json();
+    detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail ?? body);
+  } catch {
+    /* not JSON */
+  }
+  if (res.status === 401) onUnauthorized();
+  return new ApiError(res.status, detail);
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: headers(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw await errorFrom(res);
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+/** POST that answers with an SSE stream; calls onEvent for each event until the stream ends. */
+async function stream(
+  path: string,
+  body: unknown,
+  onEvent: (e: RunEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(BASE + path, {
+    method: "POST",
+    headers: { ...headers(), Accept: "text/event-stream" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) throw await errorFrom(res);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value.replace(/\r\n/g, "\n");
+    let sep: number;
+    while ((sep = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+      const data = block
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trimStart())
+        .join("\n");
+      if (data) onEvent(JSON.parse(data) as RunEvent); // comment-only blocks are keep-alives
+    }
+  }
+}
+
+export const api = {
+  login: (email: string, password: string) =>
+    request<{ access_token: string; user: User }>("POST", "/auth/login", { email, password }),
+  me: () => request<User>("GET", "/auth/me"),
+
+  threads: () => request<Thread[]>("GET", "/threads"),
+  createThread: () => request<Thread>("POST", "/threads", {}),
+  thread: (id: string) => request<ThreadDetail>("GET", `/threads/${id}`),
+  renameThread: (id: string, title: string) => request<Thread>("PATCH", `/threads/${id}`, { title }),
+  deleteThread: (id: string) => request<void>("DELETE", `/threads/${id}`),
+
+  sendMessage: (id: string, content: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
+    stream(`/threads/${id}/messages`, { content }, onEvent, signal),
+  answerApprovals: (
+    id: string,
+    decisions: Record<string, ApprovalDecision>,
+    onEvent: (e: RunEvent) => void,
+    signal?: AbortSignal,
+  ) => stream(`/threads/${id}/approvals`, { decisions }, onEvent, signal),
+
+  servers: () => request<ServerStatus[]>("GET", "/servers"),
+  tools: () => request<ToolInfo[]>("GET", "/tools"),
+  restartServer: (name: string) => request<ServerStatus>("POST", `/servers/${name}/restart`),
+};

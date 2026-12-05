@@ -1,0 +1,59 @@
+import { expect, test } from "@playwright/test";
+import { env } from "./env";
+
+const SHOTS = process.env.E2E_SCREENSHOTS; // optional dir for review screenshots
+
+test("login, chat with tool use, approve a write, see the result", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
+  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await page.getByRole("button", { name: "New chat" }).first().click();
+  await expect(page.getByText("What can I do for you?")).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/1-empty.png` });
+
+  const note = `e2e-${Date.now()}`;
+  await page.getByLabel("Message").fill(`Save a note titled "${note}" with the content "hello from playwright".`);
+  await page.keyboard.press("Enter");
+
+  // The write needs approval: the panel appears and nothing has run yet.
+  const panel = page.getByTestId("approval-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("notes save");
+  await expect(panel).toContainText(note);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/2-approval.png` });
+
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-state", "awaiting_approval");
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(panel).toBeHidden();
+
+  // Run finishes: tool succeeded and the agent replied with a final text answer.
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-state", "idle");
+  const card = page.getByTestId("tool-card").filter({ hasText: "notes save" });
+  await expect(card).toHaveAttribute("data-status", "success");
+  await expect(page.getByTestId("assistant-message").last()).not.toBeEmpty();
+  await expect(page.getByText("Working…")).toBeHidden();
+
+  // Expand the card to show arguments/result.
+  await card.getByRole("button").first().click();
+  await expect(card).toContainText("hello from playwright");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/3-done.png` });
+
+  // Server panel lists the connected MCP servers.
+  await page.getByRole("button", { name: "Servers" }).click();
+  const dialog = page.getByRole("dialog", { name: "MCP servers" });
+  await expect(dialog).toContainText("nexus-core");
+  await expect(dialog).toContainText("filesystem");
+  await dialog.getByRole("button", { name: /Show \d+ tools/ }).first().click();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/4-servers.png` });
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  // The conversation title was derived from the first message and persists on reload.
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Conversations" })).toContainText("Save a note titled");
+  await expect(page.getByTestId("tool-card").filter({ hasText: "notes save" })).toHaveAttribute(
+    "data-status",
+    "success",
+  );
+});

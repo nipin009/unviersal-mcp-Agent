@@ -1,0 +1,98 @@
+// Mirrors the backend API (nexus.api.*). Keep in sync with serialize.py / runs.py.
+
+export type Risk = "read" | "write" | "destructive" | "external_comm";
+export type ApprovalMode = "auto" | "ask" | "always" | "deny";
+
+export interface User {
+  id: string;
+  email: string;
+  display_name: string;
+  is_admin: boolean;
+}
+
+export interface Thread {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export type Message =
+  | { id: string | null; role: "user"; content: string }
+  | { id: string | null; role: "assistant"; content: string; tool_calls: ToolCall[] }
+  | {
+      id: string | null;
+      role: "tool";
+      tool_call_id: string;
+      name: string;
+      status: "success" | "error";
+      content: string;
+      truncated: boolean;
+    };
+
+export type ToolMessage = Extract<Message, { role: "tool" }>;
+
+export interface ApprovalRequestItem {
+  tool_call_id: string;
+  tool: string;
+  server: string | null;
+  title: string | null;
+  args: Record<string, unknown>;
+  risk: Risk;
+  approval: ApprovalMode;
+  reason: string;
+}
+
+export interface ApprovalRequest {
+  type: "approval_request";
+  requests: ApprovalRequestItem[];
+}
+
+export interface ThreadDetail extends Thread {
+  messages: Message[];
+  pending_approval: ApprovalRequest | null;
+  running: boolean;
+}
+
+export type ApprovalDecision =
+  | { decision: "approve" }
+  | { decision: "approve_session" }
+  | { decision: "reject"; message?: string }
+  | { decision: "edit"; args: Record<string, unknown> };
+
+export interface ServerStatus {
+  name: string;
+  transport: "stdio" | "http";
+  state: "disabled" | "unavailable" | "connecting" | "connected" | "failed" | "stopped";
+  error: string | null;
+  protocol_version: string | null;
+  tools: number;
+  description: string;
+}
+
+export interface ToolInfo {
+  name: string;
+  server: string;
+  tool: string;
+  title: string | null;
+  description: string;
+  risk: Risk;
+  approval: ApprovalMode;
+  reason: string;
+}
+
+export type RunEvent =
+  | { type: "run_started"; thread_id: string }
+  | { type: "token"; text: string; message_id: string | null }
+  | { type: "tool_call"; id: string; name: string; args: Record<string, unknown>; server: string | null; risk: Risk | null }
+  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean }
+  | { type: "message"; message: Message }
+  | { type: "approval_required"; requests: ApprovalRequestItem[] }
+  | { type: "error"; message: string }
+  | { type: "done"; status: "completed" | "awaiting_approval" | "error" | "cancelled" };

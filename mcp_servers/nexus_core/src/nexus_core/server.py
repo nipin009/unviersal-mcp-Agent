@@ -177,7 +177,9 @@ async def tasks_list(
     return await store.task_list(status, limit)
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+@mcp.tool(
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True)
+)
 async def tasks_complete(task_id: int) -> dict[str, Any]:
     """Mark a to-do item as done."""
     task = await store.task_complete(task_id)
