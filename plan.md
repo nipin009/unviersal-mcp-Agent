@@ -314,3 +314,14 @@ START → load_context (memories, user profile, selected tools)
   - `time_now(compare_to=…)` and `time_convert` return a precomputed "X is N hours ahead of Y". The model still sometimes does its own offset arithmetic wrongly, a known 8B limitation.
 - **Evals**: `nexus eval [--planner …] [--reflect] [--only …] [--json …]` runs 6 real-stack tasks (SQL analytics, multi-step SQL→file, SQL→note, time zones, browser) with ground truth from the DB and side-effect checks; results include tool traces. Current default config: 5–6/6 on qwen3:8b (~3 min).
 - 78 tests in total (66 unit + 12 integration); the e2e test passes.
+
+**Phase 7a: observability (done, 2026-12-05):**
+- Decision: a built-in dashboard plus vendor-neutral OpenTelemetry, instead of self-hosting Langfuse. Langfuse v3 needs about 5 extra containers (ClickHouse, Redis, MinIO, a worker), and the cloud version would receive email and document content.
+- `runs` table (migration v3): one row per run, with status, duration, model calls, model time, tokens, tool calls and errors, and trace id. `audit_log.run_id` links tool calls to their run. Runs left `running` by a restart are closed on startup.
+- `GET /metrics/overview`: totals, an hourly or daily timeline, per-server and per-tool reliability with p50/p95, approval decisions, recent failures, and live server state. Admins see everything; other users see only their own (tested).
+- Activity panel in the UI (sidebar pulse icon): stat tiles, a runs bar chart with failures stacked and hover details, the server reliability table, approval bars, most-used tools, and failures linking to their chat.
+- OpenTelemetry (`observability/tracing.py`): one trace per run, `agent.run` → `llm <node>` (tokens) and `tool <name>` → the MCP SDK's own `tools/call` span. MCP startup is grouped under `mcp.connect`. OpenInference attribute names are used, so Phoenix renders it as an LLM trace. Export only happens when `NEXUS_OTEL_ENDPOINT` is set; content only with `NEXUS_OTEL_CAPTURE_CONTENT=true` (verified off by default).
+- Optional Phoenix (`make phoenix`, a compose profile bound to 127.0.0.1). Phoenix ≥21 enables auth in Docker by default, so it is disabled for this loopback-only viewer; `NEXUS_OTEL_HEADERS` takes an API key for authenticated backends. Verified live: real qwen3:8b runs show up in Phoenix with the expected span tree.
+- Bug found by the e2e test: LangChain keeps callback handlers in sets, so a dataclass handler with `eq` defined crashed real runs. Fixed with `eq=False` plus a regression test.
+- Known gap: CLI `chat`/`eval` runs are not recorded in `runs` or traced.
+- 82 tests in total (69 unit + 13 integration); the e2e test also opens the Activity and Memory panels. Docs: `docs/observability.md`.

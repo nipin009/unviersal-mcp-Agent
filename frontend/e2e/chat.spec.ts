@@ -56,4 +56,18 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
     "data-status",
     "success",
   );
+
+  // Activity dashboard shows the run and the tool call just made.
+  await page.getByRole("button", { name: "Activity" }).click();
+  const activity = page.getByTestId("activity-panel");
+  await expect(activity).toContainText("Tool reliability by server");
+  await expect(activity).toContainText("nexus-core");
+  await expect(activity).toContainText("notes_save");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/5-activity.png` });
+  await activity.getByRole("button", { name: "Close" }).click();
+
+  // Memory panel opens (memory may be empty for this user).
+  await page.getByRole("button", { name: "Memory" }).click();
+  await expect(page.getByTestId("memory-panel")).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/6-memory.png` });
 });

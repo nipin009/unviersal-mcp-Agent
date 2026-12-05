@@ -35,5 +35,23 @@ services:
       timeout: 5s
       retries: 10
 
+  # Optional LLM trace viewer (Arize Phoenix, open source). Started only with
+  # `make phoenix` / `docker compose --profile observability up -d phoenix`.
+  # Then set NEXUS_OTEL_ENDPOINT=http://localhost:6006/v1/traces and open http://localhost:6006
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PHOENIX_PORT:-6006}:6006"
+    environment:
+      PHOENIX_WORKING_DIR: /data
+      # Phoenix >= 21 enables auth in Docker by default. This viewer is published on
+      # 127.0.0.1 only, so it stays off; enable it (and set NEXUS_OTEL_HEADERS) if exposed.
+      PHOENIX_ENABLE_AUTH: "false"
+    volumes:
+      - phoenixdata:/data
+
 volumes:
   pgdata:
+  phoenixdata:

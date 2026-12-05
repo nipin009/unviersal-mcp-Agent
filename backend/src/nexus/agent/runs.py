@@ -13,15 +13,19 @@ Event types (each a dict with "type"):
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, Protocol
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langgraph.types import Command
+from opentelemetry.trace import Status, StatusCode
 
 from nexus.agent.graph import AgentState
 from nexus.api.serialize import message_text, serialize_message
 from nexus.mcp.hub import MCPHub, ToolNotFoundError
 from nexus.observability.logging import get_logger
+from nexus.observability.tracing import RunMetrics, content, run_span
 from nexus.security.policy import PolicyEngine
 
 log = get_logger(__name__)
@@ -33,6 +37,18 @@ class RunConflictError(RuntimeError):
     pass
 
 
+class RunStore(Protocol):
+    async def start(self, run_id: str, thread_id: str, user_id: str | None, kind: str) -> None: ...
+    async def finish(self, run_id: str, status: str, metrics: dict[str, Any]) -> None: ...
+
+
+def _input_text(inp: Any) -> Any:
+    if isinstance(inp, Command):
+        return {"resume": inp.resume}
+    msgs = inp.get("messages", []) if isinstance(inp, dict) else []
+    return msgs[-1].get("content") if msgs and isinstance(msgs[-1], dict) else str(inp)[:2000]
+
+
 class RunManager:
     def __init__(
         self,
@@ -40,8 +56,10 @@ class RunManager:
         hub: MCPHub,
         policy: PolicyEngine,
         on_complete: Callable[[str | None, str], None] | None = None,
+        run_store: RunStore | None = None,
     ) -> None:
         self.agent = agent
+        self.run_store = run_store
         self.on_complete = on_complete  # (user_id, thread_id) after a completed run
         self.hub = hub
         self.policy = policy
@@ -81,45 +99,89 @@ class RunManager:
     async def _execute(
         self, thread_id: str, user_id: str, inp: Any, queue: asyncio.Queue[dict[str, Any] | None]
     ) -> None:
-        config = {
-            "configurable": {"thread_id": thread_id, "user_id": user_id},
-            "recursion_limit": 200,
-        }
+        run_id = str(uuid.uuid4())
+        kind = "approval" if isinstance(inp, Command) else "message"
+        counts = {"tool_calls": 0, "tool_errors": 0}
+        error: str | None = None
         status = "completed"
         emit = queue.put_nowait
-        emit({"type": "run_started", "thread_id": thread_id})
-        try:
-            async for mode, chunk in self.agent.astream(
-                inp, config, stream_mode=["messages", "updates"]
-            ):
-                if mode == "messages":
-                    msg, meta = chunk
-                    if (
-                        isinstance(msg, AIMessageChunk)
-                        and meta.get("langgraph_node") == "agent"
-                        and (text := message_text(msg.content))
-                    ):
-                        emit({"type": "token", "text": text, "message_id": msg.id})
-                    continue
-                for node, update in chunk.items():
-                    if node == "__interrupt__":
-                        status = "awaiting_approval"
-                        emit({"type": "approval_required", "requests": update[0].value["requests"]})
-                    elif isinstance(update, dict):
-                        for event in self._translate(update.get("messages", [])):
-                            emit(event)
-        except asyncio.CancelledError:
-            status = "cancelled"
-            raise
-        except Exception as exc:
-            status = "error"
-            log.exception("run_failed", thread_id=thread_id)
-            emit({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
-        finally:
-            emit({"type": "done", "status": status})
-            queue.put_nowait(None)
-            if status == "completed" and self.on_complete is not None:
-                self.on_complete(user_id, thread_id)
+        if self.run_store is not None:
+            await self.run_store.start(run_id, thread_id, user_id, kind)
+        emit({"type": "run_started", "thread_id": thread_id, "run_id": run_id})
+        with run_span(
+            "agent.run",
+            {
+                "openinference.span.kind": "AGENT",
+                "nexus.run_id": run_id,
+                "nexus.run_kind": kind,
+                "session.id": thread_id,  # Phoenix groups a conversation's traces by session
+                "user.id": user_id,
+                "input.value": content(_input_text(inp)),
+            },
+        ) as span:
+            metrics = RunMetrics(parent=span)
+            config = {
+                "configurable": {"thread_id": thread_id, "user_id": user_id, "run_id": run_id},
+                "recursion_limit": 200,
+                "callbacks": [metrics],
+            }
+            try:
+                status = await self._stream(inp, config, emit, counts)
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
+            except Exception as exc:
+                status, error = "error", f"{type(exc).__name__}: {exc}"
+                log.exception("run_failed", thread_id=thread_id)
+                span.record_exception(exc)
+                emit({"type": "error", "message": error})
+            finally:
+                span.set_attribute("nexus.status", status)
+                if status == "error":
+                    span.set_status(Status(StatusCode.ERROR, error or ""))
+                trace_id = format(span.get_span_context().trace_id, "032x")
+                if self.run_store is not None:
+                    await self.run_store.finish(
+                        run_id,
+                        status,
+                        {**metrics.as_dict(), **counts, "error": error, "trace_id": trace_id},
+                    )
+                emit({"type": "done", "status": status})
+                queue.put_nowait(None)
+                if status == "completed" and self.on_complete is not None:
+                    self.on_complete(user_id, thread_id)
+
+    async def _stream(
+        self,
+        inp: Any,
+        config: dict[str, Any],
+        emit: Callable[[dict[str, Any]], None],
+        counts: dict[str, int],
+    ) -> str:
+        status = "completed"
+        async for mode, chunk in self.agent.astream(
+            inp, config, stream_mode=["messages", "updates"]
+        ):
+            if mode == "messages":
+                msg, meta = chunk
+                if (
+                    isinstance(msg, AIMessageChunk)
+                    and meta.get("langgraph_node") == "agent"
+                    and (text := message_text(msg.content))
+                ):
+                    emit({"type": "token", "text": text, "message_id": msg.id})
+                continue
+            for node, update in chunk.items():
+                if node == "__interrupt__":
+                    status = "awaiting_approval"
+                    emit({"type": "approval_required", "requests": update[0].value["requests"]})
+                elif isinstance(update, dict):
+                    for event in self._translate(update.get("messages", [])):
+                        if event["type"] == "tool_result":
+                            counts["tool_calls"] += 1
+                            counts["tool_errors"] += event["status"] == "error"
+                        emit(event)
+        return status
 
     def _translate(self, messages: list[Any]) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []

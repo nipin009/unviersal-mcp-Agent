@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     memory_enabled: bool = True
     memory_recall_k: int = 5
     memory_min_score: float = 0.0
+    # Observability: OTLP/HTTP traces endpoint, e.g. Phoenix http://localhost:6006/v1/traces.
+    otel_endpoint: str | None = None
+    # Extra exporter headers, "k=v,k2=v2", e.g. "authorization=Bearer <phoenix api key>".
+    otel_headers: str | None = None
+    otel_service_name: str = "nexus"
+    otel_capture_content: bool = False  # attach prompts/tool I/O to spans (may contain emails)
 
     data_dir: Path = Field(default=REPO_ROOT / "data")
     workspace_dir: Path = Field(default=REPO_ROOT / "workspace")

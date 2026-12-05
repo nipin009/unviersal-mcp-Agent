@@ -263,3 +263,71 @@ async def test_memory_api_is_private(test_settings: Settings) -> None:
         assert (
             await client.post("/memories", json={"text": "x", "kind": "bogus"}, headers=admin)
         ).status_code == 422
+
+
+async def test_runs_are_recorded_and_metrics_scoped(test_settings: Settings) -> None:
+    from nexus.db.pool import create_pool
+    from nexus.security.auth import create_user
+
+    script = [
+        AIMessage("", tool_calls=[call("demo__lookup", {"q": "x"}, "c1")]),
+        AIMessage("42"),
+        AIMessage("", tool_calls=[call("demo__wipe", {}, "c2")]),
+        AIMessage("ok, not wiped"),
+    ]
+    async with running_app(test_settings, script) as (client, _hub):
+        h = await login(client)
+        before = (await client.get("/metrics/overview?days=1&mine=true", headers=h)).json()
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        events = sse(
+            (
+                await client.post(f"/threads/{t['id']}/messages", json={"content": "q"}, headers=h)
+            ).text
+        )
+        run_id = events[0]["run_id"]
+        sse(
+            (
+                await client.post(
+                    f"/threads/{t['id']}/messages", json={"content": "wipe"}, headers=h
+                )
+            ).text
+        )
+        sse(
+            (
+                await client.post(
+                    f"/threads/{t['id']}/approvals",
+                    json={"decisions": {"c2": {"decision": "reject", "message": "no"}}},
+                    headers=h,
+                )
+            ).text
+        )
+        m = (await client.get("/metrics/overview?days=1&mine=true", headers=h)).json()
+        assert m["scope"] == "mine"
+        assert m["totals"]["runs"] - before["totals"]["runs"] == 3  # message, message, approval
+        assert m["totals"]["llm_calls"] - before["totals"]["llm_calls"] >= 4
+        assert m["approvals"].get("rejected", 0) >= 1 and m["approvals"].get("auto", 0) >= 1
+        assert any(s["server"] == "demo" and s["calls"] >= 1 for s in m["servers"])
+        assert sum(b["runs"] for b in m["timeline"]) >= 3 and m["range"]["bucket"] == "hour"
+        assert {s["name"] for s in m["health"]} == {"demo"}
+
+        pool = create_pool(test_settings.database_url)
+        await pool.open()
+        async with pool.connection() as conn:
+            row = await (
+                await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            ).fetchone()
+            linked = await (
+                await conn.execute(
+                    "SELECT count(*) AS n FROM audit_log WHERE run_id = %s", (run_id,)
+                )
+            ).fetchone()
+        email = f"x{uuid.uuid4().hex[:8]}@test.local"
+        await create_user(pool, email, "another long password")
+        await pool.close()
+        assert row and row["status"] == "completed" and row["tool_calls"] == 1 and row["trace_id"]
+        assert row["kind"] == "message" and row["duration_ms"] is not None
+        assert linked and linked["n"] == 1  # audit rows link to their run
+        other = await login(client, email, "another long password")
+        theirs = (await client.get("/metrics/overview?days=1", headers=other)).json()
+        assert theirs["scope"] == "mine" and theirs["totals"]["runs"] == 0  # non-admins: own only
+        assert theirs["failures"] == [] and theirs["servers"] == []

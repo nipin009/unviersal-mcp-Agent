@@ -3,6 +3,7 @@ import { api } from "./api/client";
 import type { Thread, ToolInfo } from "./api/types";
 import { ChatView } from "./components/ChatView";
 import { LoginPage } from "./components/LoginPage";
+import { ActivityPanel } from "./components/ActivityPanel";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { ServersPanel } from "./components/ServersPanel";
 import { Sidebar } from "./components/Sidebar";
@@ -27,6 +28,7 @@ function Workspace() {
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [showServers, setShowServers] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
 
   const loadThreads = useCallback(() => api.threads().then(setThreads), []);
   const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
@@ -73,6 +75,7 @@ function Workspace() {
           void loadThreads();
         }}
         onLogout={logout}
+        onOpenActivity={() => setShowActivity(true)}
       />
       {active ? (
         <ChatView
@@ -91,6 +94,16 @@ function Workspace() {
             New chat
           </button>
         </div>
+      )}
+      {showActivity && (
+        <ActivityPanel
+          isAdmin={user.is_admin}
+          onClose={() => setShowActivity(false)}
+          onOpenThread={(id) => {
+            setActiveId(id);
+            setShowActivity(false);
+          }}
+        />
       )}
       {showMemory && <MemoryPanel onClose={() => setShowMemory(false)} />}
       {showServers && (

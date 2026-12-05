@@ -1,4 +1,4 @@
-import { LogOut, MessageSquare, Network, Pencil, Plus, Trash2 } from "lucide-react";
+import { Activity, LogOut, MessageSquare, Network, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { Thread, User } from "../api/types";
 import { Button } from "./ui";
@@ -12,6 +12,7 @@ export function Sidebar({
   onRename,
   onDelete,
   onLogout,
+  onOpenActivity,
 }: {
   threads: Thread[];
   activeId: string | null;
@@ -21,6 +22,7 @@ export function Sidebar({
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
   onLogout: () => void;
+  onOpenActivity: () => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -94,6 +96,9 @@ export function Sidebar({
       </nav>
       <div className="flex items-center gap-2 border-t border-zinc-200 px-3 py-2.5 text-sm dark:border-zinc-800">
         <div className="min-w-0 flex-1 truncate text-zinc-600 dark:text-zinc-400">{user.email}</div>
+        <IconButton label="Activity" onClick={onOpenActivity}>
+          <Activity size={14} />
+        </IconButton>
         <IconButton label="Sign out" onClick={onLogout}>
           <LogOut size={14} />
         </IconButton>

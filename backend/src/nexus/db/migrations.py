@@ -69,6 +69,36 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        3,
+        "agent runs (metrics for the activity dashboard)",
+        """
+        CREATE TABLE runs (
+            id            UUID PRIMARY KEY,
+            thread_id     UUID,
+            user_id       UUID REFERENCES users(id) ON DELETE CASCADE,
+            kind          TEXT NOT NULL,              -- message | approval
+            status        TEXT NOT NULL,              -- running | completed | awaiting_approval
+                                                      -- | error | cancelled
+            started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+            ended_at      TIMESTAMPTZ,
+            duration_ms   INTEGER,
+            model         TEXT,
+            llm_calls     INTEGER NOT NULL DEFAULT 0,
+            llm_ms        INTEGER NOT NULL DEFAULT 0,
+            input_tokens  INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            tool_calls    INTEGER NOT NULL DEFAULT 0,
+            tool_errors   INTEGER NOT NULL DEFAULT 0,
+            error         TEXT,
+            trace_id      TEXT
+        );
+        CREATE INDEX runs_started_idx ON runs (started_at DESC);
+        CREATE INDEX runs_user_idx ON runs (user_id, started_at DESC);
+        ALTER TABLE audit_log ADD COLUMN run_id UUID;
+        CREATE INDEX audit_at_idx ON audit_log (at DESC);
+        """,
+    ),
 ]
 
 

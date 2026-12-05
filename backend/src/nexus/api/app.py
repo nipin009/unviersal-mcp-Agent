@@ -15,6 +15,7 @@ from nexus.api import (
     auth_routes,
     health,
     memory_routes,
+    metrics_routes,
     oauth_routes,
     server_routes,
     thread_routes,
@@ -23,8 +24,10 @@ from nexus.config import Settings, get_settings
 from nexus.db.audit import PostgresAuditSink
 from nexus.db.migrations import migrate
 from nexus.db.pool import Pool, create_pool
+from nexus.db.runs import PostgresRunStore
 from nexus.mcp.oauth import OAuthManager, PostgresTokenStore
 from nexus.observability.logging import configure_logging, get_logger
+from nexus.observability.tracing import configure_tracing, shutdown_tracing
 from nexus.runtime import Runtime, open_memory_store, open_runtime
 from nexus.security.auth import ensure_admin
 
@@ -43,6 +46,12 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_json)
+    configure_tracing(
+        settings.otel_endpoint,
+        settings.otel_service_name,
+        settings.otel_capture_content,
+        settings.otel_headers,
+    )
     factory = runtime_factory or _default_factory
 
     @asynccontextmanager
@@ -61,6 +70,7 @@ def create_app(
             else:
                 await _start_runtime(app, stack, pool)
             log.info("nexus_started", version=__version__, agent=app.state.runtime is not None)
+            stack.callback(shutdown_tracing)  # flush spans last
             yield
 
     async def _start_runtime(app: FastAPI, stack: AsyncExitStack, pool: Pool) -> None:
@@ -81,7 +91,11 @@ def create_app(
                 store=await open_memory_store(pool, settings),
             )
         )
-        runs = RunManager(rt.agent, rt.hub, rt.policy, on_complete=rt.after_turn)
+        run_store = PostgresRunStore(pool)
+        await run_store.close_stale()
+        runs = RunManager(
+            rt.agent, rt.hub, rt.policy, on_complete=rt.after_turn, run_store=run_store
+        )
         stack.push_async_callback(runs.shutdown)
         app.state.runtime, app.state.runs = rt, runs
 
@@ -99,6 +113,7 @@ def create_app(
     app.include_router(server_routes.router)
     app.include_router(oauth_routes.router)
     app.include_router(memory_routes.router)
+    app.include_router(metrics_routes.router)
     return app
 
 

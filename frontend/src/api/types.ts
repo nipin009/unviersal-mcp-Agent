@@ -78,6 +78,44 @@ export interface ServerStatus {
   oauth: OAuthGrantInfo | null;
 }
 
+export interface TimelinePoint {
+  t: string;
+  runs: number;
+  errors: number;
+  tool_calls: number;
+  tool_errors: number;
+  llm_ms: number;
+}
+
+export interface MetricsOverview {
+  scope: "all" | "mine";
+  range: { days: number; since: string; bucket: "hour" | "day" };
+  totals: {
+    runs: number;
+    completed: number;
+    errors: number;
+    cancelled: number;
+    awaiting_approval: number;
+    running: number;
+    p50_ms: number | null;
+    p95_ms: number | null;
+    llm_calls: number;
+    llm_ms: number;
+    input_tokens: number;
+    output_tokens: number;
+    tool_calls: number;
+    tool_errors: number;
+    tool_ms: number;
+    success_rate: number | null;
+  };
+  timeline: TimelinePoint[];
+  servers: { server: string; calls: number; errors: number; skipped: number; p50_ms: number | null; p95_ms: number | null; total_ms: number; state: string | null }[];
+  tools: { tool: string; server: string | null; calls: number; errors: number; p50_ms: number | null }[];
+  approvals: Record<string, number>;
+  failures: { at: string; kind: "run" | "tool"; thread_id: string | null; run_id: string | null; tool: string | null; server: string | null; error: string }[];
+  health: { name: string; state: string; tools: number | null; error: string | null }[];
+}
+
 export interface MemoryItem {
   id: string;
   text: string;

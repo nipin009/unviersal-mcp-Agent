@@ -408,6 +408,7 @@ def build_agent(
                     "duration_ms": duration_ms,
                     "args": args,
                     "error": error,
+                    "run_id": configurable.get("run_id"),
                 }
             )
 

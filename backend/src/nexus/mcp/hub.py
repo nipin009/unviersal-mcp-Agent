@@ -27,11 +27,13 @@ from mcp import Client, StdioServerParameters
 from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, Implementation, TextContent, Tool, ToolAnnotations
+from opentelemetry.trace import Status, StatusCode
 
 from nexus import __version__
 from nexus.mcp.config import ServerConfig
 from nexus.mcp.oauth import AuthorizationRequired, Grant, StoredGrantAuth, TokenStore
 from nexus.observability.logging import get_logger
+from nexus.observability.tracing import content, run_span, tool_span
 
 log = get_logger(__name__)
 
@@ -348,7 +350,9 @@ class MCPHub:
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
-        await asyncio.gather(*(s.start() for s in self._servers.values()))
+        # One trace for startup, instead of a root trace per SDK initialize/list call.
+        with run_span("mcp.connect", {"nexus.servers": len(self._servers)}):
+            await asyncio.gather(*(s.start() for s in self._servers.values()))
 
     async def stop(self) -> None:
         await asyncio.gather(*(s.stop() for s in self._servers.values()), return_exceptions=True)
@@ -451,6 +455,24 @@ class MCPHub:
         self, qualified_name: str, arguments: dict[str, Any], timeout: float | None = None
     ) -> CallToolResult:
         spec = self.get_tool(qualified_name)
+        with tool_span(qualified_name, spec.server, arguments) as span:
+            try:
+                result = await self._call(spec, arguments, timeout)
+            except Exception as exc:
+                span.record_exception(exc)
+                span.set_status(Status(StatusCode.ERROR, _describe(exc)))
+                raise
+            if result.is_error:
+                span.set_status(Status(StatusCode.ERROR, "tool returned an error"))
+            out = content(result_to_text(result, 8000))
+            if out is not None:
+                span.set_attribute("output.value", out)
+            return result
+
+    async def _call(
+        self, spec: ToolSpec, arguments: dict[str, Any], timeout: float | None
+    ) -> CallToolResult:
+        qualified_name = spec.qualified_name
         conn = self._servers[spec.server]
         timeout = timeout or conn.config.call_timeout_s
         started = time.perf_counter()

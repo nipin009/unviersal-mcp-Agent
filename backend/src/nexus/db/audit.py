@@ -25,6 +25,7 @@ class AuditRecord(TypedDict, total=False):
     duration_ms: int | None
     args: dict[str, Any]
     error: str | None
+    run_id: str | None
 
 
 class PostgresAuditSink:
@@ -36,8 +37,8 @@ class PostgresAuditSink:
             async with self.pool.connection() as conn:
                 await conn.execute(
                     "INSERT INTO audit_log (user_id, thread_id, tool_call_id, server, tool, risk, "
-                    "decision, status, duration_ms, args, error) "
-                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "decision, status, duration_ms, args, error, run_id) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         record.get("user_id"),
                         record.get("thread_id"),
@@ -50,6 +51,7 @@ class PostgresAuditSink:
                         record.get("duration_ms"),
                         Jsonb(redact(record.get("args") or {})),
                         (record.get("error") or "")[:2000] or None,
+                        record.get("run_id"),
                     ),
                 )
         except Exception as exc:  # auditing must never break the agent run
