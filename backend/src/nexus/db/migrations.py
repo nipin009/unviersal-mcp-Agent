@@ -151,6 +151,15 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX audit_run_idx ON audit_log (run_id);
         """,
     ),
+    (
+        6,
+        "where model time goes: load / prompt / generation",
+        """
+        ALTER TABLE runs ADD COLUMN load_ms INTEGER NOT NULL DEFAULT 0,
+                         ADD COLUMN prompt_ms INTEGER NOT NULL DEFAULT 0,
+                         ADD COLUMN gen_ms INTEGER NOT NULL DEFAULT 0;
+        """,
+    ),
 ]
 
 

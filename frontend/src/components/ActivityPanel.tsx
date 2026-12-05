@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { MetricsOverview, TimelinePoint } from "../api/types";
 import { ConversationsView } from "./ConversationsView";
+import { TimeBreakdown } from "./TimeBreakdown";
 import { Badge, Button, Spinner } from "./ui";
 
 const RANGES = [
@@ -131,6 +132,21 @@ export function ActivityPanel({ isAdmin, onClose, onOpenThread }: { isAdmin: boo
                   sub={`${fmtMs(t.llm_ms)} · ${fmtNum(t.input_tokens + t.output_tokens)} tokens`}
                 />
               </div>
+
+              <Section
+                title="Where the time goes"
+                hint={`${data.time_breakdown.runs} run${data.time_breakdown.runs === 1 ? "" : "s"} with timing details in this period (local Ollama models report them). Hover a segment for its total.`}
+              >
+                <TimeBreakdown
+                  load={data.time_breakdown.load_ms}
+                  prompt={data.time_breakdown.prompt_ms}
+                  gen={data.time_breakdown.gen_ms}
+                  tools={data.time_breakdown.tool_ms}
+                  llm={data.time_breakdown.llm_ms}
+                  inputTokens={data.time_breakdown.input_tokens}
+                  llmCalls={data.time_breakdown.llm_calls}
+                />
+              </Section>
 
               <Section title={`Runs per ${data.range.bucket}`} hint="Hover a bar for details. Failed runs are the red part of each bar.">
                 <Timeline points={data.timeline} bucket={data.range.bucket} />

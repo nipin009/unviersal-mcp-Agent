@@ -284,6 +284,8 @@ async def test_runs_are_recorded_and_metrics_scoped(test_settings: Settings) -> 
         assert m["totals"]["runs"] - before["totals"]["runs"] == 3  # message, message, approval
         assert m["totals"]["llm_calls"] - before["totals"]["llm_calls"] >= 4
         assert m["approvals"].get("rejected", 0) >= 1 and m["approvals"].get("auto", 0) >= 1
+        # scripted test models report no load/prompt/generation split: no breakdown rows
+        assert m["time_breakdown"]["runs"] == 0
         assert any(s["server"] == "demo" and s["calls"] >= 1 for s in m["servers"])
         assert sum(b["runs"] for b in m["timeline"]) >= 3 and m["range"]["bucket"] == "hour"
         assert {s["name"] for s in m["health"]} == {"demo"}

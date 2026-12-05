@@ -95,6 +95,35 @@ use. Local 8B models handle most single tasks well. The evaluation suite shows w
 for example arithmetic across time zones. The planner and self-check features are off by
 default because they didn't help `qwen3:8b`; re-test them with a stronger model.
 
+## Performance
+
+On a local model, nearly all response time is the model reading the prompt and writing the
+answer (tools take well under a second). The Activity dashboard shows the split for your runs
+under **Where the time goes**, and hovering a turn's duration in **Conversations** shows it per
+message. Nexus keeps the time down by:
+
+- **Reusing Ollama's prompt cache.** The system prompt and the tool list stay identical from
+  one message to the next, and per-message context (clock, memories, PDF passages) goes after
+  the user's message. Ollama then reads only the new part of the conversation instead of all
+  of it on every message.
+- **A tool list that changes only when needed**: a message adds a tool only if it is among the
+  best matches and not shown yet.
+- **Keeping the model loaded** (`NEXUS_OLLAMA_KEEP_ALIVE_S`) and loading it at startup.
+- **Memory extraction after the chat goes quiet**, so it never competes with your next message.
+
+What you can do:
+
+- **Give Ollama memory.** If macOS is swapping (`sysctl vm.swapusage`), everything slows down
+  and gets erratic. Lower Docker Desktop's memory limit (Settings → Resources; this stack needs
+  about 4 GB), stop Phoenix when you don't use it (`docker compose stop phoenix`), and close
+  other apps that load models into Ollama.
+- **Optional Ollama settings** (set them for the Ollama app, then restart it):
+  `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` halve the conversation cache's
+  memory with no noticeable quality loss.
+- **Start a new chat for a new topic.** Every message carries the conversation so far; a long
+  chat costs more on every turn even with the cache.
+- A hosted model (Anthropic, OpenAI, …) answers in a few seconds regardless of your machine.
+
 ## Security model
 
 - Sign-in with JWT; failed sign-ins are throttled per account and per client address.

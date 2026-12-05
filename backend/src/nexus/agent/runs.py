@@ -99,6 +99,9 @@ class RunManager:
         task.add_done_callback(lambda t: self._forget(thread_id, t))
         return self._drain(queue)
 
+    def busy(self) -> bool:
+        return bool(self._active)
+
     def _forget(self, thread_id: str, task: asyncio.Task[None]) -> None:
         if self._active.get(thread_id) is task:
             del self._active[thread_id]
@@ -152,12 +155,15 @@ class RunManager:
                 if status == "error":
                     span.set_status(Status(StatusCode.ERROR, error or ""))
                 trace_id = format(span.get_span_context().trace_id, "032x")
-                if self.run_store is not None:
-                    await self.run_store.finish(
-                        run_id,
-                        status,
-                        {**metrics.as_dict(), **counts, "error": error, "trace_id": trace_id},
-                    )
+                try:  # bookkeeping must never leave the client's stream open
+                    if self.run_store is not None:
+                        await self.run_store.finish(
+                            run_id,
+                            status,
+                            {**metrics.as_dict(), **counts, "error": error, "trace_id": trace_id},
+                        )
+                except Exception:
+                    log.exception("run_record_failed", run_id=run_id)
                 emit({"type": "done", "status": status})
                 queue.put_nowait(None)
                 if status == "completed" and self.on_complete is not None:

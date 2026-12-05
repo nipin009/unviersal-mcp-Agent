@@ -156,11 +156,16 @@ async def test_chat_with_uploaded_pdf(test_settings: Settings) -> None:
         assert events[-1]["status"] == "completed"
         result = next(e for e in events if e["type"] == "tool_result")
         assert result["status"] == "success"  # read-only tool: no approval needed
-        # the model saw the attached document in its system prompt and the passage in the result
-        system = next(m for m in model.seen[0] if isinstance(m, SystemMessage))
-        assert "report.pdf (3 pages)" in str(system.content)
+        # the model saw the attached document in the turn's context note, right after the
+        # question (the system prompt stays stable), and the passage in the tool result
+        sent = model.seen[0]
+        assert isinstance(sent[0], SystemMessage) and "report.pdf" not in str(sent[0].content)
+        user_at = next(i for i, m in enumerate(sent) if "warranty" in str(m.content).lower())
+        context = str(sent[user_at + 1].content)
+        assert context.startswith("[Added by the system")
+        assert "report.pdf (3 pages)" in context
         # passages for the question are retrieved automatically, with page labels
-        assert "[report.pdf, p. 3]" in str(system.content) and "24 months" in str(system.content)
+        assert "[report.pdf, p. 3]" in context and "24 months" in context
         tool_msg = next(m for m in model.seen[1] if isinstance(m, ToolMessage))
         assert "24 months" in str(tool_msg.content) and "[report.pdf, p. 3]" in str(
             tool_msg.content

@@ -26,6 +26,8 @@ SELECT count(*)                                              AS runs,
        percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms,
        coalesce(sum(llm_calls), 0)     AS llm_calls,
        coalesce(sum(llm_ms), 0)        AS llm_ms,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms)
+           FILTER (WHERE kind = 'message' AND status = 'completed') AS answer_p50_ms,
        coalesce(sum(input_tokens), 0)  AS input_tokens,
        coalesce(sum(output_tokens), 0) AS output_tokens,
        coalesce(sum(tool_calls), 0)    AS tool_calls,
@@ -69,6 +71,26 @@ SELECT tool, server,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) AS p50_ms
 FROM audit_log WHERE at >= %(since)s AND (%(uid)s::uuid IS NULL OR user_id = %(uid)s::uuid)
 GROUP BY 1, 2 ORDER BY calls DESC, errors DESC LIMIT 12
+"""
+
+# Only runs whose model provider reported the split (Ollama), so older runs and other
+# providers don't show up as unexplained time.
+BREAKDOWN = """
+WITH r AS (
+    SELECT id, llm_ms, load_ms, prompt_ms, gen_ms, input_tokens, llm_calls FROM runs
+    WHERE started_at >= %(since)s AND (%(uid)s::uuid IS NULL OR user_id = %(uid)s::uuid)
+      AND prompt_ms + gen_ms > 0
+)
+SELECT count(*)                          AS runs,
+       coalesce(sum(llm_ms), 0)          AS llm_ms,
+       coalesce(sum(load_ms), 0)         AS load_ms,
+       coalesce(sum(prompt_ms), 0)       AS prompt_ms,
+       coalesce(sum(gen_ms), 0)          AS gen_ms,
+       coalesce(sum(input_tokens), 0)    AS input_tokens,
+       coalesce(sum(llm_calls), 0)       AS llm_calls,
+       (SELECT coalesce(sum(a.duration_ms), 0) FROM audit_log a
+         WHERE a.run_id IN (SELECT id FROM r)) AS tool_ms
+FROM r
 """
 
 DECISIONS = """
@@ -117,6 +139,7 @@ async def overview(
         servers = await (await conn.execute(SERVERS, params)).fetchall()
         tools = await (await conn.execute(TOOLS, params)).fetchall()
         decisions = await (await conn.execute(DECISIONS, params)).fetchall()
+        breakdown = await (await conn.execute(BREAKDOWN, params)).fetchone() or {}
         failures = await (await conn.execute(FAILURES, params)).fetchall()
 
     finished = (totals.get("completed") or 0) + (totals.get("errors") or 0)
@@ -154,6 +177,7 @@ async def overview(
             {k: _num(v) if k not in ("tool", "server") else v for k, v in t.items()} for t in tools
         ],
         "approvals": {d["decision"]: d["n"] for d in decisions},
+        "time_breakdown": {k: int(v or 0) for k, v in breakdown.items()},
         "failures": [
             {
                 "at": f["at"].isoformat(),
@@ -196,7 +220,8 @@ LIMIT %(limit)s
 """
 
 CONV_RUNS = """
-SELECT id, thread_id, kind, status, started_at, duration_ms, input, output, llm_calls, error
+SELECT id, thread_id, kind, status, started_at, duration_ms, input, output, llm_calls, error,
+       llm_ms, load_ms, prompt_ms, gen_ms, input_tokens
 FROM runs WHERE thread_id = ANY(%(threads)s::uuid[]) AND started_at >= %(since)s
 ORDER BY started_at
 """
@@ -264,6 +289,11 @@ async def conversations(
                 "input": r["input"],
                 "output": r["output"],
                 "llm_calls": r["llm_calls"],
+                "llm_ms": r["llm_ms"],
+                "load_ms": r["load_ms"],
+                "prompt_ms": r["prompt_ms"],
+                "gen_ms": r["gen_ms"],
+                "input_tokens": r["input_tokens"],
                 "error": (r["error"] or "")[:300] or None,
                 "tools": by_run.get(r["id"], []),
             }

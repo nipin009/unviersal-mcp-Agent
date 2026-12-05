@@ -28,6 +28,7 @@ def test_settings() -> Settings:
             "admin_email": ADMIN[0],
             "admin_password": SecretStr(ADMIN[1]),
             "memory_enabled": False,  # the test factory supplies an in-memory store
+            "llm_warmup": False,  # scripted test models must not lose a reply to it
             "jwt_secret": SecretStr("x" * 48),
         }
     )

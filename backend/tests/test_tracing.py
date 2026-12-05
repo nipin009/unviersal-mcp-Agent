@@ -13,6 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from nexus.agent.graph import AgentConfig, build_agent
 from nexus.agent.runs import RunManager
 from nexus.observability import tracing
+from nexus.observability.tracing import RunMetrics
 from nexus.security.policy import PolicyEngine
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -103,3 +104,38 @@ async def test_content_not_captured_by_default() -> None:
     _ = [e async for e in runs.start(str(uuid.uuid4()), "u", inp)]
     for span in EXPORTER.get_finished_spans():
         assert "secret email body" not in str(dict(span.attributes or {}))
+
+
+async def test_metrics_split_model_time_when_ollama_reports_it() -> None:
+
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    m = RunMetrics()
+    msg = AIMessage(
+        "hi",
+        response_metadata={
+            "load_duration": 2_000_000_000,
+            "prompt_eval_duration": 3_500_000_000,
+            "eval_duration": 1_250_000_000,
+        },
+    )
+    rid = uuid.uuid4()
+    await m.on_chat_model_start({}, [[]], run_id=rid)
+    await m.on_llm_end(LLMResult(generations=[[ChatGeneration(message=msg)]]), run_id=rid)
+    d = m.as_dict()
+    assert (d["load_ms"], d["prompt_ms"], d["gen_ms"]) == (2000, 3500, 1250)
+
+
+async def test_stream_closes_even_if_recording_the_run_fails() -> None:
+    class Broken(Recorder):
+        async def finish(self, run_id: str, status: str, metrics: dict[str, Any]) -> None:
+            raise RuntimeError("database down")
+
+    model = ScriptedModel(script=[AIMessage("ok")])
+    agent = build_agent(
+        model, FakeHub(), PolicyEngine(), AgentConfig(), checkpointer=InMemorySaver()
+    )  # type: ignore[arg-type]
+    runs = RunManager(agent, FakeHub(), PolicyEngine(), run_store=Broken())  # type: ignore[arg-type]
+    inp = {"messages": [{"role": "user", "content": "hi"}], "steps": 0}
+    events = [e async for e in runs.start(str(uuid.uuid4()), "user-1", inp)]
+    assert events[-1] == {"type": "done", "status": "completed"}

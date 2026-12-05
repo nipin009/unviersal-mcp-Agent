@@ -45,6 +45,9 @@ def to_llm_tool(spec: ToolSpec) -> dict[str, Any]:
     params = clean_schema(spec.input_schema) or {}
     if params.get("type") != "object":
         params = {"type": "object", "properties": {}}
+    # Full descriptions on purpose: shortening them (about 20% fewer prompt tokens) changed how
+    # qwen3:8b approached SQL tasks (exploring schemas instead of following the server's
+    # instructions), so the eval suite failed. Prompt caching recovers most of that cost.
     desc = spec.description
     if len(desc) > MAX_DESCRIPTION:
         desc = desc[: MAX_DESCRIPTION - 1] + "…"

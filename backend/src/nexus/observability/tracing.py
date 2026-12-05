@@ -156,6 +156,11 @@ class RunMetrics(AsyncCallbackHandler):
     input_tokens: int = 0
     output_tokens: int = 0
     model: str | None = None
+    # Where model time went, when the provider reports it (Ollama): loading the model, reading
+    # the prompt, writing the answer. Milliseconds, summed over the run's calls.
+    load_ms: int = 0
+    prompt_ms: int = 0
+    gen_ms: int = 0
     _open: dict[UUID, _LLMCall] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -209,6 +214,10 @@ class RunMetrics(AsyncCallbackHandler):
         usage = _usage(response)
         self.input_tokens += usage[0]
         self.output_tokens += usage[1]
+        phases = _phases(response)
+        self.load_ms += phases[0]
+        self.prompt_ms += phases[1]
+        self.gen_ms += phases[2]
         if call.span is not None:
             set_attrs(
                 call.span,
@@ -239,6 +248,9 @@ class RunMetrics(AsyncCallbackHandler):
             "llm_ms": self.llm_ms,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
+            "load_ms": self.load_ms,
+            "prompt_ms": self.prompt_ms,
+            "gen_ms": self.gen_ms,
         }
 
 
@@ -249,6 +261,19 @@ def _usage(response: LLMResult) -> tuple[int, int]:
             if meta:
                 return int(meta.get("input_tokens", 0)), int(meta.get("output_tokens", 0))
     return 0, 0
+
+
+def _phases(response: LLMResult) -> tuple[int, int, int]:
+    """(load, prompt, generation) ms from Ollama's response metadata; zeros elsewhere."""
+    for gens in response.generations:
+        for g in gens:
+            meta = getattr(getattr(g, "message", None), "response_metadata", None) or {}
+            if "eval_duration" in meta or "prompt_eval_duration" in meta:
+                return tuple(  # type: ignore[return-value]
+                    round(int(meta.get(k) or 0) / 1e6)
+                    for k in ("load_duration", "prompt_eval_duration", "eval_duration")
+                )
+    return 0, 0, 0
 
 
 def _output_text(response: LLMResult) -> dict[str, Any]:

@@ -35,7 +35,8 @@ class PostgresRunStore:
                     "duration_ms = (extract(epoch FROM now() - started_at) * 1000)::int, "
                     "model = %s, llm_calls = %s, llm_ms = %s, input_tokens = %s, "
                     "output_tokens = %s, tool_calls = %s, tool_errors = %s, error = %s, "
-                    "trace_id = %s, output = %s WHERE id = %s",
+                    "trace_id = %s, output = %s, load_ms = %s, prompt_ms = %s, gen_ms = %s "
+                    "WHERE id = %s",
                     (
                         status,
                         metrics.get("model"),
@@ -48,6 +49,9 @@ class PostgresRunStore:
                         (metrics.get("error") or "")[:2000] or None,
                         metrics.get("trace_id"),
                         metrics.get("output"),
+                        metrics.get("load_ms", 0),
+                        metrics.get("prompt_ms", 0),
+                        metrics.get("gen_ms", 0),
                         run_id,
                     ),
                 )

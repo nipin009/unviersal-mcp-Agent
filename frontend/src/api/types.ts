@@ -98,6 +98,11 @@ export interface TurnActivity {
   input: string | null;
   output: string | null;
   llm_calls: number;
+  llm_ms: number | null;
+  load_ms: number;
+  prompt_ms: number;
+  gen_ms: number;
+  input_tokens: number | null;
   error: string | null;
   tools: ToolCallActivity[];
 }
@@ -154,12 +159,14 @@ export interface MetricsOverview {
     tool_calls: number;
     tool_errors: number;
     tool_ms: number;
+    answer_p50_ms: number | null;
     success_rate: number | null;
   };
   timeline: TimelinePoint[];
   servers: { server: string; calls: number; errors: number; skipped: number; p50_ms: number | null; p95_ms: number | null; total_ms: number; state: string | null }[];
   tools: { tool: string; server: string | null; calls: number; errors: number; p50_ms: number | null }[];
   approvals: Record<string, number>;
+  time_breakdown: { runs: number; llm_ms: number; load_ms: number; prompt_ms: number; gen_ms: number; input_tokens: number; llm_calls: number; tool_ms: number };
   failures: { at: string; kind: "run" | "tool"; thread_id: string | null; run_id: string | null; tool: string | null; server: string | null; error: string }[];
   health: { name: string; state: string; tools: number | null; error: string | null }[];
 }

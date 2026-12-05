@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     embedding_model: str = "nomic-embed-text"
     llm_reasoning: bool = False  # enable "thinking" on models that support it (slower)
     ollama_num_ctx: int = 16384
+    # Keep models loaded between messages (Ollama's default unloads them after 5 idle minutes,
+    # and reloading costs seconds). Seconds; -1 = until Ollama stops.
+    ollama_keep_alive_s: int = 3600
+    llm_warmup: bool = True  # load the model when the API starts, not on the first message
     openai_compatible_api_key: SecretStr = SecretStr("not-needed")
 
     agent_max_steps: int = 15
@@ -59,6 +63,9 @@ class Settings(BaseSettings):
     agent_reflect: bool = False
     context_budget_tokens: int = 6000  # conversation tokens sent per call (tools/system extra)
     memory_enabled: bool = True
+    # Extract memories once a conversation has been quiet this long: on a local model the
+    # extraction would otherwise compete with (and evict the cache of) the next message.
+    memory_write_delay_s: float = 45.0
     memory_recall_k: int = 5
     memory_min_score: float = 0.0
     # Uploaded documents (PDF chat). Needs the embedding model (Ollama nomic-embed-text).

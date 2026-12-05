@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Any
@@ -37,6 +39,12 @@ log = get_logger(__name__)
 
 # (settings, checkpointer, audit sink) -> async context manager yielding a Runtime.
 RuntimeFactory = Callable[..., AbstractAsyncContextManager[Runtime]]
+
+
+async def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
 
 def _default_factory(settings: Settings, **kwargs: Any) -> AbstractAsyncContextManager[Runtime]:
@@ -104,6 +112,9 @@ def create_app(
         )
         stack.push_async_callback(runs.shutdown)
         app.state.runtime, app.state.runs = rt, runs
+        rt.is_busy = runs.busy
+        warmup = asyncio.create_task(rt.warm_up(), name="model-warmup")
+        stack.push_async_callback(_cancel, warmup)
 
     if problems := production_problems(settings):
         raise RuntimeError("unsafe production settings:\n- " + "\n- ".join(problems))

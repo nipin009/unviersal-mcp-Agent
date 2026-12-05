@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import contextlib
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer
 
-from nexus.agent.context import current_turn
+from nexus.agent.context import NOSTREAM, turn_start
 from nexus.agent.graph import AgentConfig, AgentState, AuditSink, build_agent
 from nexus.agent.tool_selection import ToolSelector
 from nexus.config import LLMProvider, Settings
@@ -32,6 +35,17 @@ from nexus.security.policy import PolicyEngine
 log = get_logger(__name__)
 
 
+def last_turns(messages: Sequence[AnyMessage], n: int) -> list[list[AnyMessage]]:
+    """The last `n` user turns, oldest first."""
+    out: list[list[AnyMessage]] = []
+    rest = list(messages)
+    while rest and len(out) < n:
+        start = turn_start(rest)
+        out.insert(0, rest[start:])
+        rest = rest[:start]
+    return out
+
+
 @dataclass
 class Runtime:
     settings: Settings
@@ -43,29 +57,72 @@ class Runtime:
     memory_writer: MemoryWriter | None = None
     documents: DocumentLibrary | None = None
     _background: set[asyncio.Task[None]] = field(default_factory=set)
+    # Memory extraction waiting for a quiet moment: thread -> (task, user, turns to process).
+    _pending: dict[str, tuple[asyncio.Task[None], str | None, int]] = field(default_factory=dict)
+    _flush: asyncio.Event = field(default_factory=asyncio.Event)
+    # Set by the API: True while any agent run is in progress (they share the local model).
+    is_busy: Callable[[], bool] = lambda: False
 
     def after_turn(self, user_id: str | None, thread_id: str) -> None:
-        """Start background work for a finished turn (memory extraction). Never raises."""
+        """Schedule memory extraction for a finished turn, once the conversation has been quiet
+        for `memory_write_delay_s`; turns finished meanwhile are processed together."""
         if self.memory_writer is None:
             return
-        task = asyncio.create_task(self._remember(user_id, thread_id), name=f"memory:{thread_id}")
+        turns = 1
+        if (pending := self._pending.pop(thread_id, None)) is not None:
+            task, _, waiting = pending
+            if task.cancel():  # still waiting: fold its turns into this one
+                turns += waiting
+        task = asyncio.create_task(
+            self._remember_later(user_id, thread_id, turns), name=f"memory:{thread_id}"
+        )
+        self._pending[thread_id] = (task, user_id, turns)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    async def _remember(self, user_id: str | None, thread_id: str) -> None:
+    async def _remember_later(self, user_id: str | None, thread_id: str, turns: int) -> None:
+        delay = self.settings.memory_write_delay_s
+        try:
+            while True:
+                if not self._flush.is_set():
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._flush.wait(), delay)
+                if self._flush.is_set() or not self.is_busy():
+                    break
+        except asyncio.CancelledError:
+            return
+        entry = self._pending.get(thread_id)
+        if entry is not None and entry[0] is asyncio.current_task():
+            del self._pending[thread_id]
+        await self._remember(user_id, thread_id, turns)
+
+    async def _remember(self, user_id: str | None, thread_id: str, turns: int = 1) -> None:
         assert self.memory_writer is not None
         try:
             state = await self.agent.aget_state({"configurable": {"thread_id": thread_id}})
             messages = (state.values or {}).get("messages", [])
-            if messages:
-                await self.memory_writer.process(user_id, thread_id, current_turn(messages))
+            for turn in last_turns(messages, turns):
+                await self.memory_writer.process(user_id, thread_id, turn)
         except Exception as exc:
             log.warning("memory_write_failed", error=f"{type(exc).__name__}: {exc}"[:300])
 
+    async def warm_up(self) -> None:
+        """Load the local model now so the first message doesn't wait for it. Never raises."""
+        if not self.settings.llm_warmup or type(self.model).__name__ != "ChatOllama":
+            return
+        started = time.perf_counter()
+        try:
+            await self.model.with_config(NOSTREAM).ainvoke([HumanMessage("Reply with: ok")])
+            log.info("model_warm", seconds=round(time.perf_counter() - started, 1))
+        except Exception as exc:
+            log.warning("model_warmup_failed", error=f"{type(exc).__name__}: {exc}"[:200])
+
     async def drain(self) -> None:
-        """Wait for background work (CLI exit, shutdown, tests)."""
+        """Run pending background work now and wait for it (CLI exit, shutdown, tests)."""
+        self._flush.set()
         if self._background:
             await asyncio.gather(*self._background, return_exceptions=True)
+        self._flush.clear()
         if self.documents is not None:
             await self.documents.drain()
 

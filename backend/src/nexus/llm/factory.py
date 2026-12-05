@@ -32,6 +32,7 @@ def create_chat_model(
             temperature=temperature,
             reasoning=settings.llm_reasoning,
             num_ctx=settings.ollama_num_ctx,
+            keep_alive=settings.ollama_keep_alive_s,
         )
 
     from langchain.chat_models import init_chat_model
@@ -64,7 +65,11 @@ def create_embeddings(settings: Settings) -> Embeddings:
     if settings.embedding_provider == "ollama":
         from langchain_ollama import OllamaEmbeddings
 
-        return OllamaEmbeddings(model=settings.embedding_model, base_url=settings.ollama_base_url)
+        return OllamaEmbeddings(
+            model=settings.embedding_model,
+            base_url=settings.ollama_base_url,
+            keep_alive=settings.ollama_keep_alive_s,
+        )
     from langchain.embeddings import init_embeddings
 
     return init_embeddings(settings.embedding_model, provider=settings.embedding_provider)

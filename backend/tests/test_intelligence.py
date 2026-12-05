@@ -148,9 +148,9 @@ async def test_agent_recalls_memories_into_prompt_for_the_right_user() -> None:
         memory=mem,
     )
     await agent.ainvoke(turn("hello"), cfg("u1"))
-    assert "Priya" in str(model.seen[0][0].content)
+    assert "Priya" in "".join(str(m.content) for m in model.seen[0])  # in the turn note
     await agent.ainvoke(turn("hello"), cfg("u2"))
-    assert "Priya" not in str(model.seen[1][0].content)
+    assert "Priya" not in "".join(str(m.content) for m in model.seen[1])
 
 
 # --------------------------------------------------------------------------- memory writer
@@ -217,7 +217,7 @@ async def test_planner_plan_reaches_prompt() -> None:
     )
     out = await agent.ainvoke(turn("look something up and then save it"), cfg())
     assert out["plan"] == "1. look up\n2. save it"
-    assert "2. save it" in str(model.seen[1][0].content)
+    assert "2. save it" in "".join(str(m.content) for m in model.seen[1])
 
 
 async def test_reflection_sends_agent_back_once() -> None:

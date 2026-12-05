@@ -94,6 +94,7 @@ class ToolSelector:
     top_k: int = 12
     threshold: int = 20  # bind everything when the catalogue is this small
     pinned: list[str] = field(default_factory=list)
+    sticky_add: int = 5  # best matches a kept tool set must contain (see select)
     _cache: dict[str, list[float]] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _embeddings_ok: bool = True
@@ -108,15 +109,34 @@ class ToolSelector:
         keep: set[str] | None = None,
         context: dict[str, str] | None = None,
         core: dict[str, set[str]] | None = None,
+        shown: Sequence[str] = (),
+        sticky_max: int = 0,
     ) -> list[ToolSpec]:
+        """The tools to bind for a request.
+
+        With `shown` (the tools bound on the previous call) and `sticky_max`, the previous set is
+        kept as is (same order) and only the few best matches it lacks are appended. An
+        identical tool list keeps the prompt prefix identical, which lets a local model server
+        reuse its cache of the conversation instead of reading it all again. When the merged
+        set would exceed `sticky_max`, a fresh selection is made."""
         if not self.active(specs):
             return list(specs)
         keep = (keep or set()) | set(self.pinned)
         ranked = await self.rank(specs, query, context)
-        chosen = {s.qualified_name for s in ranked[: self.top_k]} | keep
         by_name = {s.qualified_name: s for s in specs}
-        for server in {by_name[n].server for n in chosen if n in by_name}:
-            chosen |= (core or {}).get(server, set())
+
+        def with_core(names: set[str]) -> set[str]:
+            for server in {by_name[n].server for n in names if n in by_name}:
+                names |= (core or {}).get(server, set())
+            return names
+
+        base = [n for n in shown if n in by_name]
+        if sticky_max and base:
+            needed = with_core({s.qualified_name for s in ranked[: self.sticky_add]} | keep)
+            new = [s.qualified_name for s in specs if s.qualified_name in needed - set(base)]
+            if len(base) + len(new) <= sticky_max:
+                return [by_name[n] for n in [*base, *new]]
+        chosen = with_core({s.qualified_name for s in ranked[: self.top_k]} | keep)
         return [s for s in specs if s.qualified_name in chosen]
 
     async def rank(

@@ -42,9 +42,17 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, interrupt
 
-from nexus.agent.context import ContextWindow, Prepared, current_turn, note, text_of
+from nexus.agent.context import (
+    ContextWindow,
+    Prepared,
+    current_turn,
+    is_user_message,
+    note,
+    text_of,
+    turn_start,
+)
 from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflect
-from nexus.agent.prompts import build_system_prompt
+from nexus.agent.prompts import build_system_prompt, build_turn_context
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
 from nexus.documents.library import DocumentLibrary
@@ -101,6 +109,8 @@ class AgentState(TypedDict):
     doc_passages: NotRequired[list[str]]  # passages retrieved for the current user message
     summary: NotRequired[str | None]  # running summary of messages[:summary_upto]
     summary_upto: NotRequired[int]
+    turn_context: NotRequired[str | None]  # per-turn note (clock, memories, passages)
+    shown_tools: NotRequired[list[str]]  # tools bound on the last model call, in order
 
 
 class ApprovalResponse(TypedDict, total=False):
@@ -119,6 +129,9 @@ class AgentConfig:
     context_budget_tokens: int = 0  # 0 = send the whole conversation
     recall_k: int = 5
     doc_passages_k: int = 4  # passages auto-retrieved per message from attached documents
+    # Keep earlier turns' tools bound (up to this many) so the prompt prefix stays identical
+    # and the model server can reuse its cache of the conversation. 0 = select afresh each call.
+    sticky_tools_max: int = 24
 
 
 @dataclass
@@ -128,6 +141,16 @@ class _Planned:
     decision: Decision | None
     error: str | None = None
     meta: bool = False  # handled by the agent itself (find_tools), not an MCP server
+
+
+def with_context(messages: list[AnyMessage], context: str) -> list[AnyMessage]:
+    """Insert the per-turn context note right after the message that started the turn.
+
+    Everything before it (system prompt, tools, earlier turns) is then identical from one turn
+    to the next, so the model server can reuse its cache of it."""
+    start = turn_start(messages)
+    at = start + 1 if messages and is_user_message(messages[start]) else 0
+    return [*messages[:at], note(context), *messages[at:]]
 
 
 def announces_unfinished_work(message: AIMessage) -> bool:
@@ -193,7 +216,13 @@ def build_agent(
         used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
         keep = used | set(state.get("discovered_tools", []))
         chosen = await selector.select(
-            specs, _turn_query(turn), keep, hub.server_descriptions(), hub.core_tools()
+            specs,
+            _turn_query(turn),
+            keep,
+            hub.server_descriptions(),
+            hub.core_tools(),
+            shown=state.get("shown_tools") or [],
+            sticky_max=cfg.sticky_tools_max,
         )
         return chosen, True
 
@@ -255,6 +284,12 @@ def build_agent(
                 log.info("plan_made", steps=(out["plan"] or "").count("\n") + 1)
             except Exception as exc:
                 log.warning("planner_failed", error=str(exc)[:200])
+        out["turn_context"] = build_turn_context(
+            memories=out["memories"],
+            plan=out["plan"],
+            documents=out["documents"],
+            doc_passages=out["doc_passages"],
+        )
         return out
 
     async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
@@ -269,19 +304,18 @@ def build_agent(
             if window
             else Prepared(state["messages"], state.get("summary"), {})
         )
+        servers = {s.server for s in specs}
         system = SystemMessage(
             build_system_prompt(
-                cfg.timezone,
-                hub.server_instructions(),
+                {k: v for k, v in hub.server_instructions().items() if k in servers},
+                timezone=cfg.timezone,
                 partial_tools=partial,
-                memories=state.get("memories") or [],
-                plan=state.get("plan"),
                 summary=prepared.summary,
-                documents=state.get("documents") or [],
-                doc_passages=state.get("doc_passages") or [],
             )
         )
-        messages: list[AnyMessage] = [system, *prepared.messages]
+        context = state.get("turn_context")
+        history = with_context(prepared.messages, context) if context else prepared.messages
+        messages: list[AnyMessage] = [system, *history]
         if steps >= cfg.max_steps - 1:
             messages.append(
                 note(
@@ -290,7 +324,12 @@ def build_agent(
                 )
             )
         response = await llm.ainvoke(messages, config)
-        return {"messages": [response], "steps": steps + 1, **prepared.updates}
+        return {
+            "messages": [response],
+            "steps": steps + 1,
+            "shown_tools": [s.qualified_name for s in specs],
+            **prepared.updates,
+        }
 
     async def tools(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         configurable = config.get("configurable", {})

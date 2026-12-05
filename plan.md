@@ -359,3 +359,24 @@ START → load_context (memories, user profile, selected tools)
 - Admins see all users' conversations, including message text; other users see only their own. "Open this chat" appears only for your own chats.
 - Migration v5: `runs.input` / `runs.output`. The automatic per-message PDF retrieval is now audited as `documents__search_auto` (query and pages found), so answers grounded in a PDF show what was retrieved.
 - Turns from before this change show "(not recorded)" for the question.
+
+**Latency work (2026-12-05):**
+- Diagnosis from recorded runs and Ollama's per-call timings: model time was 97% of a run, nearly all of it spent reading the prompt.
+  - Every message re-read the whole conversation, because the system prompt began with the current time and the tool list was reselected each turn; both sit before the history, so Ollama's prefix cache never matched.
+  - The background memory writer ran right after each answer, competing with the next message and evicting the conversation from Ollama's cache.
+  - The Mac was swapping heavily (20.7 of 21.5 GB swap used): Ollama 7 GB, Docker VM 7.7 GB, other apps.
+- Changes:
+  - System prompt holds only the date (it changes once a day). Per-turn context (memories, documents, passages, plan) goes in a note right after the user's message, and only when there is something to add.
+  - Sticky tool selection: the previous call's tools are kept in order, and a message adds only those of its top-5 matches that are missing (cap 24, then a fresh selection).
+  - Server instructions are sent only for servers whose tools are shown.
+  - Keep-alive of 1 h, and the model is loaded at API start.
+  - Memory extraction waits until the chat has been quiet for 45 s and no run is in progress; turns finished in the meantime are batched.
+  - The run stream always closes, even if recording the run fails (a hang found by a test).
+  - Runs record load / prompt / generation time; the Activity dashboard has a "Where the time goes" bar with a diagnosis, and Conversations shows the split per turn.
+- Tried and reverted: shortening tool and parameter descriptions (about 20% fewer prompt tokens). qwen3:8b then explored schemas instead of following the postgres instructions, failing sql_revenue 3/3.
+  - Wording matters too: "the user's time zone is X… call the time tool" made the model use the user's zone for Tokyo and broke SQL runs; the original "Current date: … (zone, weekday)" wording is kept.
+- Results:
+  - 8-turn benchmark: 169.6 s → 143.0 s total. Turns with an unchanged prefix are now 1.4 s instead of 7.4 s.
+  - A/B on sql_revenue, time_difference and report_file (3 runs each): old code 6/9 in 315 s, new code 9/9 in 245 s.
+  - Full evals: 9/9 in 230 s, the first full pass.
+  - The remaining slow turns are those where the tool list changes (first turns, topic switches) and generation (about 20 tokens/s on this machine).

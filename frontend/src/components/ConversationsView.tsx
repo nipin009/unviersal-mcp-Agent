@@ -133,7 +133,16 @@ function Turn({ turn, last }: { turn: TurnActivity; last: boolean }) {
         <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">{turn.input ?? <span className="text-zinc-400">(not recorded)</span>}</p>
         <span className="flex shrink-0 items-center gap-1 text-[11px] text-zinc-500">
           <Clock size={11} aria-hidden />
-          {fmtTime(turn.started_at)} · {fmtMs(turn.duration_ms)}
+          {fmtTime(turn.started_at)} ·{" "}
+          <span
+            title={
+              turn.prompt_ms || turn.gen_ms
+                ? `Model: reading the prompt ${fmtMs(turn.prompt_ms)} (${(turn.input_tokens ?? 0).toLocaleString()} tokens), writing ${fmtMs(turn.gen_ms)}${turn.load_ms > 500 ? `, loading ${fmtMs(turn.load_ms)}` : ""}`
+                : undefined
+            }
+          >
+            {fmtMs(turn.duration_ms)}
+          </span>
         </span>
       </div>
       {turn.tools.length > 0 && (
