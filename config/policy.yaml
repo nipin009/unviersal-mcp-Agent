@@ -53,3 +53,18 @@ rules:
            browser_press_key, browser_drag, browser_drop, browser_handle_dialog]
     risk: write
     reason: "page interaction may submit forms; approve once per conversation"
+
+  # ---------------------------------------------------------------- google workspace
+  # Creating/updating events emails invitations to attendees; RSVPs notify the organizer.
+  - server: calendar
+    tool: [create_event, update_event, respond_to_event]
+    risk: external_comm
+    reason: "notifies attendees by email"
+  - server: drive
+    tool: [share_file, request_access]
+    risk: external_comm
+    reason: "grants or requests access for other people"
+  - server: gmail
+    tool: [apply_sensitive_thread_label, apply_sensitive_message_label]
+    approval: deny
+    reason: "sensitive labels are not needed by the assistant"

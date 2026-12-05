@@ -36,6 +36,8 @@ ignore = [
 # f-strings there only interpolate constant column lists / fixed clauses; all values are bound.
 "mcp_servers/nexus_core/src/nexus_core/store.py" = ["S608"]
 "backend/src/nexus/db/threads.py" = ["S608"]
+# OAuth protocol constants ("client_secret_basic", "Bearer") are not credentials.
+"backend/src/nexus/mcp/oauth.py" = ["S105", "S106"]
 
 [tool.mypy]
 python_version = "3.12"

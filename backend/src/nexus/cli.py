@@ -6,6 +6,8 @@ import argparse
 import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from rich.console import Console
@@ -58,11 +60,30 @@ def _setup() -> Any:
     return settings
 
 
+@asynccontextmanager
+async def _token_store(settings: Any) -> AsyncIterator[Any]:
+    """Grants connected through the web UI, when the database is reachable."""
+    from nexus.db.migrations import migrate
+    from nexus.db.pool import create_pool
+    from nexus.mcp.oauth import PostgresTokenStore
+
+    pool = create_pool(settings.database_url)
+    try:
+        await pool.open(wait=True, timeout=5)
+        await migrate(pool)
+        yield PostgresTokenStore(pool, settings.secret_key.get_secret_value())
+    except Exception as exc:
+        console.print(f"[yellow]  ! OAuth tokens unavailable ({type(exc).__name__})[/]")
+        yield None
+    finally:
+        await pool.close()
+
+
 async def _tools() -> None:
     from nexus.runtime import open_runtime
 
     settings = _setup()
-    async with open_runtime(settings) as rt:
+    async with _token_store(settings) as tokens, open_runtime(settings, token_store=tokens) as rt:
         status = Table(title="MCP servers")
         for col in ("server", "state", "protocol", "tools", "error"):
             status.add_column(col)
@@ -90,9 +111,16 @@ async def _chat(args: argparse.Namespace) -> None:
     from nexus.runtime import open_runtime
 
     settings = _setup()
-    async with open_runtime(
-        settings, checkpointer=InMemorySaver(), provider=args.provider, model=args.model
-    ) as rt:
+    async with (
+        _token_store(settings) as tokens,
+        open_runtime(
+            settings,
+            checkpointer=InMemorySaver(),
+            provider=args.provider,
+            model=args.model,
+            token_store=tokens,
+        ) as rt,
+    ):
         connected = [s for s in rt.hub.status() if s["state"] == "connected"]
         console.print(
             f"[bold]Nexus[/] · model [cyan]{args.provider or settings.llm_provider}:"

@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request, status
 from nexus.agent.runs import RunManager
 from nexus.db.pool import Pool
 from nexus.db.threads import get_thread
+from nexus.mcp.oauth import OAuthManager
 from nexus.runtime import Runtime
 from nexus.security.auth import User
 
@@ -23,6 +24,13 @@ def runtime(request: Request) -> Runtime:
     if rt is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "agent runtime not available")
     return rt  # type: ignore[no-any-return]
+
+
+def oauth_manager(request: Request) -> OAuthManager:
+    mgr: OAuthManager | None = getattr(request.app.state, "oauth", None)
+    if mgr is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "OAuth is not available")
+    return mgr
 
 
 def runs(request: Request) -> RunManager:

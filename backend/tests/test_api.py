@@ -211,3 +211,18 @@ async def test_servers_tools_and_readiness(test_settings: Settings) -> None:
         }
         ready = (await client.get("/health/ready")).json()
         assert ready["status"] == "ok" and ready["checks"]["agent"]["tools"] == 3
+
+
+async def test_oauth_routes_guarded(test_settings: Settings) -> None:
+    async with running_app(test_settings, []) as (client, _):
+        admin = await login(client)
+        r = await client.get("/oauth/callback", params={"state": "forged", "code": "x"})
+        assert r.status_code == 400 and "unknown or expired" in r.text
+        assert (
+            "<script>alert"
+            not in (
+                await client.get("/oauth/callback", params={"state": "<script>alert(1)</script>"})
+            ).text
+        )
+        assert (await client.post("/servers/nope/oauth/start", headers=admin)).status_code == 404
+        assert (await client.post("/servers/demo/oauth/start")).status_code == 401

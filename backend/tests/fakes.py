@@ -41,6 +41,7 @@ def call(name: str, args: dict[str, Any], id_: str) -> dict[str, Any]:
 class FakeHub:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.owners: dict[str, str] = {}  # server -> owning user id (OAuth servers)
         self._tools = {
             s.qualified_name: s
             for s in [
@@ -72,6 +73,9 @@ class FakeHub:
         if name not in self._tools:
             raise ToolNotFoundError(name)
         return self._tools[name]
+
+    def can_use(self, server: str, user_id: str | None) -> bool:
+        return server not in self.owners or user_id is None or self.owners[server] == user_id
 
     def server_descriptions(self) -> dict[str, str]:
         return {}

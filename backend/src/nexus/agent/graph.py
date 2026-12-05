@@ -139,7 +139,9 @@ def build_agent(
     # ------------------------------------------------------------------ nodes
     async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         steps = state.get("steps", 0)
-        specs = hub.list_tools()  # read live, so servers added at runtime are usable
+        user_id = config.get("configurable", {}).get("user_id")
+        # Read live, so servers added at runtime are usable; hide accounts of other users.
+        specs = [s for s in hub.list_tools() if hub.can_use(s.server, user_id)]
         partial = selector is not None and selector.active(specs)
         if partial:
             assert selector is not None
@@ -188,6 +190,8 @@ def build_agent(
                 continue
             try:
                 spec = hub.get_tool(call["name"])
+                if not hub.can_use(spec.server, configurable.get("user_id")):
+                    raise ToolNotFoundError(call["name"])
             except ToolNotFoundError:
                 planned.append(_Planned(call, None, None, f"Unknown tool {call['name']!r}."))
                 continue
@@ -241,7 +245,10 @@ def build_agent(
         async def find_tools(p: _Planned) -> ToolMessage:
             assert selector is not None
             query = str(p.call["args"].get("query", ""))
-            ranked = (await selector.rank(hub.list_tools(), query, hub.server_descriptions()))[:8]
+            usable = [
+                s for s in hub.list_tools() if hub.can_use(s.server, configurable.get("user_id"))
+            ]
+            ranked = (await selector.rank(usable, query, hub.server_descriptions()))[:8]
             discovered.update(s.qualified_name for s in ranked)
             lines = [f"- {s.qualified_name}: {s.description[:160]}" for s in ranked]
             return ToolMessage(

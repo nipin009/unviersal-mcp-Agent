@@ -69,11 +69,21 @@ export type ApprovalDecision =
 export interface ServerStatus {
   name: string;
   transport: "stdio" | "http";
-  state: "disabled" | "unavailable" | "connecting" | "connected" | "failed" | "stopped";
+  state: "disabled" | "unavailable" | "needs_auth" | "connecting" | "connected" | "failed" | "stopped";
   error: string | null;
   protocol_version: string | null;
   tools: number;
   description: string;
+  auth: "none" | "bearer" | "oauth";
+  oauth: OAuthGrantInfo | null;
+}
+
+export interface OAuthGrantInfo {
+  owner_user_id: string | null;
+  scopes: string[];
+  expires_at: number | null;
+  refreshable: boolean;
+  connected_at: number;
 }
 
 export interface ToolInfo {

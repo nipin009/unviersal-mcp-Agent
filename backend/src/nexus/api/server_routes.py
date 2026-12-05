@@ -16,10 +16,12 @@ async def list_servers(_: CurrentUser, request: Request) -> list[dict[str, Any]]
 
 
 @router.get("/tools")
-async def list_tools(_: CurrentUser, request: Request) -> list[dict[str, Any]]:
+async def list_tools(user: CurrentUser, request: Request) -> list[dict[str, Any]]:
     rt = runtime(request)
     out = []
     for spec in rt.hub.list_tools():
+        if not rt.hub.can_use(spec.server, str(user.id)):
+            continue  # another user's connected account
         d = rt.policy.decide(spec)
         out.append(
             {

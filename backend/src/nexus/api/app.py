@@ -11,11 +11,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from nexus import __version__
 from nexus.agent.runs import RunManager
-from nexus.api import auth_routes, health, server_routes, thread_routes
+from nexus.api import auth_routes, health, oauth_routes, server_routes, thread_routes
 from nexus.config import Settings, get_settings
 from nexus.db.audit import PostgresAuditSink
 from nexus.db.migrations import migrate
 from nexus.db.pool import Pool, create_pool
+from nexus.mcp.oauth import OAuthManager, PostgresTokenStore
 from nexus.observability.logging import configure_logging, get_logger
 from nexus.runtime import Runtime, open_runtime
 from nexus.security.auth import ensure_admin
@@ -41,6 +42,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings
         app.state.runtime = None
+        app.state.oauth = None
         async with AsyncExitStack() as stack:
             pool: Pool = create_pool(settings.database_url)
             app.state.pool = pool
@@ -61,8 +63,15 @@ def create_app(
         await ensure_admin(pool, settings)
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
+        tokens = PostgresTokenStore(pool, settings.secret_key.get_secret_value())
+        app.state.oauth = OAuthManager(tokens, f"{settings.public_url.rstrip('/')}/oauth/callback")
         rt = await stack.enter_async_context(
-            factory(settings, checkpointer=checkpointer, audit=PostgresAuditSink(pool))
+            factory(
+                settings,
+                checkpointer=checkpointer,
+                audit=PostgresAuditSink(pool),
+                token_store=tokens,
+            )
         )
         runs = RunManager(rt.agent, rt.hub, rt.policy)
         stack.push_async_callback(runs.shutdown)
@@ -80,6 +89,7 @@ def create_app(
     app.include_router(auth_routes.router)
     app.include_router(thread_routes.router)
     app.include_router(server_routes.router)
+    app.include_router(oauth_routes.router)
     return app
 
 

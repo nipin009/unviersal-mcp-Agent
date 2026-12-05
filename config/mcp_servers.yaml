@@ -102,3 +102,73 @@ servers:
       Authorization: Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}
       X-MCP-Toolsets: ${GITHUB_TOOLSETS:-context,repos,issues,pull_requests,users}
       X-MCP-Readonly: ${GITHUB_READONLY:-false}
+
+  # ---------------------------------------------------------------- OAuth servers
+  # Connect them from the UI (Servers panel → Connect). Tokens are stored encrypted in
+  # Postgres and act as the admin who connected them; only that user's chats can use them.
+
+  notion:
+    description: >-
+      Notion workspace of the connected user (official hosted server): search pages and
+      databases, read pages, create and update pages, comments.
+    transport: http
+    url: https://mcp.notion.com/mcp
+    auth: oauth          # dynamic client registration: no setup needed
+
+  slack:
+    description: >-
+      Slack workspace of the connected user (official hosted server): search messages,
+      read channels and threads, send messages (always confirmed first).
+    transport: http
+    url: https://mcp.slack.com/mcp
+    auth: oauth
+    oauth:               # needs a Slack app (api.slack.com/apps) installed by a workspace admin
+      client_id: ${SLACK_CLIENT_ID}
+      client_secret: ${SLACK_CLIENT_SECRET}
+      scopes: [search:read.public, search:read.private, search:read.im, search:read.mpim,
+               search:read.users, channels:read, channels:history, groups:read,
+               groups:history, im:read, im:history, mpim:read, mpim:history, users:read,
+               chat:write]
+
+  # Google Workspace official MCP servers share one OAuth client (Google Cloud console →
+  # APIs & Services → Credentials → "Web application", redirect URI
+  # ${NEXUS_PUBLIC_URL}/oauth/callback). Each product is connected separately with the
+  # least scopes its common tasks need; widen `scopes` if you need more.
+  gmail:
+    description: >-
+      Gmail of the connected Google account (official Google server): search threads, read
+      messages, labels, drafts; send/reply/forward are always confirmed first.
+    transport: http
+    url: https://gmailmcp.googleapis.com/mcp/v1
+    auth: oauth
+    oauth: &google
+      client_id: ${GOOGLE_OAUTH_CLIENT_ID}
+      client_secret: ${GOOGLE_OAUTH_CLIENT_SECRET}
+      scopes: [https://www.googleapis.com/auth/gmail.modify,
+               https://www.googleapis.com/auth/gmail.compose]
+      authorize_params: {access_type: offline, prompt: consent}   # refresh token
+
+  calendar:
+    description: >-
+      Google Calendar of the connected account (official Google server): list/search events,
+      suggest free times, create/update events (invitations go to attendees).
+    transport: http
+    url: https://calendarmcp.googleapis.com/mcp/v1
+    auth: oauth
+    oauth:
+      <<: *google
+      scopes: [https://www.googleapis.com/auth/calendar.events,
+               https://www.googleapis.com/auth/calendar.readonly]
+
+  drive:
+    description: >-
+      Google Drive of the connected account (official Google server): search, read and
+      download files; create files. Read access to all files, write access only to files
+      Nexus created (drive.file).
+    transport: http
+    url: https://drivemcp.googleapis.com/mcp/v1
+    auth: oauth
+    oauth:
+      <<: *google
+      scopes: [https://www.googleapis.com/auth/drive.readonly,
+               https://www.googleapis.com/auth/drive.file]

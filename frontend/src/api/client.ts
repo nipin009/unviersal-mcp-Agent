@@ -118,4 +118,6 @@ export const api = {
   servers: () => request<ServerStatus[]>("GET", "/servers"),
   tools: () => request<ToolInfo[]>("GET", "/tools"),
   restartServer: (name: string) => request<ServerStatus>("POST", `/servers/${name}/restart`),
+  oauthStart: (name: string) => request<{ authorize_url: string }>("POST", `/servers/${name}/oauth/start`),
+  oauthDisconnect: (name: string) => request<ServerStatus>("DELETE", `/servers/${name}/oauth`),
 };

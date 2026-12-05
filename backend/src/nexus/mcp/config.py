@@ -21,6 +21,7 @@ import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from nexus.config import REPO_ROOT
+from nexus.mcp.oauth import OAuthClientConfig
 
 # ${VAR} or ${VAR:-default}; the default may itself contain one level of ${OTHER}.
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-((?:[^{}]|\$\{[^{}]*\})*))?\}")
@@ -47,6 +48,7 @@ class ServerConfig(BaseModel):
     url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     auth: Literal["none", "bearer", "oauth"] = "none"
+    oauth: OAuthClientConfig = Field(default_factory=OAuthClientConfig)
 
     # behaviour
     connect_timeout_s: float = 45.0
@@ -73,6 +75,11 @@ class ServerConfig(BaseModel):
             raise ValueError(f"server {self.name!r}: stdio transport needs 'command'")
         if self.transport == "http" and not self.url:
             raise ValueError(f"server {self.name!r}: http transport needs 'url'")
+        if self.auth == "oauth" and self.transport != "http":
+            raise ValueError(f"server {self.name!r}: auth 'oauth' needs the http transport")
+        # Empty optional values (`${X:-}`) mean "not configured".
+        self.oauth.client_id = self.oauth.client_id or None
+        self.oauth.client_secret = self.oauth.client_secret or None
         return self
 
     @property

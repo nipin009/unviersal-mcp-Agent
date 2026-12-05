@@ -56,6 +56,19 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX audit_thread_idx ON audit_log (thread_id, at);
         """,
     ),
+    (
+        2,
+        "encrypted OAuth grants for remote MCP servers",
+        """
+        CREATE TABLE oauth_grants (
+            server        TEXT PRIMARY KEY,
+            owner_user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+            ciphertext    BYTEA NOT NULL,
+            created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        """,
+    ),
 ]
 
 

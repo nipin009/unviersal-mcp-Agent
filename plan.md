@@ -275,3 +275,26 @@ START → load_context (memories, user profile, selected tools)
   - Web search answers come only from search snippets. The server description tells the model to open results with `web_url_read`, but qwen3:8b often skips this step.
 - qwen3 thinking mode is too slow on this machine (>10 min for one task), so it stays off.
 - 55 tests in total; e2e still passes.
+
+**Phase 5 (code complete, 2026-12-05; live connection waits on the user's sign-ins):**
+- OAuth 2.1 for remote MCP servers (`mcp/oauth.py`):
+  - Discovery: protected-resource metadata (RFC 9728, using the 401 `resource_metadata` hint) and authorization-server metadata (RFC 8414).
+  - Client registration: dynamic (RFC 7591) or a pre-registered client from config.
+  - Authorization: PKCE S256, single-use `state` (10 min TTL), RFC 8707 `resource`, RFC 9207 `iss` validation.
+  - Token responses: Slack's `authed_user` shape is normalized.
+- Runtime: the SDK's `OAuthClientProvider`, seeded from the stored grant (tokens, expiry, client, discovered metadata), adds bearer tokens and refreshes them, and persists refreshed tokens. It never starts a browser flow from the background; when refresh fails the server moves to the new `needs_auth` state.
+- Storage: `oauth_grants` (migration v2) holds Fernet-encrypted grants. An unreadable grant (e.g. after a key rotation) means "not connected" rather than a crash.
+- Privacy: a grant is owned by the admin who connected it. `hub.can_use()` hides those tools from every other user's runs, `find_tools` and `/tools`.
+- API:
+  - `POST /servers/{name}/oauth/start` (admin) returns `authorize_url`.
+  - `GET /oauth/callback` (state-bound) shows an HTML result page and notifies the opener with `postMessage`.
+  - `DELETE /servers/{name}/oauth` disconnects and revokes (RFC 7009). The CLI reads the same grants.
+- UI: Connect (popup) / Disconnect buttons, a `needs_auth` state, and scope/refresh info.
+- Servers:
+  - **Notion** `mcp.notion.com/mcp`: dynamic registration, no setup. Verified live up to the consent page.
+  - **Gmail, Calendar, Drive**: Google's official MCP servers (GA). One Web OAuth client, least-privilege scopes, `access_type=offline`. Discovery and authorization URL verified live.
+  - **Slack** `mcp.slack.com`: pre-registered app (no DCR).
+- Policy: calendar create/update/respond → external_comm (emails attendees); drive share/request_access → external_comm; Gmail sensitive labels → deny. Gmail send/reply/forward were already external_comm via the name heuristic.
+- Tests: 64 total. New ones cover the full connect flow against a mock provider (DCR, PKCE check, iss/state/error rejection), and a real HTTP MCP server requiring bearer tokens (connect, owner scoping, refresh + persist, revoked → needs_auth). The encrypted store test uses a different key to check unreadable grants are ignored.
+- Setup guide: `docs/connect-accounts.md`.
+- **Outstanding:** a live round-trip for each provider (needs the user's sign-in, plus a Google OAuth client / Slack app). Then the real-operation checks: inbox summary, draft + send with approval, find a slot + create an event, Drive search, a Notion page, a Slack post.

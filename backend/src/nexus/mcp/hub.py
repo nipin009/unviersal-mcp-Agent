@@ -30,11 +30,14 @@ from mcp.types import CallToolResult, Implementation, TextContent, Tool, ToolAnn
 
 from nexus import __version__
 from nexus.mcp.config import ServerConfig
+from nexus.mcp.oauth import AuthorizationRequired, Grant, StoredGrantAuth, TokenStore
 from nexus.observability.logging import get_logger
 
 log = get_logger(__name__)
 
-ServerState = Literal["disabled", "unavailable", "connecting", "connected", "failed", "stopped"]
+ServerState = Literal[
+    "disabled", "unavailable", "needs_auth", "connecting", "connected", "failed", "stopped"
+]
 SEP = "__"
 _SAFE = re.compile(r"[^a-zA-Z0-9_-]")
 
@@ -112,6 +115,8 @@ class ServerConnection:
     tools: dict[str, ToolSpec] = field(default_factory=dict)  # qualified name -> spec
     connected_at: float | None = None
     breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
+    token_store: TokenStore | None = None
+    grant: Grant | None = None  # OAuth servers: the stored grant in use
 
     _client: Client | None = None
     _task: asyncio.Task[None] | None = None
@@ -138,6 +143,13 @@ class ServerConnection:
             self.error = f"missing environment variables: {', '.join(cfg.missing_env)}"
             log.warning("mcp_server_unavailable", server=self.name, missing=cfg.missing_env)
             return
+        if cfg.auth == "oauth":
+            self.grant = await self.token_store.load(self.name) if self.token_store else None
+            if self.grant is None:
+                async with self._lock:
+                    await self._stop_task()
+                self.state, self.error, self.tools = "needs_auth", "not connected: sign in", {}
+                return
         async with self._lock:
             await self._stop_task()
             self._ready, self._stop = asyncio.Event(), asyncio.Event()
@@ -164,7 +176,7 @@ class ServerConnection:
     async def stop(self) -> None:
         async with self._lock:
             await self._stop_task()
-            if self.state not in ("disabled", "unavailable"):
+            if self.state not in ("disabled", "unavailable", "needs_auth"):
                 self.state = "stopped"
 
     async def _stop_task(self) -> None:
@@ -193,7 +205,12 @@ class ServerConnection:
 
             return Client(stdio_client(params, errlog=errlog), client_info=info)
         assert cfg.url
-        http = httpx2.AsyncClient(headers=cfg.headers, timeout=httpx2.Timeout(30.0, read=300.0))
+        auth = None
+        if cfg.auth == "oauth" and self.grant is not None and self.token_store is not None:
+            auth = StoredGrantAuth(self.grant, self.token_store)
+        http = httpx2.AsyncClient(
+            headers=cfg.headers, auth=auth, timeout=httpx2.Timeout(30.0, read=300.0)
+        )
         return Client(streamable_http_client(cfg.url, http_client=http), client_info=info)
 
     async def _supervise(self) -> None:
@@ -210,8 +227,11 @@ class ServerConnection:
                     self._ready.set()
                     await self._stop.wait()
             except BaseException as exc:
-                self.state = "failed"
-                self.error = _describe(exc)
+                if _find(exc, AuthorizationRequired):
+                    self.state, self.error = "needs_auth", "sign-in expired: connect again"
+                else:
+                    self.state = "failed"
+                    self.error = _describe(exc)
                 if isinstance(exc, asyncio.CancelledError):
                     raise
             finally:
@@ -289,6 +309,23 @@ def _matches(name: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, p) for p in patterns)
 
 
+def _find(exc: BaseException, kind: type[BaseException]) -> bool:
+    """Whether `kind` appears anywhere in an exception's group/cause chain."""
+    seen: set[int] = set()
+    stack = [exc]
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, kind):
+            return True
+        if isinstance(e, BaseExceptionGroup):
+            stack.extend(e.exceptions)
+        stack.extend(x for x in (e.__cause__, e.__context__) if x is not None)
+    return False
+
+
 def _describe(exc: BaseException) -> str:
     # Unwrap anyio/asyncio exception groups to the first real cause.
     while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
@@ -300,10 +337,13 @@ def _describe(exc: BaseException) -> str:
 class MCPHub:
     """Registry of MCP server connections with a unified tool namespace."""
 
-    def __init__(self, configs: list[ServerConfig], log_dir: Path) -> None:
+    def __init__(
+        self, configs: list[ServerConfig], log_dir: Path, token_store: TokenStore | None = None
+    ) -> None:
         self._log_dir = log_dir
+        self.token_store = token_store
         self._servers: dict[str, ServerConnection] = {
-            c.name: ServerConnection(c, log_dir) for c in configs
+            c.name: ServerConnection(c, log_dir, token_store=token_store) for c in configs
         }
 
     # ------------------------------------------------------------------ lifecycle
@@ -323,7 +363,7 @@ class MCPHub:
     async def add_server(self, config: ServerConfig) -> ServerConnection:
         if config.name in self._servers:
             await self._servers[config.name].stop()
-        conn = ServerConnection(config, self._log_dir)
+        conn = ServerConnection(config, self._log_dir, token_store=self.token_store)
         self._servers[config.name] = conn
         await conn.start()
         return conn
@@ -370,9 +410,18 @@ class MCPHub:
                 "protocol_version": s.protocol_version,
                 "tools": len(s.tools),
                 "description": s.config.description,
+                "auth": s.config.auth,
+                "oauth": s.grant.summary() if s.grant else None,
             }
             for s in self._servers.values()
         ]
+
+    def can_use(self, server: str, user_id: str | None) -> bool:
+        """OAuth-backed servers act as the account that connected them: only that user's
+        runs may use them. `user_id=None` is the local operator (CLI)."""
+        conn = self._servers.get(server)
+        owner = conn.grant.owner_user_id if conn and conn.grant else None
+        return owner is None or user_id is None or owner == user_id
 
     def core_tools(self) -> dict[str, set[str]]:
         """server -> qualified names of its `core_tools` (see ServerConfig)."""
@@ -410,12 +459,17 @@ class MCPHub:
                 result = await conn.call(spec.name, arguments, timeout)
             except (ServerUnavailableError, TimeoutError):
                 raise
-            except Exception:
+            except Exception as exc:
+                if _find(exc, AuthorizationRequired):
+                    conn.state, conn.error = "needs_auth", "sign-in expired: connect again"
+                    raise AuthorizationRequired(conn.name) from exc
                 if not spec.retry_safe:
                     raise
                 log.warning("mcp_call_retry", tool=qualified_name, server=spec.server)
                 await conn.start()  # reconnect, then one retry for read-only/idempotent tools
                 result = await conn.call(spec.name, arguments, timeout)
+        except AuthorizationRequired:
+            raise
         except Exception as exc:
             log.warning(
                 "mcp_call_failed",

@@ -18,6 +18,7 @@ from nexus.config import LLMProvider, Settings
 from nexus.llm.factory import create_chat_model, create_embeddings
 from nexus.mcp.config import load_config, runtime_env
 from nexus.mcp.hub import MCPHub
+from nexus.mcp.oauth import TokenStore
 from nexus.security.policy import PolicyEngine
 
 
@@ -50,11 +51,16 @@ async def open_runtime(
     audit: AuditSink | None = None,
     hub: MCPHub | None = None,
     chat_model: BaseChatModel | None = None,
+    token_store: TokenStore | None = None,
 ) -> AsyncIterator[Runtime]:
     """`hub` / `chat_model` overrides exist for tests and embedding."""
     if hub is None:
         env = {**runtime_env(), "NEXUS_DATABASE_URL": settings.database_url}
-        hub = MCPHub(load_config(settings.mcp_config_path, env), settings.data_dir / "logs")
+        hub = MCPHub(
+            load_config(settings.mcp_config_path, env),
+            settings.data_dir / "logs",
+            token_store=token_store,
+        )
     policy = PolicyEngine.from_file(settings.policy_config_path)
     chat = chat_model or create_chat_model(settings, provider=provider, model=model)
     agent = build_agent(

@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     policy_config_path: Path = Field(default=REPO_ROOT / "config" / "policy.yaml")
 
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Where browsers reach the API (OAuth redirect URI = {public_url}/oauth/callback) and the UI.
+    public_url: str = "http://localhost:8000"
+    app_url: str = "http://localhost:5173"
 
 
 @lru_cache
