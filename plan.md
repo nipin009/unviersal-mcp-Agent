@@ -380,3 +380,12 @@ START → load_context (memories, user profile, selected tools)
   - A/B on sql_revenue, time_difference and report_file (3 runs each): old code 6/9 in 315 s, new code 9/9 in 245 s.
   - Full evals: 9/9 in 230 s, the first full pass.
   - The remaining slow turns are those where the tool list changes (first turns, topic switches) and generation (about 20 tokens/s on this machine).
+
+**Switchable model per conversation (2026-12-05):**
+- Each conversation stores its model (`threads.model`, migration v7; NULL = the default). A picker in the chat header switches it; new chats start with the model picked last (browser-local preference).
+- One compiled agent serves every model: each run passes `configurable.model` ("provider:model"), and a `ModelRegistry` creates models on first use. The agent step, summarizer, planner and self-check use the conversation's model; memory extraction keeps the default model (local by default, so memories stay on the machine).
+- Catalog: the default plus `NEXUS_LLM_ALTERNATIVES` (default: `ollama:qwen3:8b`, `google_genai:gemini-3.1-flash-lite`). A model is offered only if its integration is installed and its API key is set. Otherwise the picker shows it disabled, with the reason ("set GOOGLE_API_KEY in .env"); creating, switching to or running with it returns 409 and that reason.
+- API keys are read from the environment or `.env` (pydantic settings don't export them, so SDKs couldn't see them before).
+- Gemini 3 models run at Google's recommended default temperature (lower values can make them loop).
+- `GET /models`; `PATCH /threads/{id}` with `{"model": …}`; `nexus eval --model provider:model` to compare models on the suite. Conversations activity shows the model per turn.
+- Not yet verified against the live Gemini API: no key is configured. Next step once `GOOGLE_API_KEY` is set: `uv run nexus eval --model google_genai:gemini-3.1-flash-lite` and compare with qwen3:8b (9/9).

@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     embedding_model: str = "nomic-embed-text"
     llm_reasoning: bool = False  # enable "thinking" on models that support it (slower)
     ollama_num_ctx: int = 16384
+    # Other models users can pick per conversation, "provider:model". Each is offered only when
+    # usable (integration installed, API key set). The default model is always offered.
+    llm_alternatives: list[str] = ["ollama:qwen3:8b", "google_genai:gemini-3.1-flash-lite"]
     # Keep models loaded between messages (Ollama's default unloads them after 5 idle minutes,
     # and reloading costs seconds). Seconds; -1 = until Ollama stops.
     ollama_keep_alive_s: int = 3600

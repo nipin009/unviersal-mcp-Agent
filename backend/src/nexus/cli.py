@@ -41,6 +41,9 @@ def main() -> None:
     ev.add_argument("--repeat", type=int, default=1)
     ev.add_argument("--only", help="comma-separated task names")
     ev.add_argument("--json", help="write results to this file")
+    ev.add_argument(
+        "--model", help="'provider:model' to evaluate, e.g. google_genai:gemini-3.1-flash-lite"
+    )
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -252,12 +255,16 @@ async def _eval(args: argparse.Namespace) -> None:
         overrides["agent_planner"] = args.planner
     if args.reflect is not None:
         overrides["agent_reflect"] = args.reflect
+    if args.model:
+        from nexus.llm.catalog import parse_model_id
+
+        overrides["llm_provider"], overrides["llm_model"] = parse_model_id(args.model)
     settings = settings.model_copy(update=overrides)
     only = args.only.split(",") if args.only else None
     results = await run_evals(settings, only=only, repeat=args.repeat)
     table = Table(
         title=f"evals · planner={settings.agent_planner} reflect={settings.agent_reflect} "
-        f"model={settings.llm_model}"
+        f"model={settings.llm_provider}:{settings.llm_model}"
     )
     for col in ("task", "run", "pass", "steps", "tools", "errors", "sec", "failures"):
         table.add_column(col, overflow="fold")

@@ -133,6 +133,7 @@ function Turn({ turn, last }: { turn: TurnActivity; last: boolean }) {
         <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">{turn.input ?? <span className="text-zinc-400">(not recorded)</span>}</p>
         <span className="flex shrink-0 items-center gap-1 text-[11px] text-zinc-500">
           <Clock size={11} aria-hidden />
+          {turn.model && <span className="rounded bg-zinc-100 px-1 font-mono dark:bg-zinc-800">{turn.model}</span>}
           {fmtTime(turn.started_at)} ·{" "}
           <span
             title={

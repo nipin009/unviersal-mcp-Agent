@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api/client";
-import type { Thread, ToolInfo } from "./api/types";
+import type { ModelOption, Thread, ToolInfo } from "./api/types";
 import { ChatView } from "./components/ChatView";
+import { preferredModel } from "./components/ModelPicker";
 import { LoginPage } from "./components/LoginPage";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { MemoryPanel } from "./components/MemoryPanel";
@@ -32,10 +33,12 @@ function Workspace() {
 
   const loadThreads = useCallback(() => api.threads().then(setThreads), []);
   const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
+  const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
 
   useEffect(() => {
     void loadThreads();
     void loadTools();
+    api.models().then(setModels).catch(() => undefined);
   }, [loadThreads, loadTools]);
 
   useEffect(() => {
@@ -46,7 +49,7 @@ function Workspace() {
   const active = threads.find((t) => t.id === activeId);
 
   async function newThread() {
-    const t = await api.createThread();
+    const t = await api.createThread(preferredModel(models.options, models.default));
     setThreads((ts) => [t, ...ts]);
     setActiveId(t.id);
   }
@@ -82,6 +85,13 @@ function Workspace() {
           key={active.id}
           threadId={active.id}
           title={active.title}
+          model={active.model}
+          models={models.options}
+          defaultModel={models.default}
+          onModelChange={async (model) => {
+            const t = await api.setThreadModel(active.id, model);
+            setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
+          }}
           tools={toolMap}
           onOpenServers={() => setShowServers(true)}
           onOpenMemory={() => setShowMemory(true)}

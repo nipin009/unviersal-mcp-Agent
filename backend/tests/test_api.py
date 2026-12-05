@@ -371,3 +371,49 @@ async def test_conversations_view_shows_turns_with_tools(test_settings: Settings
         other = await login(client, email, "another long password")
         theirs = (await client.get("/metrics/conversations?days=1", headers=other)).json()
         assert theirs["scope"] == "mine" and theirs["conversations"] == []  # non-admin: own only
+
+
+async def test_conversation_model_can_be_chosen_and_is_used(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus.llm import catalog
+
+    settings = test_settings.model_copy(
+        update={"llm_alternatives": ["google_genai:gemini-3.1-flash-lite"]}
+    )
+    default = ScriptedModel(script=[AIMessage("local answer")])
+    gemini = ScriptedModel(script=[AIMessage("gemini answer")])
+    app = create_app(settings, runtime_factory=factory_for(default, FakeHub()))
+    async with app.router.lifespan_context(app):
+        app.state.runtime.models._factory = lambda s, p, m: gemini
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            h = await login(client)
+            gid = "google_genai:gemini-3.1-flash-lite"
+
+            monkeypatch.setattr(catalog, "api_key", lambda provider: None)
+            models = (await client.get("/models", headers=h)).json()
+            assert models["default"] == f"{settings.llm_provider}:{settings.llm_model}"
+            g = next(o for o in models["options"] if o["id"] == gid)
+            assert not g["available"] and "GOOGLE_API_KEY" in g["reason"]
+            r = await client.post("/threads", json={"model": gid}, headers=h)
+            assert r.status_code == 409 and "GOOGLE_API_KEY" in r.json()["detail"]
+
+            monkeypatch.setattr(catalog, "api_key", lambda provider: "k")
+            t = (await client.post("/threads", json={}, headers=h)).json()
+            assert t["model"] is None  # the default model
+            url = f"/threads/{t['id']}/messages"
+            events = sse((await client.post(url, json={"content": "hi"}, headers=h)).text)
+            assert any(e.get("message", {}).get("content") == "local answer" for e in events)
+
+            r = await client.patch(f"/threads/{t['id']}", json={"model": gid}, headers=h)
+            assert r.status_code == 200 and r.json()["model"] == gid
+            assert r.json()["title"] == "hi"  # title untouched
+            events = sse((await client.post(url, json={"content": "again"}, headers=h)).text)
+            assert any(e.get("message", {}).get("content") == "gemini answer" for e in events)
+
+            monkeypatch.setattr(catalog, "api_key", lambda provider: None)  # key removed
+            r = await client.post(url, json={"content": "more"}, headers=h)
+            assert r.status_code == 409 and "GOOGLE_API_KEY" in r.json()["detail"]
+            r = await client.patch(f"/threads/{t['id']}", json={"model": None}, headers=h)
+            assert r.json()["model"] is None  # back to the default

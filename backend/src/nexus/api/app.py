@@ -19,6 +19,7 @@ from nexus.api import (
     health,
     memory_routes,
     metrics_routes,
+    model_routes,
     oauth_routes,
     server_routes,
     thread_routes,
@@ -131,6 +132,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth_routes.router)
     app.include_router(thread_routes.router)
+    app.include_router(model_routes.router)
     app.include_router(server_routes.router)
     app.include_router(oauth_routes.router)
     app.include_router(memory_routes.router)

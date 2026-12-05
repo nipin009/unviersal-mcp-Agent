@@ -197,8 +197,16 @@ def build_agent(
     selector: ToolSelector | None = None,
     memory: MemoryStore | None = None,
     documents: DocumentLibrary | None = None,
+    models: Callable[[str | None], BaseChatModel] | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
+    """`models` resolves the model a run asks for (configurable "model", "provider:model");
+    without it, or when a run names none, `model` is used."""
     cfg = config or AgentConfig()
+
+    def chat_model(config: RunnableConfig) -> BaseChatModel:
+        name = config.get("configurable", {}).get("model")
+        return models(name) if (models is not None and name) else model
+
     window = ContextWindow(model, cfg.context_budget_tokens) if cfg.context_budget_tokens else None
 
     def usable_specs(config: RunnableConfig) -> list[ToolSpec]:
@@ -280,7 +288,7 @@ def build_agent(
             try:
                 specs, _ = await visible_tools(state, config)
                 names = [f"{s.qualified_name}: {s.description[:80]}" for s in specs]
-                out["plan"] = await make_plan(model, request, names)
+                out["plan"] = await make_plan(chat_model(config), request, names)
                 log.info("plan_made", steps=(out["plan"] or "").count("\n") + 1)
             except Exception as exc:
                 log.warning("planner_failed", error=str(exc)[:200])
@@ -298,9 +306,10 @@ def build_agent(
         tool_defs = [to_llm_tool(s) for s in specs]
         if partial:
             tool_defs.append(find_tools_definition())
-        llm = model.bind_tools(tool_defs) if tool_defs else model
+        base = chat_model(config)
+        llm = base.bind_tools(tool_defs) if tool_defs else base
         prepared = (
-            await window.prepare(dict(state))
+            await window.prepare(dict(state), base)
             if window
             else Prepared(state["messages"], state.get("summary"), {})
         )
@@ -565,11 +574,11 @@ def build_agent(
         )
         return {"messages": [RemoveMessage(id=last.id), reply] if last.id else [reply]}
 
-    async def check(state: AgentState) -> dict[str, Any]:
+    async def check(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Reflection: is the answer complete? If not, send the agent back once."""
         used = state.get("reflections", 0) + 1
         try:
-            verdict = await reflect(model, current_turn(state["messages"]))
+            verdict = await reflect(chat_model(config), current_turn(state["messages"]))
         except Exception as exc:
             log.warning("reflect_failed", error=str(exc)[:200])
             return {"reflections": used}

@@ -87,13 +87,15 @@ class RunManager:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def start(self, thread_id: str, user_id: str, inp: Any) -> AsyncIterator[dict[str, Any]]:
+    def start(
+        self, thread_id: str, user_id: str, inp: Any, model: str | None = None
+    ) -> AsyncIterator[dict[str, Any]]:
         """Start a run and return its event stream. Raises RunConflictError synchronously."""
         if self.is_running(thread_id):
             raise RunConflictError(f"thread {thread_id} already has a run in progress")
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         task = asyncio.create_task(
-            self._execute(thread_id, user_id, inp, queue), name=f"run:{thread_id}"
+            self._execute(thread_id, user_id, inp, queue, model), name=f"run:{thread_id}"
         )
         self._active[thread_id] = task
         task.add_done_callback(lambda t: self._forget(thread_id, t))
@@ -112,7 +114,12 @@ class RunManager:
             yield event
 
     async def _execute(
-        self, thread_id: str, user_id: str, inp: Any, queue: asyncio.Queue[dict[str, Any] | None]
+        self,
+        thread_id: str,
+        user_id: str,
+        inp: Any,
+        queue: asyncio.Queue[dict[str, Any] | None],
+        model: str | None = None,
     ) -> None:
         run_id = str(uuid.uuid4())
         kind = "approval" if isinstance(inp, Command) else "message"
@@ -136,7 +143,12 @@ class RunManager:
         ) as span:
             metrics = RunMetrics(parent=span)
             config = {
-                "configurable": {"thread_id": thread_id, "user_id": user_id, "run_id": run_id},
+                "configurable": {
+                    "thread_id": thread_id,
+                    "user_id": user_id,
+                    "run_id": run_id,
+                    "model": model,  # "provider:model" chosen for the conversation, or default
+                },
                 "recursion_limit": 200,
                 "callbacks": [metrics],
             }

@@ -13,8 +13,20 @@ export interface User {
 export interface Thread {
   id: string;
   title: string;
+  model: string | null; // "provider:model"; null = the default model
   created_at: string;
   updated_at: string;
+}
+
+export interface ModelOption {
+  id: string;
+  provider: string;
+  model: string;
+  label: string;
+  local: boolean;
+  default: boolean;
+  available: boolean;
+  reason: string | null;
 }
 
 export interface ToolCall {
@@ -98,6 +110,7 @@ export interface TurnActivity {
   input: string | null;
   output: string | null;
   llm_calls: number;
+  model: string | null;
   llm_ms: number | null;
   load_ms: number;
   prompt_ms: number;

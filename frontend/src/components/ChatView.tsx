@@ -1,10 +1,11 @@
 import { ArrowUp, Brain, Paperclip, Server } from "lucide-react";
 import { type KeyboardEvent, useRef, useState } from "react";
-import type { ToolInfo } from "../api/types";
+import type { ModelOption, ToolInfo } from "../api/types";
 import { useThread } from "../hooks/useThread";
 import { ApprovalPanel } from "./ApprovalPanel";
 import { AttachmentBar, useAttachments } from "./Attachments";
 import { MessageList } from "./MessageList";
+import { ModelPicker } from "./ModelPicker";
 import { Button, Spinner } from "./ui";
 
 const SUGGESTIONS = [
@@ -17,6 +18,10 @@ const SUGGESTIONS = [
 export function ChatView({
   threadId,
   title,
+  model,
+  models,
+  defaultModel,
+  onModelChange,
   tools,
   onOpenServers,
   onOpenMemory,
@@ -24,6 +29,10 @@ export function ChatView({
 }: {
   threadId: string;
   title: string;
+  model: string | null;
+  models: ModelOption[];
+  defaultModel: string | null;
+  onModelChange: (model: string | null) => Promise<void>;
   tools: Map<string, ToolInfo>;
   onOpenServers: () => void;
   onOpenMemory: () => void;
@@ -73,6 +82,7 @@ export function ChatView({
       <header className="flex items-center justify-between border-b border-zinc-200 bg-white/80 px-4 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/80">
         <h1 className="truncate text-sm font-medium">{title}</h1>
         <div className="flex items-center gap-1">
+          <ModelPicker models={models} defaultId={defaultModel} value={model} disabled={blocked} onChange={onModelChange} />
           <Button variant="ghost" onClick={onOpenMemory}>
             <Brain size={15} /> Memory
           </Button>

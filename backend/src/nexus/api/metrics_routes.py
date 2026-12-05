@@ -220,7 +220,7 @@ LIMIT %(limit)s
 """
 
 CONV_RUNS = """
-SELECT id, thread_id, kind, status, started_at, duration_ms, input, output, llm_calls, error,
+SELECT id, thread_id, kind, status, started_at, duration_ms, input, output, llm_calls, error, model,
        llm_ms, load_ms, prompt_ms, gen_ms, input_tokens
 FROM runs WHERE thread_id = ANY(%(threads)s::uuid[]) AND started_at >= %(since)s
 ORDER BY started_at
@@ -289,6 +289,7 @@ async def conversations(
                 "input": r["input"],
                 "output": r["output"],
                 "llm_calls": r["llm_calls"],
+                "model": r["model"],
                 "llm_ms": r["llm_ms"],
                 "load_ms": r["load_ms"],
                 "prompt_ms": r["prompt_ms"],

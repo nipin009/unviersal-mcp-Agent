@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 
@@ -10,6 +12,25 @@ from nexus.config import LLMProvider, Settings
 
 class LLMConfigError(RuntimeError):
     pass
+
+
+# Environment variables holding each hosted provider's API key (the first one set wins).
+API_KEY_VARS: dict[str, tuple[str, ...]] = {
+    "google_genai": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+}
+
+
+def api_key(provider: str) -> str | None:
+    """The provider's API key from the process environment or `.env` (which pydantic settings
+    read but don't export, so SDKs wouldn't see it)."""
+    from nexus.mcp.config import runtime_env
+
+    env = runtime_env()
+    return next(
+        (env[v].strip() for v in API_KEY_VARS.get(provider, ()) if env.get(v, "").strip()), None
+    )
 
 
 def create_chat_model(
@@ -49,9 +70,25 @@ def create_chat_model(
             api_key=settings.openai_compatible_api_key.get_secret_value(),
             temperature=temperature,
         )
-    else:
+    elif provider == "google_genai":
         try:
-            chat = init_chat_model(model, model_provider=provider, temperature=temperature)
+            from langchain_google_genai import ChatGoogleGenerativeAI
+        except ImportError as exc:
+            raise LLMConfigError(f"Gemini needs langchain-google-genai: {exc}") from exc
+        key = api_key(provider)
+        if not key:
+            raise LLMConfigError("set GOOGLE_API_KEY (from aistudio.google.com) to use Gemini")
+        # Google recommends the default temperature (1.0) for Gemini 3 models: lower values can
+        # make them loop. Older Gemini models get the configured temperature.
+        extra: dict[str, Any] = {} if model.startswith("gemini-3") else {"temperature": temperature}
+        return ChatGoogleGenerativeAI(model=model, api_key=key, max_retries=2, **extra)
+    else:
+        key = api_key(provider)
+        kwargs: dict[str, Any] = {"temperature": temperature}
+        if key:
+            kwargs["api_key"] = key
+        try:
+            chat = init_chat_model(model, model_provider=provider, **kwargs)
         except ImportError as exc:
             raise LLMConfigError(
                 f"provider {provider!r} needs its integration package: {exc}"

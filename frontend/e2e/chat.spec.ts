@@ -10,6 +10,13 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await page.getByRole("button", { name: "New chat" }).first().click();
+
+  // Model picker: the free local model is selected; Gemini is listed (enabled once a key is set).
+  const picker = page.getByLabel("Model for this conversation");
+  await expect(picker).toBeVisible();
+  await expect(picker.locator("option:checked")).toContainText("Local · qwen3:8b");
+  await expect(picker.locator("option", { hasText: "gemini-3.1-flash-lite" })).toHaveCount(1);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/0-model-picker.png` });
   await expect(page.getByText("What can I do for you?")).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/1-empty.png` });
 

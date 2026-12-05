@@ -160,6 +160,11 @@ MIGRATIONS: list[tuple[int, str, str]] = [
                          ADD COLUMN gen_ms INTEGER NOT NULL DEFAULT 0;
         """,
     ),
+    (
+        7,
+        "model chosen per conversation ('provider:model'; NULL = the default model)",
+        "ALTER TABLE threads ADD COLUMN model TEXT;",
+    ),
 ]
 
 

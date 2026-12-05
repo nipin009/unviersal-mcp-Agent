@@ -85,15 +85,32 @@ connected it.
 
 ## Choosing the model
 
+Each conversation can use a different model: pick it in the chat header. New conversations
+start with the model you picked last.
+
+| | Local: `ollama:qwen3:8b` (default) | Gemini: `google_genai:gemini-3.1-flash-lite` |
+|---|---|---|
+| Cost | free | paid per use (about $0.002 per message here) |
+| Privacy | everything stays on your machine | messages, tool results, email/Drive content and PDF passages go to Google |
+| Speed | 10-40 s per reply on a laptop | a few seconds |
+| Works offline | yes | no |
+
+To enable Gemini, put an API key from [Google AI Studio](https://aistudio.google.com/apikey)
+in `.env` as `GOOGLE_API_KEY` and restart. Until then it shows in the picker as unavailable,
+with the reason.
+
 ```bash
-NEXUS_LLM_PROVIDER=ollama          # ollama | anthropic | openai | google_genai | openai_compatible
+NEXUS_LLM_PROVIDER=ollama          # the default: ollama | anthropic | openai | google_genai | openai_compatible
 NEXUS_LLM_MODEL=qwen3:8b
+NEXUS_LLM_ALTERNATIVES=["ollama:qwen3:8b","google_genai:gemini-3.1-flash-lite"]
 ```
 
-Hosted providers need their API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and are paid per
-use. Local 8B models handle most single tasks well. The evaluation suite shows where they slip,
-for example arithmetic across time zones. The planner and self-check features are off by
-default because they didn't help `qwen3:8b`; re-test them with a stronger model.
+Any provider can be the default or an alternative (Anthropic and OpenAI need their API keys).
+Embeddings always come from `NEXUS_EMBEDDING_*` (local `nomic-embed-text` by default), and
+memory extraction uses the default model, so with a local default they stay on your machine.
+Compare models on the evaluation suite with `uv run nexus eval --model provider:model`.
+The planner and self-check features are off by default because they didn't help `qwen3:8b`;
+re-test them with a stronger model.
 
 ## Performance
 

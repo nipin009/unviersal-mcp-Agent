@@ -7,15 +7,18 @@ from typing import Any
 
 from nexus.db.pool import Pool
 
-COLS = "id, title, created_at, updated_at"
+COLS = "id, title, model, created_at, updated_at"
+_KEEP = object()  # update_thread: leave the model as it is
 
 
-async def create_thread(pool: Pool, user_id: uuid.UUID, title: str | None = None) -> dict[str, Any]:
+async def create_thread(
+    pool: Pool, user_id: uuid.UUID, title: str | None = None, model: str | None = None
+) -> dict[str, Any]:
     async with pool.connection() as conn:
         cur = await conn.execute(
-            f"INSERT INTO threads (user_id, title) VALUES (%s, COALESCE(%s, 'New conversation')) "
-            f"RETURNING {COLS}",
-            (user_id, title),
+            "INSERT INTO threads (user_id, title, model) "
+            f"VALUES (%s, COALESCE(%s, 'New conversation'), %s) RETURNING {COLS}",
+            (user_id, title, model),
         )
         row = await cur.fetchone()
     assert row is not None
@@ -41,13 +44,16 @@ async def get_thread(pool: Pool, user_id: uuid.UUID, thread_id: uuid.UUID) -> di
 
 
 async def update_thread(
-    pool: Pool, thread_id: uuid.UUID, *, title: str | None = None
+    pool: Pool, thread_id: uuid.UUID, *, title: str | None = None, model: Any = _KEEP
 ) -> dict[str, Any] | None:
+    """`model`: a "provider:model" id, None for the default model, or omitted to keep it."""
+    keep = model is _KEEP
     async with pool.connection() as conn:
         cur = await conn.execute(
-            f"UPDATE threads SET title = COALESCE(%s, title), updated_at = now() "
+            "UPDATE threads SET title = COALESCE(%s, title), "
+            "model = CASE WHEN %s THEN model ELSE %s END, updated_at = now() "
             f"WHERE id = %s RETURNING {COLS}",
-            (title, thread_id),
+            (title, keep, None if keep else model, thread_id),
         )
         row = await cur.fetchone()
     return dict(row) if row else None

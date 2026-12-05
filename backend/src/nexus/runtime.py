@@ -23,6 +23,7 @@ from nexus.agent.tool_selection import ToolSelector
 from nexus.config import LLMProvider, Settings
 from nexus.documents.library import DocumentLibrary
 from nexus.documents.tools import DocumentTools
+from nexus.llm.catalog import ModelRegistry
 from nexus.llm.factory import create_chat_model, create_embeddings
 from nexus.mcp.config import load_config, runtime_env
 from nexus.mcp.hub import MCPHub
@@ -56,6 +57,7 @@ class Runtime:
     memory: MemoryStore | None = None
     memory_writer: MemoryWriter | None = None
     documents: DocumentLibrary | None = None
+    models: ModelRegistry | None = None  # models a conversation can choose from
     _background: set[asyncio.Task[None]] = field(default_factory=set)
     # Memory extraction waiting for a quiet moment: thread -> (task, user, turns to process).
     _pending: dict[str, tuple[asyncio.Task[None], str | None, int]] = field(default_factory=dict)
@@ -168,6 +170,7 @@ async def open_runtime(
     # `store` is None when memory is disabled (see open_memory_store).
     memory = MemoryStore(store, min_score=settings.memory_min_score) if store is not None else None
     chat = chat_model or create_chat_model(settings, provider=provider, model=model)
+    models = ModelRegistry(settings, chat)
     agent = build_agent(
         chat,
         hub,
@@ -191,10 +194,11 @@ async def open_runtime(
         ),
         memory=memory,
         documents=documents,
+        models=models.get,
     )
     writer = MemoryWriter(chat, memory) if memory is not None else None
     async with hub:
-        rt = Runtime(settings, hub, policy, chat, agent, memory, writer, documents)
+        rt = Runtime(settings, hub, policy, chat, agent, memory, writer, documents, models)
         try:
             yield rt
         finally:

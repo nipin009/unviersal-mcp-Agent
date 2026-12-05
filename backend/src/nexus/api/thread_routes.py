@@ -25,10 +25,13 @@ router = APIRouter(prefix="/threads", tags=["threads"])
 
 class ThreadCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
+    model: str | None = Field(default=None, max_length=200)  # "provider:model"; None = default
 
 
 class ThreadPatch(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    # Set to switch the conversation's model; null switches back to the default.
+    model: str | None = Field(default=None, max_length=200)
 
 
 class MessageIn(BaseModel):
@@ -46,7 +49,8 @@ async def list_threads(user: CurrentUser, request: Request) -> list[dict[str, An
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_thread(body: ThreadCreate, user: CurrentUser, request: Request) -> dict[str, Any]:
-    return await store.create_thread(pool(request), user.id, body.title)
+    model = _checked_model(request, body.model) if body.model else None
+    return await store.create_thread(pool(request), user.id, body.title, model)
 
 
 @router.get("/{thread_id}")
@@ -67,7 +71,10 @@ async def rename_thread(
     thread_id: uuid.UUID, body: ThreadPatch, user: CurrentUser, request: Request
 ) -> dict[str, Any]:
     await owned_thread(request, user, thread_id)
-    updated = await store.update_thread(pool(request), thread_id, title=body.title)
+    changes: dict[str, Any] = {"title": body.title}
+    if "model" in body.model_fields_set:
+        changes["model"] = _checked_model(request, body.model) if body.model else None
+    updated = await store.update_thread(pool(request), thread_id, **changes)
     assert updated is not None
     return updated
 
@@ -110,7 +117,7 @@ async def send_message(
     title = None
     if thread["title"] == "New conversation":
         title = " ".join(body.content.split())[:60]
-    response = _start(request, tid, str(user.id), rt.new_turn(body.content))
+    response = _start(request, tid, str(user.id), rt.new_turn(body.content), thread.get("model"))
     await store.update_thread(pool(request), thread_id, title=title)
     return response
 
@@ -122,7 +129,7 @@ async def send_message(
 async def answer_approvals(
     thread_id: uuid.UUID, body: ApprovalsIn, user: CurrentUser, request: Request
 ) -> EventSourceResponse:
-    await owned_thread(request, user, thread_id)
+    thread = await owned_thread(request, user, thread_id)
     rt: Runtime = runtime(request)
     tid = str(thread_id)
     pending = await pending_approval(rt.agent, tid)
@@ -134,15 +141,31 @@ async def answer_approvals(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown tool_call_id(s): {sorted(unknown)}"
         )
     decisions = dict(body.decisions)  # unanswered requests are treated as rejected by the agent
-    return _start(request, tid, str(user.id), Command(resume=decisions))
+    return _start(request, tid, str(user.id), Command(resume=decisions), thread.get("model"))
 
 
 KEEPALIVE_S = 15.0
 
 
-def _start(request: Request, tid: str, uid: str, inp: Any) -> EventSourceResponse:
+def _checked_model(request: Request, model: str | None) -> str | None:
+    """A model id the conversation may use (None = the default); 409 with the reason if not."""
+    registry = runtime(request).models
+    if registry is None:
+        return None
     try:
-        stream = runs(request).start(tid, uid, inp)
+        checked = registry.check(model)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return None if checked == registry.default_id else checked
+
+
+def _start(
+    request: Request, tid: str, uid: str, inp: Any, model: str | None = None
+) -> EventSourceResponse:
+    # A model chosen earlier may have become unusable (API key removed): say so up front.
+    model = _checked_model(request, model) if model else None
+    try:
+        stream = runs(request).start(tid, uid, inp, model)
     except RunConflictError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return EventSourceResponse(_encode(stream), headers={"Cache-Control": "no-cache"})

@@ -134,18 +134,20 @@ class ContextWindow:
         self.budget = budget_tokens
         self.tool_keep_chars = tool_keep_chars
 
-    async def prepare(self, state: dict[str, Any]) -> Prepared:
+    async def prepare(self, state: dict[str, Any], model: BaseChatModel | None = None) -> Prepared:
+        """`model` overrides the summarizing model (the conversation's chosen model)."""
+        summarizer = model or self.model
         messages: list[AnyMessage] = state["messages"]
         summary: str | None = state.get("summary")
         start = min(state.get("summary_upto", 0), len(messages))
         window = messages[start:]
         updates: dict[str, Any] = {}
 
-        if self.model is not None and estimate_tokens(window) > self.budget:
+        if summarizer is not None and estimate_tokens(window) > self.budget:
             cut = self._cut_point(messages, start)
             if cut > start:
                 try:
-                    summary = await self._summarize(summary, messages[start:cut])
+                    summary = await self._summarize(summarizer, summary, messages[start:cut])
                     updates = {"summary": summary, "summary_upto": cut}
                     log.info("context_summarized", messages=cut - start, upto=cut)
                     window = messages[cut:]
@@ -167,12 +169,13 @@ class ContextWindow:
                 return b
         return boundaries[-1] if boundaries else start
 
-    async def _summarize(self, summary: str | None, part: list[AnyMessage]) -> str:
-        assert self.model is not None
+    async def _summarize(
+        self, model: BaseChatModel, summary: str | None, part: list[AnyMessage]
+    ) -> str:
         prompt = SUMMARY_PROMPT.format(
             summary=summary or "(empty)", transcript=render_transcript(part)[:24_000]
         )
-        result = await self.model.with_config(NOSTREAM).ainvoke([HumanMessage(prompt)])
+        result = await model.with_config(NOSTREAM).ainvoke([HumanMessage(prompt)])
         text = text_of(result).strip()
         if not text:
             raise ValueError("empty summary")
