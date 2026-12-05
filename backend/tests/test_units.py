@@ -152,3 +152,12 @@ def test_rules_override_first_match_wins() -> None:
     assert engine.decide(_spec("write_file", None, "fs")).risk == Risk.WRITE
     assert engine.decide(_spec("write_file", None, "fs")).approval == Approval.ASK
     assert engine.decide(_spec("other", None, "x")).approval == Approval.DENY
+
+
+def test_runtime_env_drops_compose_comment_values(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from nexus.mcp.config import runtime_env
+
+    monkeypatch.setenv("GITHUB_PERSONAL_ACCESS_TOKEN", "# PAT, free")
+    monkeypatch.setenv("SOME_REAL_VALUE", "abc#def")
+    env = runtime_env(tmp_path / "missing.env")
+    assert env["GITHUB_PERSONAL_ACCESS_TOKEN"] == "" and env["SOME_REAL_VALUE"] == "abc#def"

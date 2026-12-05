@@ -1,4 +1,4 @@
-.PHONY: phoenix seed up down logs sync lint fmt type test test-int check serve web web-build e2e
+.PHONY: prod prod-down phoenix seed up down logs sync lint fmt type test test-int check serve web web-build e2e
 
 up:        ## start postgres + searxng
 	docker compose up -d --wait
@@ -6,13 +6,18 @@ seed:      ## (re)apply DB roles + demo dataset to a running stack
 	docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U nexus -d nexus < infra/postgres/init/01-extensions.sql
 	docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U nexus -d nexus < infra/postgres/init/02-demo-data.sql
 down:
-	docker compose --profile observability down
+	docker compose --profile observability --profile app down
+prod:      ## build + run the whole app in Docker on http://localhost:8080 (Ollama on the host)
+	docker compose --profile app up -d --build --wait
+prod-down:
+	docker compose --profile app down
 phoenix:   ## optional trace viewer on http://localhost:6006 (set NEXUS_OTEL_ENDPOINT)
 	docker compose --profile observability up -d phoenix
 logs:
 	docker compose logs -f --tail=100
-sync:
+sync:      ## Python + frontend dependencies
 	uv sync --all-packages
+	cd frontend && npm install
 lint:
 	uv run ruff check .
 fmt:

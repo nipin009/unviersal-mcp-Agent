@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlparse
 
 from fastapi import Request, Response
 
@@ -84,8 +85,9 @@ def production_problems(settings: Settings) -> list[str]:
         problems.append("NEXUS_ADMIN_PASSWORD must be at least 12 characters")
     if "*" in settings.cors_origins:
         problems.append("NEXUS_CORS_ORIGINS must list origins explicitly, not '*'")
-    if not settings.public_url.startswith("https://"):
-        problems.append("NEXUS_PUBLIC_URL must use https:// in production")
+    host = urlparse(settings.public_url).hostname or ""
+    if not settings.public_url.startswith("https://") and host not in ("localhost", "127.0.0.1"):
+        problems.append("NEXUS_PUBLIC_URL must use https:// unless it is localhost-only")
     if settings.otel_capture_content:
         problems.append(
             "NEXUS_OTEL_CAPTURE_CONTENT=true sends prompts and tool data to the trace backend; "

@@ -35,6 +35,43 @@ services:
       timeout: 5s
       retries: 10
 
+  # ---------------------------------------------------------------- the app itself
+  # `make prod` builds and starts these (plus postgres + searxng). UI + API on
+  # http://localhost:${NEXUS_WEB_PORT:-8080}. Ollama runs on the host (GPU access on macOS).
+  api:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infra/docker/api.Dockerfile }
+    image: nexus-api:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NEXUS_ENV: prod
+      NEXUS_DATABASE_URL: postgresql://${POSTGRES_USER:-nexus}:${POSTGRES_PASSWORD:-nexus}@postgres:5432/${POSTGRES_DB:-nexus}
+      NEXUS_MCP_DATABASE_URL: postgresql://nexus_readonly:nexus_readonly@postgres:5432/${POSTGRES_DB:-nexus}
+      SEARXNG_URL: http://searxng:8080
+      NEXUS_OLLAMA_BASE_URL: ${NEXUS_OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      NEXUS_PUBLIC_URL: ${NEXUS_PUBLIC_URL_PROD:-http://localhost:8080}
+      NEXUS_APP_URL: ${NEXUS_PUBLIC_URL_PROD:-http://localhost:8080}
+      NEXUS_CORS_ORIGINS: '["${NEXUS_PUBLIC_URL_PROD:-http://localhost:8080}"]'
+      NEXUS_OTEL_ENDPOINT: ${NEXUS_OTEL_ENDPOINT_DOCKER:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - appdata:/app/data
+      - ./workspace:/app/workspace     # the filesystem tool's sandbox, shared with the host
+    depends_on:
+      postgres: { condition: service_healthy }
+      searxng: { condition: service_healthy }
+
+  web:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infra/docker/web.Dockerfile }
+    image: nexus-web:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${NEXUS_WEB_PORT:-8080}:80"
+    depends_on:
+      api: { condition: service_healthy }
+
   # Optional LLM trace viewer (Arize Phoenix, open source). Started only with
   # `make phoenix` / `docker compose --profile observability up -d phoenix`.
   # Then set NEXUS_OTEL_ENDPOINT=http://localhost:6006/v1/traces and open http://localhost:6006
@@ -54,4 +91,5 @@ services:
 
 volumes:
   pgdata:
+  appdata:
   phoenixdata:

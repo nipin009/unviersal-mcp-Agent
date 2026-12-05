@@ -155,7 +155,10 @@ def runtime_env(dotenv_path: Path | None = None) -> dict[str, str]:
     from dotenv import dotenv_values
 
     file_values = dotenv_values(dotenv_path or REPO_ROOT / ".env")
-    return {**{k: v for k, v in file_values.items() if v is not None}, **os.environ}
+    merged = {**{k: v for k, v in file_values.items() if v is not None}, **os.environ}
+    # Docker Compose's env_file keeps "KEY=   # comment" as the value "# comment": an unset
+    # variable must not become a garbage credential.
+    return {k: ("" if v.lstrip().startswith("#") else v) for k, v in merged.items()}
 
 
 def load_config(path: Path, env: dict[str, str] | None = None) -> list[ServerConfig]:

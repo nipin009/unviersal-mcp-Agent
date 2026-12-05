@@ -1,0 +1,128 @@
+# Nexus: a universal MCP-powered AI agent
+
+Nexus is a self-hosted AI assistant that does real work through
+[Model Context Protocol](https://modelcontextprotocol.io) servers: it queries databases, browses
+the web, reads and writes files, searches documentation, chats with your PDFs and, once you
+connect your accounts, uses Gmail, Calendar, Drive, Notion and GitHub. It runs on a local model
+by default (Ollama), so your data stays on your machine.
+
+- **Any LLM:** Ollama (default `qwen3:8b`), Anthropic, OpenAI, Google, or any OpenAI-compatible
+  endpoint. Switch with one setting.
+- **Many MCP servers, discovered at runtime:** tools are found when a server connects; with many
+  tools, the relevant ones are picked per request (hybrid keyword + embedding retrieval).
+- **Human in control:** every tool call is classified (read / write / destructive /
+  sends externally). Writes ask for approval, sending always does, dangerous tools are blocked.
+  Every call is audited.
+- **Memory:** per-user long-term memory (editable in the UI), plus rolling summaries for long
+  conversations.
+- **Chat with PDFs:** upload in the chat; answers cite file and page.
+- **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
+  viewer), and an end-to-end evaluation suite.
+
+## Quick start (development)
+
+Requirements: Docker Desktop, [uv](https://docs.astral.sh/uv/), Node 22+, and
+[Ollama](https://ollama.com) with two models:
+
+```bash
+ollama pull qwen3:8b
+ollama pull nomic-embed-text
+```
+
+Then:
+
+```bash
+cp .env.example .env    # fill in NEXUS_SECRET_KEY, NEXUS_JWT_SECRET, NEXUS_ADMIN_PASSWORD
+                        # (each secret's line in .env.example shows how to generate it)
+make sync               # Python + frontend dependencies
+make up                 # Postgres (pgvector) + SearXNG; first start seeds the demo store
+make serve              # API on http://localhost:8000
+make web                # UI on http://localhost:5173 (in a second terminal)
+```
+
+Sign in with `NEXUS_ADMIN_EMAIL` / `NEXUS_ADMIN_PASSWORD`. Things to try:
+
+- "Which 3 product categories made the most revenue in 2026?" (demo store, read-only SQL)
+- "Open https://example.com in the browser and tell me where its link goes."
+- "Save a note titled 'Ideas' with …" (asks for your approval first)
+- Attach a PDF with the paperclip, then ask about it.
+
+## Run everything in Docker
+
+```bash
+make prod               # builds and starts api + web + postgres + searxng
+open http://localhost:8080
+```
+
+Ollama keeps running on the host (it needs the GPU); the API container reaches it through
+`host.docker.internal`. The API runs with `NEXUS_ENV=prod`, which refuses to start with unsafe
+settings: a short admin password, wildcard CORS, a non-HTTPS public URL other than localhost,
+or content capture in traces.
+
+To serve it beyond localhost, put a TLS proxy in front of the `web` service and set
+`NEXUS_PUBLIC_URL_PROD=https://your-host` in `.env`. OAuth providers then redirect to
+`https://your-host/oauth/callback`.
+
+## Integrations
+
+| Server | Status | What you need |
+|---|---|---|
+| nexus-core (notes, tasks, time; our own MCP server) | works out of the box | — |
+| Filesystem (sandboxed `workspace/` folder) | works out of the box | — |
+| Web search (self-hosted SearXNG) | works out of the box | — |
+| Browser (Playwright, headless and isolated) | works out of the box | — |
+| PostgreSQL (read-only role, demo schema) | works out of the box | — |
+| Context7 (library documentation) | works out of the box | optional `CONTEXT7_API_KEY` raises its rate limits |
+| Documents (uploaded PDFs) | built in | — |
+| Notion | needs sign-in | click **Connect** in the Servers panel |
+| GitHub | needs a token | `GITHUB_PERSONAL_ACCESS_TOKEN` (free) |
+| Gmail, Calendar, Drive | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
+
+Servers are configured in [`config/mcp_servers.yaml`](config/mcp_servers.yaml), and their risk
+rules in [`config/policy.yaml`](config/policy.yaml). OAuth tokens are stored encrypted (Fernet)
+in Postgres and refreshed automatically. A connected account is usable only by the user who
+connected it.
+
+## Choosing the model
+
+```bash
+NEXUS_LLM_PROVIDER=ollama          # ollama | anthropic | openai | google_genai | openai_compatible
+NEXUS_LLM_MODEL=qwen3:8b
+```
+
+Hosted providers need their API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and are paid per
+use. Local 8B models handle most single tasks well. The evaluation suite shows where they slip,
+for example arithmetic across time zones. The planner and self-check features are off by
+default because they didn't help `qwen3:8b`; re-test them with a stronger model.
+
+## Security model
+
+- Sign-in with JWT; failed sign-ins are throttled per account and per client address.
+- Users see only their own conversations, memories, documents, activity and connected accounts.
+- Tool risk comes from MCP annotations plus policy overrides. Reads run automatically, writes
+  ask, destructive actions and external communication always ask, and `deny` rules block a tool
+  outright. Approvals survive restarts.
+- Tool output and document text are treated as untrusted data in the prompt.
+- Every tool call is written to an audit log, with secrets redacted from its arguments.
+- Traces contain no prompt or tool content unless `NEXUS_OTEL_CAPTURE_CONTENT=true`.
+
+## Observability and testing
+
+- **Activity dashboard:** the pulse icon in the sidebar. See
+  [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
+- **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
+  tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
+- **Evaluations:** `uv run nexus eval` runs 9 real tasks (SQL, multi-step SQL to file and to
+  note, time zones, browser, PDF, web search, library docs) and checks each against ground truth.
+
+## Layout
+
+```
+backend/src/nexus/    API (FastAPI), agent (LangGraph), MCP hub, memory, documents, security
+mcp_servers/nexus_core/  the custom MCP server (notes, tasks, time)
+frontend/             React + TypeScript UI
+config/               MCP servers and tool policy
+infra/                Docker images, nginx, Postgres init, SearXNG
+docs/                 account setup, observability
+plan.md               design, decisions and progress log
+```

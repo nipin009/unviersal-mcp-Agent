@@ -335,3 +335,21 @@ START → load_context (memories, user profile, selected tools)
 - Scanned (image-only) PDFs are rejected with a clear message; no OCR yet.
 
 **Decision (2026-12-05):** Slack dropped at the user's request (server config, env vars and docs removed; the generic OAuth code is unchanged). Account setup (Notion, GitHub, Google) is done by the user after the remaining build work.
+
+**Phase 7c: hardening, evals, production deployment, docs (done, 2026-12-05):**
+- Evals: added `pdf_lookup`, `web_lookup` and `library_docs` (Context7), all passing live; 9 tasks in total.
+- Hardening:
+  - Failed sign-ins are throttled per account (8 per 15 min) and per client address (40), answering 429 with Retry-After.
+  - Security headers on the API and in nginx.
+  - With `NEXUS_ENV=prod`, the API refuses to start with unsafe settings: an admin password under 12 characters, CORS `*`, a non-HTTPS public URL other than localhost, or trace content capture.
+- Production Docker (`make prod`, compose profile `app`):
+  - API image: Python, Node and Chromium, with the MCP packages pre-fetched; runs as a non-root user.
+  - Web image: nginx serving the built UI and proxying `/api` (streaming on) and `/oauth`.
+  - Ollama stays on the host. Verified: SQL, browser, web search, PDF chat and dashboard through http://localhost:8080.
+- Bugs found while doing this:
+  - Docker Compose's `env_file` keeps `KEY=   # comment` as the literal value "# comment". GitHub got that as its token. Values starting with `#` are now treated as unset, and `.env.example` no longer uses inline comments.
+  - MCP stdio servers receive only a minimal environment (HOME, PATH, …), so `PLAYWRIGHT_BROWSERS_PATH` never reached Playwright. The browser is now installed in the user's default cache path.
+  - The container health check used a non-existent `/health` path; it now uses `/health/live`.
+- PDF answers now end with the source label (instruction placed next to the passages): 3/3 e2e runs cited the page.
+- README written. 93 tests (77 unit + 16 integration) plus 2 browser e2e tests.
+- Full eval baseline (qwen3:8b, default settings): 8/9. `report_file` failed as in earlier runs: the model wrote every category but omitted the product count (an 8B model skipping part of a multi-step instruction).

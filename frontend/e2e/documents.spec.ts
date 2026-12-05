@@ -25,10 +25,11 @@ test("upload a PDF, wait for indexing, chat with it", async ({ page }) => {
   // A question only the document can answer.
   await page.getByLabel("Message").fill("According to the handbook, how many weeks of parental leave do employees get?");
   await page.keyboard.press("Enter");
-  const card = page.getByTestId("tool-card").filter({ hasText: "documents" }).first();
-  await expect(card).toHaveAttribute("data-status", "success");
+  // Passages are retrieved automatically for each message, so the model may answer without
+  // calling a documents tool; what matters is a grounded answer with the page cited.
   await expect(page.getByText("Working…")).toBeHidden();
   const answer = page.getByTestId("assistant-message").last();
   await expect(answer).toContainText("18");
+  await expect(answer).toContainText("p. 3");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-pdf-answer.png` });
 });

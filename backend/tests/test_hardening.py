@@ -42,3 +42,5 @@ def test_production_checks() -> None:
         admin_password=SecretStr("a long enough password"),
     )
     assert production_problems(ok) == []
+    local = ok.model_copy(update={"public_url": "http://localhost:8080"})
+    assert production_problems(local) == []  # a localhost-only deployment needs no TLS
