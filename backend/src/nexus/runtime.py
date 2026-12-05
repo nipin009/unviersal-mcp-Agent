@@ -11,7 +11,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer
 
-from nexus.agent.graph import AgentConfig, AgentState, build_agent
+from nexus.agent.graph import AgentConfig, AgentState, AuditSink, build_agent
 from nexus.config import LLMProvider, Settings
 from nexus.llm.factory import create_chat_model
 from nexus.mcp.config import load_config, runtime_env
@@ -40,11 +40,16 @@ async def open_runtime(
     checkpointer: Checkpointer = None,
     provider: LLMProvider | None = None,
     model: str | None = None,
+    audit: AuditSink | None = None,
+    hub: MCPHub | None = None,
+    chat_model: BaseChatModel | None = None,
 ) -> AsyncIterator[Runtime]:
-    env = {**runtime_env(), "NEXUS_DATABASE_URL": settings.database_url}
-    hub = MCPHub(load_config(settings.mcp_config_path, env), settings.data_dir / "logs")
+    """`hub` / `chat_model` overrides exist for tests and embedding."""
+    if hub is None:
+        env = {**runtime_env(), "NEXUS_DATABASE_URL": settings.database_url}
+        hub = MCPHub(load_config(settings.mcp_config_path, env), settings.data_dir / "logs")
     policy = PolicyEngine.from_file(settings.policy_config_path)
-    chat = create_chat_model(settings, provider=provider, model=model)
+    chat = chat_model or create_chat_model(settings, provider=provider, model=model)
     agent = build_agent(
         chat,
         hub,
@@ -55,6 +60,7 @@ async def open_runtime(
             tool_result_max_chars=settings.tool_result_max_chars,
         ),
         checkpointer=checkpointer,
+        audit=audit,
     )
     async with hub:
         yield Runtime(settings, hub, policy, chat, agent)

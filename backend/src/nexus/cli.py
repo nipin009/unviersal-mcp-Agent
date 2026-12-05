@@ -36,7 +36,13 @@ def main() -> None:
     if args.command == "serve":
         import uvicorn
 
-        uvicorn.run("nexus.api.app:app", host=args.host, port=args.port, reload=args.reload)
+        uvicorn.run(
+            "nexus.api.app:create_app",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            reload=args.reload,
+        )
     elif args.command == "chat":
         asyncio.run(_chat(args))
     elif args.command == "tools":

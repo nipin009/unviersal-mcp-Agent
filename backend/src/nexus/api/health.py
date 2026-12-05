@@ -25,6 +25,16 @@ async def ready(request: Request, response: Response) -> dict[str, Any]:
         checks["database"] = await check_database(request.app.state.pool)
     except Exception as exc:  # report, don't crash
         checks["database"] = {"ok": False, "error": type(exc).__name__}
+    rt = getattr(request.app.state, "runtime", None)
+    if rt is None:
+        checks["agent"] = {"ok": False, "error": "runtime not started"}
+    else:
+        servers = rt.hub.status()
+        checks["agent"] = {
+            "ok": True,
+            "servers": {s["name"]: s["state"] for s in servers},
+            "tools": len(rt.hub.list_tools()),
+        }
     healthy = all(c.get("ok") for c in checks.values())
     if not healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

@@ -52,6 +52,19 @@ class FakeHub:
             ]
         }
 
+    async def __aenter__(self) -> FakeHub:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    @property
+    def servers(self) -> dict[str, Any]:
+        return {"demo": object()}
+
+    def status(self) -> list[dict[str, Any]]:
+        return [{"name": "demo", "state": "connected", "tools": len(self._tools)}]
+
     def list_tools(self) -> list[ToolSpec]:
         return list(self._tools.values())
 

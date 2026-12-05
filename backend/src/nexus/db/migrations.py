@@ -1,0 +1,89 @@
+"""Versioned SQL migrations for Nexus' own tables, applied at startup.
+
+LangGraph's checkpointer manages its own tables (`AsyncPostgresSaver.setup()`); these are the
+application tables. Each migration runs once, in order, inside a transaction, recorded in
+`nexus_migrations`. A plain runner keeps the schema obvious and avoids an ORM layer for what
+is a handful of tables.
+"""
+
+from __future__ import annotations
+
+from nexus.db.pool import Pool
+from nexus.observability.logging import get_logger
+
+log = get_logger(__name__)
+
+MIGRATIONS: list[tuple[int, str, str]] = [
+    (
+        1,
+        "users, threads, audit log",
+        """
+        CREATE EXTENSION IF NOT EXISTS pgcrypto;
+        CREATE TABLE users (
+            id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email         TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            display_name  TEXT NOT NULL DEFAULT '',
+            is_admin      BOOLEAN NOT NULL DEFAULT false,
+            is_active     BOOLEAN NOT NULL DEFAULT true,
+            created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE threads (
+            id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title       TEXT NOT NULL DEFAULT 'New conversation',
+            created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX threads_user_idx ON threads (user_id, updated_at DESC);
+        CREATE TABLE audit_log (
+            id           BIGSERIAL PRIMARY KEY,
+            at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+            user_id      UUID REFERENCES users(id) ON DELETE SET NULL,
+            thread_id    UUID,
+            tool_call_id TEXT,
+            server       TEXT,
+            tool         TEXT NOT NULL,
+            risk         TEXT,
+            -- decision: auto | approved | approved_session | edited | rejected | blocked
+            decision     TEXT NOT NULL,
+            status       TEXT NOT NULL,  -- success | error | skipped
+            duration_ms  INTEGER,
+            args         JSONB,          -- redacted
+            error        TEXT
+        );
+        CREATE INDEX audit_user_idx ON audit_log (user_id, at DESC);
+        CREATE INDEX audit_thread_idx ON audit_log (thread_id, at);
+        """,
+    ),
+]
+
+
+async def migrate(pool: Pool) -> list[int]:
+    applied: list[int] = []
+    async with pool.connection() as conn:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS nexus_migrations ("
+            "version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+            "applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+        )
+        # Serialize concurrent starters (several API workers) on an advisory lock.
+        await conn.execute("SELECT pg_advisory_lock(727274)")
+        try:
+            cur = await conn.execute("SELECT version FROM nexus_migrations")
+            done = {r["version"] for r in await cur.fetchall()}
+            for version, name, sql in MIGRATIONS:
+                if version in done:
+                    continue
+                async with conn.transaction():
+                    # multi-statement script: must not be a prepared statement
+                    await conn.execute(sql, prepare=False)
+                    await conn.execute(
+                        "INSERT INTO nexus_migrations (version, name) VALUES (%s, %s)",
+                        (version, name),
+                    )
+                applied.append(version)
+                log.info("migration_applied", version=version, name=name)
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock(727274)")
+    return applied

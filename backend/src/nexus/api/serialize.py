@@ -1,0 +1,57 @@
+"""LangChain messages -> API JSON."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+
+TOOL_CONTENT_PREVIEW = 4000
+
+
+def message_text(content: Any) -> str:
+    """Text of a message whose content may be a string or a list of content blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text", "")))
+        return "".join(parts)
+    return str(content)
+
+
+def serialize_message(m: BaseMessage) -> dict[str, Any] | None:
+    if isinstance(m, HumanMessage):
+        text = message_text(m.content)
+        if text.startswith("[system]"):  # internal nudges are not shown
+            return None
+        return {"id": m.id, "role": "user", "content": text}
+    if isinstance(m, AIMessage):
+        return {
+            "id": m.id,
+            "role": "assistant",
+            "content": message_text(m.content),
+            "tool_calls": [
+                {"id": c["id"], "name": c["name"], "args": c["args"]} for c in m.tool_calls
+            ],
+        }
+    if isinstance(m, ToolMessage):
+        text = message_text(m.content)
+        return {
+            "id": m.id,
+            "role": "tool",
+            "tool_call_id": m.tool_call_id,
+            "name": m.name,
+            "status": m.status,
+            "content": text[:TOOL_CONTENT_PREVIEW],
+            "truncated": len(text) > TOOL_CONTENT_PREVIEW,
+        }
+    return None
+
+
+def serialize_messages(messages: list[BaseMessage]) -> list[dict[str, Any]]:
+    return [s for m in messages if (s := serialize_message(m)) is not None]

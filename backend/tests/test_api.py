@@ -1,0 +1,213 @@
+"""API integration tests: real Postgres (database nexus_test), scripted model, fake MCP hub."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+import psycopg
+import pytest
+from fakes import FakeHub, ScriptedModel, call
+from langchain_core.messages import AIMessage
+from nexus.api.app import create_app
+from nexus.config import Settings, get_settings
+from nexus.runtime import Runtime, open_runtime
+from pydantic import SecretStr
+
+pytestmark = pytest.mark.integration
+
+ADMIN = ("admin@test.local", "correct horse battery staple")
+
+
+@pytest.fixture(scope="session")
+def test_settings() -> Settings:
+    base = get_settings()
+    admin_dsn = base.database_url
+    test_dsn = admin_dsn.rsplit("/", 1)[0] + "/nexus_test"
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        conn.execute("DROP DATABASE IF EXISTS nexus_test WITH (FORCE)")
+        conn.execute("CREATE DATABASE nexus_test")
+    return base.model_copy(
+        update={
+            "database_url": test_dsn,
+            "admin_email": ADMIN[0],
+            "admin_password": SecretStr(ADMIN[1]),
+            "jwt_secret": SecretStr("x" * 48),
+        }
+    )
+
+
+def factory_for(model: ScriptedModel, hub: FakeHub) -> Callable[..., Any]:
+    @asynccontextmanager
+    async def factory(settings: Settings, **kwargs: Any) -> AsyncIterator[Runtime]:
+        async with open_runtime(
+            settings,
+            checkpointer=kwargs["checkpointer"],
+            audit=kwargs["audit"],
+            hub=hub,  # type: ignore[arg-type]
+            chat_model=model,
+        ) as rt:
+            yield rt
+
+    return factory
+
+
+@asynccontextmanager
+async def running_app(
+    settings: Settings, script: list[AIMessage], hub: FakeHub | None = None
+) -> AsyncIterator[tuple[httpx.AsyncClient, FakeHub]]:
+    hub = hub or FakeHub()
+    app = create_app(settings, runtime_factory=factory_for(ScriptedModel(script=script), hub))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            yield client, hub
+
+
+async def login(
+    client: httpx.AsyncClient, email: str = ADMIN[0], pw: str = ADMIN[1]
+) -> dict[str, str]:
+    r = await client.post("/auth/login", json={"email": email, "password": pw})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def sse(text: str) -> list[dict[str, Any]]:
+    events = []
+    for block in text.strip().split("\n\n"):
+        data = [ln[5:].strip() for ln in block.splitlines() if ln.startswith("data:")]
+        if data:
+            events.append(json.loads("\n".join(data)))
+    return events
+
+
+async def test_auth_required_and_login(test_settings: Settings) -> None:
+    async with running_app(test_settings, []) as (client, _):
+        assert (await client.get("/threads")).status_code == 401
+        assert (
+            await client.post("/auth/login", json={"email": ADMIN[0], "password": "nope"})
+        ).status_code == 401
+        h = await login(client)
+        me = (await client.get("/auth/me", headers=h)).json()
+        assert me["email"] == ADMIN[0] and me["is_admin"]
+        bad = {"Authorization": "Bearer not.a.jwt"}
+        assert (await client.get("/auth/me", headers=bad)).status_code == 401
+
+
+async def test_chat_stream_and_history(test_settings: Settings) -> None:
+    script = [
+        AIMessage("", tool_calls=[call("demo__lookup", {"q": "x"}, "c1")]),
+        AIMessage("The answer is 42."),
+    ]
+    async with running_app(test_settings, script) as (client, _hub):
+        h = await login(client)
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        r = await client.post(
+            f"/threads/{t['id']}/messages", json={"content": "what is it?"}, headers=h
+        )
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        events = sse(r.text)
+        types = [e["type"] for e in events]
+        assert types[0] == "run_started" and types[-1] == "done"
+        assert events[-1]["status"] == "completed"
+        tc = next(e for e in events if e["type"] == "tool_call")
+        assert tc["name"] == "demo__lookup" and tc["risk"] == "read" and tc["server"] == "demo"
+        assert next(e for e in events if e["type"] == "tool_result")["status"] == "success"
+        detail = (await client.get(f"/threads/{t['id']}", headers=h)).json()
+        assert detail["title"] == "what is it?"
+        assert [m["role"] for m in detail["messages"]] == ["user", "assistant", "tool", "assistant"]
+        assert detail["messages"][-1]["content"] == "The answer is 42."
+        assert detail["pending_approval"] is None and detail["running"] is False
+        audit = (await client.get(f"/threads/{t['id']}/audit", headers=h)).json()
+        assert [(a["tool"], a["decision"], a["status"]) for a in audit] == [
+            ("demo__lookup", "auto", "success")
+        ]
+
+
+async def test_approval_survives_restart(test_settings: Settings) -> None:
+    script = [
+        AIMessage("", tool_calls=[call("demo__save", {"q": "v", "api_key": "sk-secret"}, "c1")])
+    ]
+    async with running_app(test_settings, script) as (client, hub):
+        h = await login(client)
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        events = sse(
+            (
+                await client.post(
+                    f"/threads/{t['id']}/messages", json={"content": "save"}, headers=h
+                )
+            ).text
+        )
+        assert events[-1]["status"] == "awaiting_approval"
+        req = next(e for e in events if e["type"] == "approval_required")["requests"][0]
+        assert req["tool"] == "demo__save" and req["approval"] == "ask"
+        # cannot chat past an open approval
+        r = await client.post(f"/threads/{t['id']}/messages", json={"content": "x"}, headers=h)
+        assert r.status_code == 409
+        assert hub.calls == []
+
+    # New process: new app, new hub, model continues with the final answer.
+    async with running_app(test_settings, [AIMessage("Saved.")]) as (client, hub2):
+        h = await login(client)
+        detail = (await client.get(f"/threads/{t['id']}", headers=h)).json()
+        assert detail["pending_approval"]["requests"][0]["tool_call_id"] == "c1"
+        bad = await client.post(
+            f"/threads/{t['id']}/approvals",
+            json={"decisions": {"zzz": {"decision": "approve"}}},
+            headers=h,
+        )
+        assert bad.status_code == 422
+        r = await client.post(
+            f"/threads/{t['id']}/approvals",
+            json={"decisions": {"c1": {"decision": "approve"}}},
+            headers=h,
+        )
+        events = sse(r.text)
+        assert events[-1]["status"] == "completed"
+        assert hub2.calls == [("demo__save", {"q": "v", "api_key": "sk-secret"})]
+        audit = (await client.get(f"/threads/{t['id']}/audit", headers=h)).json()
+        assert audit[-1]["decision"] == "approved" and audit[-1]["args"]["api_key"] == "***"
+        again = await client.post(
+            f"/threads/{t['id']}/approvals",
+            json={"decisions": {"c1": {"decision": "approve"}}},
+            headers=h,
+        )
+        assert again.status_code == 409
+
+
+async def test_threads_are_private_per_user(test_settings: Settings) -> None:
+    from nexus.db.pool import create_pool
+    from nexus.security.auth import create_user
+
+    email = f"u{uuid.uuid4().hex[:8]}@test.local"
+    async with running_app(test_settings, []) as (client, _):
+        pool = create_pool(test_settings.database_url)
+        await pool.open()
+        await create_user(pool, email, "another long password")
+        await pool.close()
+        admin = await login(client)
+        other = await login(client, email, "another long password")
+        t = (await client.post("/threads", json={"title": "secret"}, headers=admin)).json()
+        assert (await client.get(f"/threads/{t['id']}", headers=other)).status_code == 404
+        assert (await client.delete(f"/threads/{t['id']}", headers=other)).status_code == 404
+        assert all(x["id"] != t["id"] for x in (await client.get("/threads", headers=other)).json())
+        assert (await client.post("/servers/demo/restart", headers=other)).status_code == 403
+        assert (await client.delete(f"/threads/{t['id']}", headers=admin)).status_code == 204
+        assert (await client.get(f"/threads/{t['id']}", headers=admin)).status_code == 404
+
+
+async def test_servers_tools_and_readiness(test_settings: Settings) -> None:
+    async with running_app(test_settings, []) as (client, _):
+        h = await login(client)
+        tools = (await client.get("/tools", headers=h)).json()
+        assert {t["name"]: t["approval"] for t in tools} == {
+            "demo__lookup": "auto",
+            "demo__save": "ask",
+            "demo__wipe": "always",
+        }
+        ready = (await client.get("/health/ready")).json()
+        assert ready["status"] == "ok" and ready["checks"]["agent"]["tools"] == 3

@@ -28,6 +28,10 @@ class Settings(BaseSettings):
 
     secret_key: SecretStr = SecretStr("")
     jwt_secret: SecretStr = SecretStr("")
+    jwt_ttl_minutes: int = 12 * 60
+    # Bootstrap admin, created at startup if no user with this email exists.
+    admin_email: str | None = None
+    admin_password: SecretStr | None = None
 
     database_url: str = "postgresql://nexus:nexus@localhost:5433/nexus"
 

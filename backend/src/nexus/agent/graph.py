@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
@@ -40,6 +42,9 @@ from nexus.security.policy import Approval, Decision, PolicyEngine
 log = get_logger(__name__)
 
 MAX_IDENTICAL_CALLS = 2
+
+# Receives one record per tool call (see nexus.db.audit.AuditRecord); must not raise.
+AuditSink = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 class AgentState(TypedDict):
@@ -76,6 +81,10 @@ def _current_turn(messages: list[AnyMessage]) -> list[AnyMessage]:
     return messages
 
 
+def _ms(started: float) -> int:
+    return round((time.perf_counter() - started) * 1000)
+
+
 def _call_key(name: str, args: dict[str, Any]) -> str:
     return name + json.dumps(args, sort_keys=True, default=str)
 
@@ -86,6 +95,7 @@ def build_agent(
     policy: PolicyEngine,
     config: AgentConfig | None = None,
     checkpointer: Checkpointer = None,
+    audit: AuditSink | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     cfg = config or AgentConfig()
 
@@ -106,7 +116,8 @@ def build_agent(
         response = await llm.ainvoke(messages, config)
         return {"messages": [response], "steps": steps + 1}
 
-    async def tools(state: AgentState) -> dict[str, Any]:
+    async def tools(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        configurable = config.get("configurable", {})
         last = state["messages"][-1]
         assert isinstance(last, AIMessage)
         session_ok = set(state.get("session_approvals", []))
@@ -175,40 +186,83 @@ def build_agent(
         async def run(p: _Planned) -> ToolMessage:
             call_id = p.call["id"] or ""
             name = p.call["name"]
-            if p.error:
-                return ToolMessage(p.error, tool_call_id=call_id, name=name, status="error")
             args = p.call["args"]
+            label = "auto"
+            if p.error:
+                msg = ToolMessage(p.error, tool_call_id=call_id, name=name, status="error")
+                blocked = p.decision is not None and p.decision.approval == Approval.DENY
+                await _audit(p, args, "blocked" if blocked else "auto", "skipped", None, p.error)
+                return msg
             if needs_human(p):
                 resp = responses.get(call_id, {})
-                decision = resp.get("decision", "reject")
-                if decision == "reject":
+                choice = resp.get("decision", "reject")
+                if choice == "reject":
                     note = resp.get("message") or "no reason given"
+                    await _audit(p, args, "rejected", "skipped", None, note)
                     return ToolMessage(
                         f"The user rejected this action ({note}). Do not retry it.",
                         tool_call_id=call_id,
                         name=name,
                         status="error",
                     )
-                if decision == "edit" and isinstance(resp.get("args"), dict):
-                    args = resp["args"]
-                if decision == "approve_session":
+                label = "approved"
+                if choice == "edit" and isinstance(resp.get("args"), dict):
+                    args, label = resp["args"], "edited"
+                if choice == "approve_session":
                     new_session_ok.add(name)
+                    label = "approved_session"
+            elif p.decision is not None and p.decision.needs_approval:
+                label = "approved_session"  # covered by an earlier session approval
+            started = time.perf_counter()
             try:
                 result = await hub.call_tool(name, args)
             except Exception as exc:
+                err = f"{type(exc).__name__}: {exc}"
+                await _audit(p, args, label, "error", _ms(started), err)
                 return ToolMessage(
-                    f"Tool call failed: {type(exc).__name__}: {exc}",
-                    tool_call_id=call_id,
-                    name=name,
-                    status="error",
+                    f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
             text = result_to_text(result, cfg.tool_result_max_chars)
+            await _audit(
+                p,
+                args,
+                label,
+                "error" if result.is_error else "success",
+                _ms(started),
+                text[:500] if result.is_error else None,
+            )
             return ToolMessage(
                 text,
                 tool_call_id=call_id,
                 name=name,
                 status="error" if result.is_error else "success",
                 artifact={"structured": result.structured_content, "args": args},
+            )
+
+        async def _audit(
+            p: _Planned,
+            args: dict[str, Any],
+            decision: str,
+            status: str,
+            duration_ms: int | None,
+            error: str | None,
+        ) -> None:
+            if audit is None:
+                return
+            await audit(
+                {
+                    "user_id": configurable.get("user_id"),
+                    "thread_id": configurable.get("thread_id"),
+                    "tool_call_id": p.call["id"] or "",
+                    "server": p.spec.server if p.spec else None,
+                    "tool": p.call["name"],
+                    "risk": p.decision.risk.value if p.decision else None,
+                    "decision": decision,
+                    "status": status,
+                    "duration_ms": duration_ms,
+                    "args": args,
+                    "error": error,
+                }
             )
 
         messages = await asyncio.gather(*(run(p) for p in planned))

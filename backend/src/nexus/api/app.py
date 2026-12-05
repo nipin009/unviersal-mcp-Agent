@@ -2,39 +2,71 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from nexus import __version__
-from nexus.api import health
+from nexus.agent.runs import RunManager
+from nexus.api import auth_routes, health, server_routes, thread_routes
 from nexus.config import Settings, get_settings
-from nexus.db.pool import create_pool
+from nexus.db.audit import PostgresAuditSink
+from nexus.db.migrations import migrate
+from nexus.db.pool import Pool, create_pool
 from nexus.observability.logging import configure_logging, get_logger
+from nexus.runtime import Runtime, open_runtime
+from nexus.security.auth import ensure_admin
 
 log = get_logger(__name__)
 
+# (settings, checkpointer, audit sink) -> async context manager yielding a Runtime.
+RuntimeFactory = Callable[..., AbstractAsyncContextManager[Runtime]]
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+
+def _default_factory(settings: Settings, **kwargs: Any) -> AbstractAsyncContextManager[Runtime]:
+    return open_runtime(settings, **kwargs)
+
+
+def create_app(
+    settings: Settings | None = None, *, runtime_factory: RuntimeFactory | None = None
+) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_json)
+    factory = runtime_factory or _default_factory
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        pool = create_pool(settings.database_url)
-        try:
-            await pool.open(wait=True, timeout=10)
-        except Exception as exc:
-            log.warning("database_unavailable", error=str(exc))
-        app.state.pool = pool
         app.state.settings = settings
-        log.info("nexus_started", version=__version__, env=settings.env)
-        try:
+        app.state.runtime = None
+        async with AsyncExitStack() as stack:
+            pool: Pool = create_pool(settings.database_url)
+            app.state.pool = pool
+            stack.push_async_callback(pool.close)
+            try:
+                await pool.open(wait=True, timeout=10)
+            except Exception as exc:
+                log.error("database_unavailable", error=str(exc))
+            else:
+                await _start_runtime(app, stack, pool)
+            log.info("nexus_started", version=__version__, agent=app.state.runtime is not None)
             yield
-        finally:
-            await pool.close()
+
+    async def _start_runtime(app: FastAPI, stack: AsyncExitStack, pool: Pool) -> None:
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+        await migrate(pool)
+        await ensure_admin(pool, settings)
+        checkpointer = AsyncPostgresSaver(pool)
+        await checkpointer.setup()
+        rt = await stack.enter_async_context(
+            factory(settings, checkpointer=checkpointer, audit=PostgresAuditSink(pool))
+        )
+        runs = RunManager(rt.agent, rt.hub, rt.policy)
+        stack.push_async_callback(runs.shutdown)
+        app.state.runtime, app.state.runs = rt, runs
 
     app = FastAPI(title="Nexus", version=__version__, lifespan=lifespan)
     app.add_middleware(
@@ -45,7 +77,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(health.router)
+    app.include_router(auth_routes.router)
+    app.include_router(thread_routes.router)
+    app.include_router(server_routes.router)
     return app
 
 
-app = create_app()
+def __getattr__(name: str) -> Any:
+    # `uvicorn nexus.api.app:app` builds the app lazily, so importing this module (tests, CLI)
+    # doesn't spin up settings/logging as a side effect.
+    if name == "app":
+        return create_app()
+    raise AttributeError(name)

@@ -234,3 +234,11 @@ START → load_context (memories, user profile, selected tools)
 - CLI: `nexus chat`, `nexus tools`.
 - Findings: both servers negotiate protocol 2026-07-28. `qwen3:8b` completes 4–6 step cross-server tasks and recovers from tool errors. Small models mishandle nullable `anyOf` schemas, so the converter collapses them. Deterministic helpers (`suggested_start`/`suggested_end`) fixed a scheduling error.
 - **Outstanding:** verify with a hosted model once an API key is provided.
+
+**Phase 2 (done, 2026-12-05):**
+- FastAPI service: `/auth/login`, `/auth/me`, `/threads` CRUD, `POST /threads/{id}/messages` and `POST /threads/{id}/approvals` (SSE), `/threads/{id}/audit`, `/servers`, `/tools`, `POST /servers/{name}/restart` (admin), `/health/ready` (database + agent).
+- Persistence: LangGraph `AsyncPostgresSaver` on the shared pool. Versioned SQL migrations (users, threads, audit_log) applied at startup under an advisory lock.
+- Runs execute in background tasks, decoupled from the HTTP request, one per thread (409 on a conflict). SSE events: `run_started`, `token`, `tool_call`, `tool_result`, `message`, `approval_required`, `error`, `done`, plus keep-alive pings.
+- Approvals survive a process restart (tested). Unanswered requests count as rejections; unknown tool_call_ids get a 422.
+- Security: argon2id password hashes, HS256 JWT, threads scoped per user (404 for other users), admin-only routes. Audit log of every tool call with its decision, status and duration; secrets in arguments are redacted.
+- Verified end to end over HTTP with qwen3:8b and the real MCP servers. 45 tests in total.
