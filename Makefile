@@ -1,7 +1,10 @@
-.PHONY: up down logs sync lint fmt type test test-int check serve web web-build e2e
+.PHONY: seed up down logs sync lint fmt type test test-int check serve web web-build e2e
 
 up:        ## start postgres + searxng
 	docker compose up -d --wait
+seed:      ## (re)apply DB roles + demo dataset to a running stack
+	docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U nexus -d nexus < infra/postgres/init/01-extensions.sql
+	docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U nexus -d nexus < infra/postgres/init/02-demo-data.sql
 down:
 	docker compose down
 logs:

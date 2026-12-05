@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     agent_max_steps: int = 15
     agent_timezone: str = "UTC"
     tool_result_max_chars: int = 30_000
+    tool_retrieval_top_k: int = 12
+    tool_retrieval_threshold: int = 20  # bind all tools when there are at most this many
+    pinned_tools: list[str] = ["nexus-core__time_now"]
 
     data_dir: Path = Field(default=REPO_ROOT / "data")
     workspace_dir: Path = Field(default=REPO_ROOT / "workspace")

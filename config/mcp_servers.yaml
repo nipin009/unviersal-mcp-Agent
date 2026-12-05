@@ -22,3 +22,83 @@ servers:
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"]
+
+  # --------------------------------------------------------------- free / no key
+  web-search:
+    description: >-
+      Private web search through the self-hosted SearXNG metasearch engine (Google, Bing,
+      DuckDuckGo, ... merged). Snippets can be stale or misleading: for factual questions,
+      open the 1-3 most relevant results with web_url_read before answering, and cite the
+      URLs you used.
+    transport: stdio
+    command: npx
+    args: ["-y", "mcp-searxng@2.12.0"]
+    env:
+      SEARXNG_URL: ${SEARXNG_URL:-http://localhost:8888}
+
+  playwright:
+    description: >-
+      Headless browser automation (Microsoft Playwright): open pages, click, type, fill forms,
+      take snapshots/screenshots. Use for interactive or JavaScript-heavy sites; prefer
+      fetch_url for simply reading a page. IMPORTANT: browser_navigate does not return the
+      page content; call browser_snapshot after navigating or interacting to read the page
+      (headings, text, links with their URLs, and element refs for clicking/typing).
+    transport: stdio
+    command: npx
+    args:
+      - "-y"
+      - "@playwright/mcp@0.0.86"
+      - "--headless"
+      - "--isolated"
+      - "--browser=chromium"
+      - "--output-dir=${REPO_ROOT}/data/playwright"
+    call_timeout_s: 180
+    core_tools: [browser_navigate, browser_snapshot]
+    hide_params:   # options that divert output to files or confuse small models
+      browser_snapshot: [filename, depth, boxes, target]
+      browser_find: [filename]
+      browser_take_screenshot: [filename]
+
+  postgres:
+    description: >-
+      Read-only SQL over PostgreSQL (Postgres MCP Pro, restricted mode, read-only DB role).
+      Sample store in schema `demo` (always schema-qualify):
+      demo.customers(id, name, email, country, segment, signed_up),
+      demo.products(id, sku, name, category, unit_price),
+      demo.orders(id, customer_id, ordered_at, status in paid|shipped|delivered|refunded),
+      demo.order_items(order_id, product_id, quantity, unit_price).
+      Revenue = sum(order_items.quantity * order_items.unit_price).
+      For other schemas, inspect tables with list_objects / get_object_details first.
+    transport: stdio
+    command: uv
+    # Version fixes for postgres-mcp live in the overrides file (see comments there).
+    args:
+      - tool
+      - run
+      - --quiet
+      - --python=3.12
+      - --overrides=infra/mcp/postgres-mcp-overrides.txt   # relative: uv splits values on spaces
+      - postgres-mcp==0.3.0
+      - --access-mode=restricted
+    cwd: ${REPO_ROOT}
+    env:
+      DATABASE_URI: ${NEXUS_MCP_DATABASE_URL:-postgresql://nexus_readonly:nexus_readonly@localhost:5433/nexus}
+    connect_timeout_s: 120   # first run downloads the package
+
+  context7:
+    description: Up-to-date, version-specific documentation and code examples for libraries and frameworks.
+    transport: http
+    url: https://mcp.context7.com/mcp
+    headers:
+      CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:-}   # optional: higher rate limits
+
+  # --------------------------------------------------------------- needs a free token
+  github:
+    description: >-
+      GitHub (official remote server): repositories, code, issues, pull requests, users.
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    headers:
+      Authorization: Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}
+      X-MCP-Toolsets: ${GITHUB_TOOLSETS:-context,repos,issues,pull_requests,users}
+      X-MCP-Readonly: ${GITHUB_READONLY:-false}

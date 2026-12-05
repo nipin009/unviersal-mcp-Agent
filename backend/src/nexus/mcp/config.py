@@ -53,12 +53,20 @@ class ServerConfig(BaseModel):
     call_timeout_s: float = 120.0
     include_tools: list[str] | None = None  # glob patterns; None = all
     exclude_tools: list[str] = Field(default_factory=list)
+    # Tools that accompany any other tool of this server when tool retrieval narrows the set
+    # (e.g. Playwright: navigate is useless without snapshot).
+    core_tools: list[str] = Field(default_factory=list)
+    # tool -> optional parameters to hide from the model (simplifies schemas for small models;
+    # required parameters are never hidden).
+    hide_params: dict[str, list[str]] = Field(default_factory=dict)
 
     # filled by the loader
     missing_env: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check(self) -> ServerConfig:
+        # Optional headers like `X-Key: ${OPTIONAL_KEY:-}` are dropped when empty.
+        self.headers = {k: v for k, v in self.headers.items() if v.strip()}
         if not _NAME.match(self.name):
             raise ValueError(f"server name {self.name!r} must match {_NAME.pattern}")
         if self.transport == "stdio" and not self.command:

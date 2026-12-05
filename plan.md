@@ -249,3 +249,29 @@ START → load_context (memories, user profile, selected tools)
 - Runs still in progress when a thread is opened are polled; streamed state is reconciled with the server after every run.
 - Playwright e2e (`make e2e`) on the real stack and qwen3:8b: login, then tool use, then approval, then final answer, then the servers panel, then reload persistence.
 - Fix found through the UI: `tasks_complete` was missing `destructiveHint=false`, so it was classified destructive. A guard test now requires every write tool to declare it.
+
+**Phase 4 (done, 2026-12-05; keyless integrations):**
+- Connected and verified live with qwen3:8b:
+  - **web search**: SearXNG + `mcp-searxng`.
+  - **Playwright**: `@playwright/mcp`, headless and isolated. It falls back to protocol 2025-11-25.
+  - **Postgres MCP Pro**: `--access-mode=restricted`. Runs under `uv tool run --python 3.12` with overrides `mcp<2` (it crashes on SDK v2) and `pglast>=7.20` (its pinned 7.2.0 doesn't exist on PyPI).
+  - **Context7**: hosted; works without a key, and an optional `CONTEXT7_API_KEY` raises the limits.
+- **GitHub**: configured (hosted `api.githubcopilot.com/mcp`, toolsets/read-only via headers). It needs `GITHUB_PERSONAL_ACCESS_TOKEN` and shows as `unavailable` until one is set.
+- Security fix: the `nexus_readonly` role could read `public.users`. All grants on `public` are now revoked; the role sees only the seeded `demo` schema (customers, products, 3000 orders). It also has `default_transaction_read_only` and a 15 s statement timeout. Re-apply with `make seed`.
+- Policy calibrated by real effect rather than blanket annotations:
+  - Postgres → read.
+  - Playwright navigation/inspection → read; clicks/typing/forms → write (ask once per thread); `browser_evaluate` and `browser_file_upload` → destructive; `browser_run_code_unsafe` → deny.
+- **Tool retrieval**: 67 tools ≈ 14k tokens of definitions.
+  - `ToolSelector` fuses keyword and embedding rankings (nomic-embed-text, cached per tool) with reciprocal-rank fusion, adding operator server descriptions as context. It falls back to keywords only if embeddings fail.
+  - The model sees the top 12 tools plus pinned tools, tools already used this turn, per-server `core_tools` (e.g. Playwright navigate and snapshot) and a `find_tools` meta-tool. On a 17-query probe set, the right tool ranks in the top 6 for 16/17.
+- Small-model reliability:
+  - A continuation nudge (max 2 per turn) when a reply announces a step without calling a tool.
+  - `hide_params` strips confusing optional parameters (e.g. Playwright `filename`, which diverted snapshots to files).
+  - The schema of the demo DB goes in the server description.
+- Live results:
+  - Revenue by category matches SQL ground truth exactly.
+  - The browser task now reads the real link (earlier attempts hallucinated it).
+  - Context7 returned current FastAPI docs.
+  - Web search answers come only from search snippets. The server description tells the model to open results with `web_url_read`, but qwen3:8b often skips this step.
+- qwen3 thinking mode is too slow on this machine (>10 min for one task), so it stays off.
+- 55 tests in total; e2e still passes.

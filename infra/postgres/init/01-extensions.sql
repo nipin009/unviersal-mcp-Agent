@@ -2,8 +2,9 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
--- Read-only role used by the Postgres MCP server (defense in depth on top of
--- postgres-mcp's restricted mode). Password is rotated via env in production.
+-- Read-only role for the Postgres MCP server. It may ONLY read the `demo` schema (and any
+-- schema you explicitly grant). It must never see app tables in `public` (users, audit_log,
+-- checkpoints). Rotate the password in production.
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexus_readonly') THEN
@@ -11,5 +12,8 @@ BEGIN
   END IF;
 END $$;
 GRANT CONNECT ON DATABASE nexus TO nexus_readonly;
-GRANT USAGE ON SCHEMA public TO nexus_readonly;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO nexus_readonly;
+REVOKE ALL ON SCHEMA public FROM nexus_readonly;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM nexus_readonly;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM nexus_readonly;
+ALTER ROLE nexus_readonly SET default_transaction_read_only = on;
+ALTER ROLE nexus_readonly SET statement_timeout = '15s';

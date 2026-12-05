@@ -7,13 +7,15 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer
 
 from nexus.agent.graph import AgentConfig, AgentState, AuditSink, build_agent
+from nexus.agent.tool_selection import ToolSelector
 from nexus.config import LLMProvider, Settings
-from nexus.llm.factory import create_chat_model
+from nexus.llm.factory import create_chat_model, create_embeddings
 from nexus.mcp.config import load_config, runtime_env
 from nexus.mcp.hub import MCPHub
 from nexus.security.policy import PolicyEngine
@@ -30,7 +32,12 @@ class Runtime:
     @staticmethod
     def new_turn(text: str) -> dict[str, Any]:
         """Input for one user turn (resets the per-turn step counter)."""
-        return {"messages": [{"role": "user", "content": text}], "steps": 0}
+        return {
+            "messages": [{"role": "user", "content": text}],
+            "steps": 0,
+            "discovered_tools": [],
+            "nudges": 0,
+        }
 
 
 @asynccontextmanager
@@ -61,6 +68,19 @@ async def open_runtime(
         ),
         checkpointer=checkpointer,
         audit=audit,
+        selector=ToolSelector(
+            embeddings=_embeddings_or_none(settings),
+            top_k=settings.tool_retrieval_top_k,
+            threshold=settings.tool_retrieval_threshold,
+            pinned=settings.pinned_tools,
+        ),
     )
     async with hub:
         yield Runtime(settings, hub, policy, chat, agent)
+
+
+def _embeddings_or_none(settings: Settings) -> Embeddings | None:
+    try:
+        return create_embeddings(settings)
+    except Exception:  # no embedding provider configured: keyword ranking still works
+        return None

@@ -22,3 +22,34 @@ rules:
     tool: move_file
     risk: destructive
     reason: "moves/renames files"
+
+  # ---------------------------------------------------------------- postgres
+  # Postgres MCP Pro publishes no annotations (=> "destructive" by spec default). It runs in
+  # --access-mode=restricted with a role that has default_transaction_read_only and SELECT on
+  # the demo schema only, so every tool is a read in this deployment.
+  - server: postgres
+    tool: "*"
+    risk: read
+    reason: "restricted mode + read-only DB role (demo schema only)"
+
+  # ---------------------------------------------------------------- playwright
+  # Isolated, headless browser with no saved logins. Calibrate by real effect, not by the
+  # server's blanket destructiveHint.
+  - server: playwright
+    tool: browser_run_code_unsafe
+    approval: deny
+    reason: "arbitrary code execution in the browser host"
+  - server: playwright
+    tool: [browser_file_upload, browser_evaluate]
+    risk: destructive
+    reason: "can send local files / run arbitrary page JavaScript"
+  - server: playwright
+    tool: [browser_navigate, browser_navigate_back, browser_hover, browser_tabs, browser_resize,
+           browser_close, browser_emulate_media, browser_wait_for]
+    risk: read
+    reason: "navigation/inspection in an isolated browser (like fetch_url)"
+  - server: playwright
+    tool: [browser_click, browser_type, browser_fill_form, browser_select_option,
+           browser_press_key, browser_drag, browser_drop, browser_handle_dialog]
+    risk: write
+    reason: "page interaction may submit forms; approve once per conversation"

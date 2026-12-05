@@ -73,6 +73,12 @@ class FakeHub:
             raise ToolNotFoundError(name)
         return self._tools[name]
 
+    def server_descriptions(self) -> dict[str, str]:
+        return {}
+
+    def core_tools(self) -> dict[str, set[str]]:
+        return {}
+
     def server_instructions(self) -> dict[str, str]:
         return {"demo": "test server"}
 

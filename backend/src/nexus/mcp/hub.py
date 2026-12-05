@@ -236,12 +236,15 @@ class ServerConnection:
             if _matches(t.name, cfg.exclude_tools):
                 continue
             q = qualify(self.name, t.name)
+            schema = dict(t.input_schema or {"type": "object", "properties": {}})
+            if hidden := cfg.hide_params.get(t.name):
+                schema = _hide_params(schema, hidden)
             specs[q] = ToolSpec(
                 server=self.name,
                 name=t.name,
                 qualified_name=q,
                 description=(t.description or t.title or t.name).strip(),
-                input_schema=dict(t.input_schema or {"type": "object", "properties": {}}),
+                input_schema=schema,
                 annotations=t.annotations,
                 title=t.title,
             )
@@ -270,6 +273,16 @@ class ServerConnection:
             raise
         self.breaker.success()
         return result
+
+
+def _hide_params(schema: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
+    required = set(schema.get("required") or [])
+    props = {
+        k: v
+        for k, v in (schema.get("properties") or {}).items()
+        if k not in hidden or k in required
+    }
+    return {**schema, "properties": props}
 
 
 def _matches(name: str, patterns: list[str]) -> bool:
@@ -360,6 +373,18 @@ class MCPHub:
             }
             for s in self._servers.values()
         ]
+
+    def core_tools(self) -> dict[str, set[str]]:
+        """server -> qualified names of its `core_tools` (see ServerConfig)."""
+        return {
+            name: {qualify(name, t) for t in s.config.core_tools}
+            for name, s in self._servers.items()
+            if s.config.core_tools
+        }
+
+    def server_descriptions(self) -> dict[str, str]:
+        """Operator-written descriptions from config (used for tool retrieval)."""
+        return {name: s.config.description for name, s in self._servers.items()}
 
     def server_instructions(self) -> dict[str, str]:
         """Config description (operator-written, e.g. sandbox roots) + server's own instructions."""

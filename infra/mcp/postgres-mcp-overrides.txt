@@ -1,0 +1,5 @@
+# Dependency overrides for postgres-mcp 0.3.0 (launched via `uv tool run --overrides`):
+# - it pins pglast==7.2.0, which is not on PyPI; 7.20+ is the same 7.x (PG17 parser) line.
+# - it is written for MCP SDK v1 and does not pin it; SDK v2 removed APIs it uses.
+pglast>=7.20,<8
+mcp<2

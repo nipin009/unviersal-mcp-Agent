@@ -33,3 +33,6 @@ workspace/
 evals/reports/
 frontend/test-results/
 frontend/playwright-report/
+
+# Playwright MCP scratch output
+.playwright-mcp/

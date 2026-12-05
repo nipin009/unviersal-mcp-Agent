@@ -1,0 +1,200 @@
+"""Choose which tools to show the model on each step.
+
+With many MCP servers connected, sending every tool definition on every call wastes context
+(Playwright alone is ~5k tokens) and confuses smaller models. The selector ranks tools by
+semantic similarity to the request (embeddings, cached per tool) with a keyword fallback when
+no embedding model is reachable, and always keeps:
+  * pinned tools (cheap, broadly useful, e.g. the clock),
+  * tools already used in the current turn (so a multi-step plan keeps its tools),
+  * tools the model discovered via the `find_tools` meta-tool.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from langchain_core.embeddings import Embeddings
+
+from nexus.mcp.hub import ToolSpec
+from nexus.observability.logging import get_logger
+
+log = get_logger(__name__)
+
+FIND_TOOLS = "find_tools"
+RRF_K = 20  # reciprocal-rank-fusion constant (smaller = trust top ranks more)
+_WORD = re.compile(r"[a-z0-9]+")
+_STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "do",
+        "for",
+        "from",
+        "get",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "of",
+        "on",
+        "or",
+        "please",
+        "show",
+        "the",
+        "this",
+        "to",
+        "use",
+        "using",
+        "what",
+        "when",
+        "with",
+        "you",
+        "your",
+    ]
+)
+
+
+def tool_text(spec: ToolSpec, server_context: str = "") -> str:
+    """Searchable text: tool name + description, plus the operator's server description
+    (which often names the domain, e.g. "the demo schema holds customers and orders")."""
+    name = spec.name.replace("_", " ").replace("-", " ")
+    text = f"{spec.server}: {name}. {spec.title or ''} {spec.description}"[:1200]
+    return f"{text}\nServer: {server_context[:400]}" if server_context else text
+
+
+def _tokens(text: str) -> list[str]:
+    return [w for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 1]
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+@dataclass
+class ToolSelector:
+    embeddings: Embeddings | None
+    top_k: int = 12
+    threshold: int = 20  # bind everything when the catalogue is this small
+    pinned: list[str] = field(default_factory=list)
+    _cache: dict[str, list[float]] = field(default_factory=dict)
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _embeddings_ok: bool = True
+
+    def active(self, specs: Sequence[ToolSpec]) -> bool:
+        return len(specs) > self.threshold
+
+    async def select(
+        self,
+        specs: Sequence[ToolSpec],
+        query: str,
+        keep: set[str] | None = None,
+        context: dict[str, str] | None = None,
+        core: dict[str, set[str]] | None = None,
+    ) -> list[ToolSpec]:
+        if not self.active(specs):
+            return list(specs)
+        keep = (keep or set()) | set(self.pinned)
+        ranked = await self.rank(specs, query, context)
+        chosen = {s.qualified_name for s in ranked[: self.top_k]} | keep
+        by_name = {s.qualified_name: s for s in specs}
+        for server in {by_name[n].server for n in chosen if n in by_name}:
+            chosen |= (core or {}).get(server, set())
+        return [s for s in specs if s.qualified_name in chosen]
+
+    async def rank(
+        self, specs: Sequence[ToolSpec], query: str, context: dict[str, str] | None = None
+    ) -> list[ToolSpec]:
+        """Hybrid ranking: reciprocal-rank fusion of semantic and keyword rankings (each
+        catches cases the other misses); keyword-only when embeddings are unavailable."""
+        texts = [tool_text(s, (context or {}).get(s.server, "")) for s in specs]
+        keyword = self._keyword_scores(texts, specs, query)
+        semantic = await self._semantic_scores(texts, query)
+        fused = [0.0] * len(specs)
+        for scores in (keyword, semantic):
+            if scores is None:
+                continue
+            order = sorted(range(len(specs)), key=lambda i: scores[i], reverse=True)
+            for rank, i in enumerate(order):
+                fused[i] += 1.0 / (RRF_K + rank)
+        order = sorted(range(len(specs)), key=lambda i: fused[i], reverse=True)
+        return [specs[i] for i in order]
+
+    # ------------------------------------------------------------------ scoring
+    async def _semantic_scores(self, texts: Sequence[str], query: str) -> list[float] | None:
+        if self.embeddings is None or not self._embeddings_ok:
+            return None
+        try:
+            vectors = await self._vectors(texts)
+            q = await self.embeddings.aembed_query(f"search_query: {query[:2000]}")
+        except Exception as exc:  # embedding model unavailable: degrade, don't fail the run
+            log.warning("tool_embeddings_unavailable", error=str(exc)[:200])
+            self._embeddings_ok = False
+            return None
+        return [_cosine(q, v) for v in vectors]
+
+    async def _vectors(self, texts: Sequence[str]) -> list[list[float]]:
+        assert self.embeddings is not None
+        keys = [hashlib.sha1(t.encode()).hexdigest() for t in texts]  # noqa: S324
+        async with self._lock:
+            missing = [(k, t) for k, t in zip(keys, texts, strict=True) if k not in self._cache]
+            if missing:
+                vectors = await self.embeddings.aembed_documents(
+                    [f"search_document: {t}" for _, t in missing]
+                )
+                for (k, _), vec in zip(missing, vectors, strict=True):
+                    self._cache[k] = vec
+                log.info("tool_embeddings_cached", added=len(missing), total=len(self._cache))
+        return [self._cache[k] for k in keys]
+
+    @staticmethod
+    def _keyword_scores(texts: Sequence[str], specs: Sequence[ToolSpec], query: str) -> list[float]:
+        q = set(_tokens(query))
+        if not q:
+            return [0.0] * len(specs)
+        scores = []
+        for text, s in zip(texts, specs, strict=True):
+            words = set(_tokens(text))
+            name_words = set(_tokens(f"{s.server} {s.name}"))
+            hits = len(words & q)
+            scores.append(hits / (1 + math.log(1 + len(words))) + 1.5 * len(name_words & q))
+        return scores
+
+
+def find_tools_definition() -> dict[str, object]:
+    return {
+        "type": "function",
+        "function": {
+            "name": FIND_TOOLS,
+            "description": (
+                "Search the full catalogue of connected tools. Only a relevant subset of tools "
+                "is shown to you; call this when you need a capability you don't see (e.g. "
+                "'create github issue', 'browser click', 'run sql'). Found tools become "
+                "available on your next step."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "What you want to do"},
+                },
+                "required": ["query"],
+            },
+        },
+    }

@@ -136,7 +136,8 @@ async def notes_search(
     tag: str | None = None,
     limit: Annotated[int, Field(gt=0, le=50)] = 10,
 ) -> list[dict[str, Any]]:
-    """Search saved notes by keywords (supports quotes and -exclusion)."""
+    """Search the user's saved notes (what they saved or wrote down) by keywords; supports
+    quotes and -exclusion."""
     return await store.note_search(query, tag.lower() if tag else None, limit)
 
 
@@ -164,7 +165,7 @@ async def tasks_create(
     details: str = "",
     due_at: Annotated[str | None, Field(description="ISO datetime with offset")] = None,
 ) -> dict[str, Any]:
-    """Create a to-do item for the user."""
+    """Create a to-do item or reminder for the user (optionally with a due date/time)."""
     return await store.task_create(title, details, due_at)
 
 
@@ -173,7 +174,7 @@ async def tasks_list(
     status: Literal["open", "done", "all"] = "open",
     limit: Annotated[int, Field(gt=0, le=100)] = 25,
 ) -> list[dict[str, Any]]:
-    """List the user's to-do items."""
+    """List the user's to-do items and reminders."""
     return await store.task_list(status, limit)
 
 

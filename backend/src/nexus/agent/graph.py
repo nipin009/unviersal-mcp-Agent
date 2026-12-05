@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, interrupt
 
 from nexus.agent.prompts import build_system_prompt
+from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
 from nexus.mcp.hub import MCPHub, ToolNotFoundError, ToolSpec, result_to_text
 from nexus.observability.logging import get_logger
@@ -42,6 +44,18 @@ from nexus.security.policy import Approval, Decision, PolicyEngine
 log = get_logger(__name__)
 
 MAX_IDENTICAL_CALLS = 2
+MAX_NUDGES = 2
+# "Let me check the tables…" with no tool call: the model announced work but stopped.
+_INTENT = re.compile(
+    r"\b(i'?ll|i will|let me|let's|i am going to|i'm going to|next,? i)\b[^.?!]{0,80}?"
+    r"\b(call|use|run|check|query|list|search|fetch|open|look|verify|try|create|read|inspect|"
+    r"find|get)\b",
+    re.IGNORECASE,
+)
+NUDGE = (
+    "[system] You described a next step but did not call a tool. If more work is needed, call "
+    "the tool now. Otherwise give your final answer."
+)
 
 # Receives one record per tool call (see nexus.db.audit.AuditRecord); must not raise.
 AuditSink = Callable[[dict[str, Any]], Awaitable[None]]
@@ -51,6 +65,8 @@ class AgentState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     steps: NotRequired[int]
     session_approvals: NotRequired[list[str]]  # tools the user approved for this thread
+    discovered_tools: NotRequired[list[str]]  # found via find_tools during the current turn
+    nudges: NotRequired[int]  # continuation nudges used in the current turn
 
 
 class ApprovalResponse(TypedDict, total=False):
@@ -72,6 +88,7 @@ class _Planned:
     spec: ToolSpec | None
     decision: Decision | None
     error: str | None = None
+    meta: bool = False  # handled by the agent itself (find_tools), not an MCP server
 
 
 def _current_turn(messages: list[AnyMessage]) -> list[AnyMessage]:
@@ -79,6 +96,25 @@ def _current_turn(messages: list[AnyMessage]) -> list[AnyMessage]:
         if isinstance(messages[i], HumanMessage):
             return messages[i:]
     return messages
+
+
+def announces_unfinished_work(message: AIMessage) -> bool:
+    """True when a reply ends by promising an action instead of performing it."""
+    text = message.content if isinstance(message.content, str) else ""
+    tail = text.strip()[-400:]
+    if not tail or tail.endswith("?"):  # a question to the user is a legitimate stop
+        return False
+    return bool(_INTENT.search(tail))
+
+
+def _turn_query(turn: list[AnyMessage]) -> str:
+    """What the current turn is about: the user's request plus the latest assistant text."""
+    parts = [str(turn[0].content)] if turn else []
+    for m in reversed(turn[1:]):
+        if isinstance(m, AIMessage) and isinstance(m.content, str) and m.content.strip():
+            parts.append(m.content)
+            break
+    return "\n".join(parts)[:3000]
 
 
 def _ms(started: float) -> int:
@@ -96,6 +132,7 @@ def build_agent(
     config: AgentConfig | None = None,
     checkpointer: Checkpointer = None,
     audit: AuditSink | None = None,
+    selector: ToolSelector | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     cfg = config or AgentConfig()
 
@@ -103,8 +140,22 @@ def build_agent(
     async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         steps = state.get("steps", 0)
         specs = hub.list_tools()  # read live, so servers added at runtime are usable
-        llm = model.bind_tools([to_llm_tool(s) for s in specs]) if specs else model
-        system = SystemMessage(build_system_prompt(cfg.timezone, hub.server_instructions()))
+        partial = selector is not None and selector.active(specs)
+        if partial:
+            assert selector is not None
+            turn = _current_turn(state["messages"])
+            used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
+            keep = used | set(state.get("discovered_tools", []))
+            chosen = await selector.select(
+                specs, _turn_query(turn), keep, hub.server_descriptions(), hub.core_tools()
+            )
+            tool_defs = [to_llm_tool(s) for s in chosen] + [find_tools_definition()]
+        else:
+            tool_defs = [to_llm_tool(s) for s in specs]
+        llm = model.bind_tools(tool_defs) if tool_defs else model
+        system = SystemMessage(
+            build_system_prompt(cfg.timezone, hub.server_instructions(), partial_tools=partial)
+        )
         messages: list[AnyMessage] = [system, *state["messages"]]
         if steps >= cfg.max_steps - 1:
             messages.append(
@@ -132,6 +183,9 @@ def build_agent(
 
         planned: list[_Planned] = []
         for call in last.tool_calls:
+            if call["name"] == FIND_TOOLS and selector is not None:
+                planned.append(_Planned(call, None, None, meta=True))
+                continue
             try:
                 spec = hub.get_tool(call["name"])
             except ToolNotFoundError:
@@ -182,12 +236,27 @@ def build_agent(
             responses = raw if isinstance(raw, dict) else {}
 
         new_session_ok = set(session_ok)
+        discovered = set(state.get("discovered_tools", []))
+
+        async def find_tools(p: _Planned) -> ToolMessage:
+            assert selector is not None
+            query = str(p.call["args"].get("query", ""))
+            ranked = (await selector.rank(hub.list_tools(), query, hub.server_descriptions()))[:8]
+            discovered.update(s.qualified_name for s in ranked)
+            lines = [f"- {s.qualified_name}: {s.description[:160]}" for s in ranked]
+            return ToolMessage(
+                "These tools are now available:\n" + "\n".join(lines),
+                tool_call_id=p.call["id"] or "",
+                name=FIND_TOOLS,
+            )
 
         async def run(p: _Planned) -> ToolMessage:
             call_id = p.call["id"] or ""
             name = p.call["name"]
             args = p.call["args"]
             label = "auto"
+            if p.meta:
+                return await find_tools(p)
             if p.error:
                 msg = ToolMessage(p.error, tool_call_id=call_id, name=name, status="error")
                 blocked = p.decision is not None and p.decision.approval == Approval.DENY
@@ -266,7 +335,11 @@ def build_agent(
             )
 
         messages = await asyncio.gather(*(run(p) for p in planned))
-        return {"messages": list(messages), "session_approvals": sorted(new_session_ok)}
+        return {
+            "messages": list(messages),
+            "session_approvals": sorted(new_session_ok),
+            "discovered_tools": sorted(discovered),
+        }
 
     async def limit(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
@@ -286,19 +359,31 @@ def build_agent(
         )
         return {"messages": [*skipped, final]}
 
+    async def nudge(state: AgentState) -> dict[str, Any]:
+        return {"messages": [HumanMessage(NUDGE)], "nudges": state.get("nudges", 0) + 1}
+
     # ------------------------------------------------------------------ edges
-    def route(state: AgentState) -> Literal["tools", "limit", "__end__"]:
+    def route(state: AgentState) -> Literal["tools", "limit", "nudge", "__end__"]:
         last = state["messages"][-1]
         if isinstance(last, AIMessage) and last.tool_calls:
             return "limit" if state.get("steps", 0) >= cfg.max_steps else "tools"
+        if (
+            isinstance(last, AIMessage)
+            and state.get("nudges", 0) < MAX_NUDGES
+            and state.get("steps", 0) < cfg.max_steps - 1
+            and announces_unfinished_work(last)
+        ):
+            return "nudge"
         return "__end__"
 
     graph = StateGraph(AgentState)
     graph.add_node("agent", agent)
     graph.add_node("tools", tools)
     graph.add_node("limit", limit)
+    graph.add_node("nudge", nudge)
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", route)
     graph.add_edge("tools", "agent")
     graph.add_edge("limit", END)
+    graph.add_edge("nudge", "agent")
     return graph.compile(checkpointer=checkpointer, name="nexus")
