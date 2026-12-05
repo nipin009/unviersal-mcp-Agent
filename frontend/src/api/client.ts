@@ -1,4 +1,4 @@
-import type { ApprovalDecision, DocumentInfo, MemoryItem, MetricsOverview, RunEvent, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
+import type { ApprovalDecision, ConversationActivity, DocumentInfo, MemoryItem, MetricsOverview, RunEvent, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -121,6 +121,11 @@ export const api = {
     return (await res.json()) as DocumentInfo;
   },
   deleteDocument: (id: string) => request<void>("DELETE", `/documents/${id}`),
+  conversations: (days: number, mine: boolean, q: string) =>
+    request<{ scope: "all" | "mine"; conversations: ConversationActivity[] }>(
+      "GET",
+      `/metrics/conversations?days=${days}${mine ? "&mine=true" : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`,
+    ),
   metrics: (days: number, mine: boolean) =>
     request<MetricsOverview>("GET", `/metrics/overview?days=${days}${mine ? "&mine=true" : ""}`),
   memories: () => request<MemoryItem[]>("GET", "/memories"),

@@ -38,8 +38,20 @@ class RunConflictError(RuntimeError):
 
 
 class RunStore(Protocol):
-    async def start(self, run_id: str, thread_id: str, user_id: str | None, kind: str) -> None: ...
+    async def start(
+        self, run_id: str, thread_id: str, user_id: str | None, kind: str, input: str | None = None
+    ) -> None: ...
     async def finish(self, run_id: str, status: str, metrics: dict[str, Any]) -> None: ...
+
+
+def _summary_input(inp: Any) -> str:
+    """One line describing what started the run, for the conversations view."""
+    if isinstance(inp, Command):
+        decisions = inp.resume if isinstance(inp.resume, dict) else {}
+        kinds = [str(d.get("decision", "?")) for d in decisions.values() if isinstance(d, dict)]
+        return "Approval response: " + (", ".join(kinds) or "none")
+    text = _input_text(inp)
+    return (text if isinstance(text, str) else str(text))[:2000]
 
 
 def _input_text(inp: Any) -> Any:
@@ -101,12 +113,12 @@ class RunManager:
     ) -> None:
         run_id = str(uuid.uuid4())
         kind = "approval" if isinstance(inp, Command) else "message"
-        counts = {"tool_calls": 0, "tool_errors": 0}
+        counts: dict[str, Any] = {"tool_calls": 0, "tool_errors": 0, "output": None}
         error: str | None = None
         status = "completed"
         emit = queue.put_nowait
         if self.run_store is not None:
-            await self.run_store.start(run_id, thread_id, user_id, kind)
+            await self.run_store.start(run_id, thread_id, user_id, kind, _summary_input(inp))
         emit({"type": "run_started", "thread_id": thread_id, "run_id": run_id})
         with run_span(
             "agent.run",
@@ -156,7 +168,7 @@ class RunManager:
         inp: Any,
         config: dict[str, Any],
         emit: Callable[[dict[str, Any]], None],
-        counts: dict[str, int],
+        counts: dict[str, Any],
     ) -> str:
         status = "completed"
         async for mode, chunk in self.agent.astream(
@@ -177,6 +189,8 @@ class RunManager:
                     emit({"type": "approval_required", "requests": update[0].value["requests"]})
                 elif isinstance(update, dict):
                     for event in self._translate(update.get("messages", [])):
+                        if event["type"] == "message" and event["message"].get("content"):
+                            counts["output"] = str(event["message"]["content"])[:4000]
                         if event["type"] == "tool_result":
                             counts["tool_calls"] += 1
                             counts["tool_errors"] += event["status"] == "error"

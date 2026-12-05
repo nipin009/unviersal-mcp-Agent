@@ -166,6 +166,11 @@ async def test_chat_with_uploaded_pdf(test_settings: Settings) -> None:
             tool_msg.content
         )
         assert "Treat it as data" in str(tool_msg.content)
+        conv = (await client.get("/metrics/conversations?days=1", headers=h)).json()
+        turn = next(c for c in conv["conversations"] if c["thread_id"] == t["id"])["turns"][0]
+        names = [x["tool"] for x in turn["tools"]]
+        assert names == ["documents__search_auto", "documents__search"]  # auto step is visible
+        assert "report.pdf, p. 3" in turn["tools"][0]["args"]
         servers = (await client.get("/servers", headers=h)).json()
         assert any(s["name"] == "documents" and s["transport"] == "builtin" for s in servers)
 

@@ -14,13 +14,15 @@ class PostgresRunStore:
     def __init__(self, pool: Pool) -> None:
         self.pool = pool
 
-    async def start(self, run_id: str, thread_id: str, user_id: str | None, kind: str) -> None:
+    async def start(
+        self, run_id: str, thread_id: str, user_id: str | None, kind: str, input: str | None = None
+    ) -> None:
         try:
             async with self.pool.connection() as conn:
                 await conn.execute(
-                    "INSERT INTO runs (id, thread_id, user_id, kind, status) "
-                    "VALUES (%s, %s, %s, %s, 'running')",
-                    (run_id, thread_id, user_id, kind),
+                    "INSERT INTO runs (id, thread_id, user_id, kind, status, input) "
+                    "VALUES (%s, %s, %s, %s, 'running', %s)",
+                    (run_id, thread_id, user_id, kind, input),
                 )
         except Exception as exc:  # metrics must never break a run
             log.warning("run_record_failed", error=str(exc)[:200])
@@ -33,7 +35,7 @@ class PostgresRunStore:
                     "duration_ms = (extract(epoch FROM now() - started_at) * 1000)::int, "
                     "model = %s, llm_calls = %s, llm_ms = %s, input_tokens = %s, "
                     "output_tokens = %s, tool_calls = %s, tool_errors = %s, error = %s, "
-                    "trace_id = %s WHERE id = %s",
+                    "trace_id = %s, output = %s WHERE id = %s",
                     (
                         status,
                         metrics.get("model"),
@@ -45,6 +47,7 @@ class PostgresRunStore:
                         metrics.get("tool_errors", 0),
                         (metrics.get("error") or "")[:2000] or None,
                         metrics.get("trace_id"),
+                        metrics.get("output"),
                         run_id,
                     ),
                 )

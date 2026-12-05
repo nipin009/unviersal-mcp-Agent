@@ -78,6 +78,42 @@ export interface ServerStatus {
   oauth: OAuthGrantInfo | null;
 }
 
+export interface ToolCallActivity {
+  tool: string;
+  server: string | null;
+  risk: string | null;
+  decision: string;
+  status: "success" | "error" | "skipped";
+  duration_ms: number | null;
+  error: string | null;
+  args: string | null;
+}
+
+export interface TurnActivity {
+  run_id: string;
+  kind: "message" | "approval";
+  status: string;
+  started_at: string;
+  duration_ms: number | null;
+  input: string | null;
+  output: string | null;
+  llm_calls: number;
+  error: string | null;
+  tools: ToolCallActivity[];
+}
+
+export interface ConversationActivity {
+  thread_id: string;
+  title: string;
+  user_email: string;
+  own: boolean;
+  last_at: string;
+  runs: number;
+  tool_calls: number;
+  errors: number;
+  turns: TurnActivity[];
+}
+
 export interface DocumentInfo {
   id: string;
   thread_id: string | null;

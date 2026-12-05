@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { MetricsOverview, TimelinePoint } from "../api/types";
+import { ConversationsView } from "./ConversationsView";
 import { Badge, Button, Spinner } from "./ui";
 
 const RANGES = [
@@ -22,6 +23,8 @@ export function ActivityPanel({ isAdmin, onClose, onOpenThread }: { isAdmin: boo
   const [data, setData] = useState<MetricsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<"overview" | "conversations">("overview");
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -78,7 +81,15 @@ export function ActivityPanel({ isAdmin, onClose, onOpenThread }: { isAdmin: boo
                 <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Only mine
               </label>
             )}
-            <Button variant="ghost" onClick={load} aria-label="Refresh" disabled={loading}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                load();
+                setRefreshKey((k) => k + 1);
+              }}
+              aria-label="Refresh"
+              disabled={loading}
+            >
               {loading ? <Spinner /> : <RefreshCw size={14} />}
             </Button>
             <Button variant="ghost" onClick={onClose} aria-label="Close">
@@ -87,10 +98,28 @@ export function ActivityPanel({ isAdmin, onClose, onOpenThread }: { isAdmin: boo
           </div>
         </div>
 
+        <div className="flex gap-1 border-b border-zinc-200 px-4 dark:border-zinc-800" role="tablist">
+          {(["overview", "conversations"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm capitalize ${tab === k ? "border-indigo-600 font-medium text-zinc-900 dark:text-zinc-100" : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"}`}
+            >
+              {k}
+            </button>
+          ))}
+        </div>
+
         <div className="flex-1 space-y-6 overflow-y-auto p-4">
-          {error && <p className="rounded-md bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>}
-          {!data && !error && <Spinner />}
-          {data && t && (
+          {tab === "conversations" && (
+            <ConversationsView days={days} mine={mine} refreshKey={refreshKey} onOpenThread={onOpenThread} />
+          )}
+          {tab === "overview" && error && <p className="rounded-md bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>}
+          {tab === "overview" && !data && !error && <Spinner />}
+          {tab === "overview" && data && t && (
             <>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Stat label="Runs" value={fmtNum(t.runs)} sub={`${pct(t.success_rate)} completed · ${fmtNum(t.errors)} failed`} />

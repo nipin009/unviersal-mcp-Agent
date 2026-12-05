@@ -321,3 +321,51 @@ async def test_login_throttled_and_security_headers(test_settings: Settings) -> 
             assert r.status_code == 401
         r = await client.post("/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})
         assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0  # even the right one
+
+
+async def test_conversations_view_shows_turns_with_tools(test_settings: Settings) -> None:
+    from nexus.db.pool import create_pool
+    from nexus.security.auth import create_user
+
+    script = [
+        AIMessage("", tool_calls=[call("demo__lookup", {"q": "meaning"}, "c1")]),
+        AIMessage("It is 42."),
+        AIMessage("", tool_calls=[call("demo__wipe", {}, "c2")]),
+        AIMessage("Okay, nothing was wiped."),
+    ]
+    async with running_app(test_settings, script) as (client, _hub):
+        h = await login(client)
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        url = f"/threads/{t['id']}/messages"
+        sse((await client.post(url, json={"content": "what is the meaning?"}, headers=h)).text)
+        sse((await client.post(url, json={"content": "wipe everything"}, headers=h)).text)
+        body = {"decisions": {"c2": {"decision": "reject", "message": "no"}}}
+        sse((await client.post(f"/threads/{t['id']}/approvals", json=body, headers=h)).text)
+
+        data = (await client.get("/metrics/conversations?days=1", headers=h)).json()
+        conv = next(c for c in data["conversations"] if c["thread_id"] == t["id"])
+        assert conv["own"] and conv["title"] == "what is the meaning?" and conv["runs"] == 3
+        first, second, third = conv["turns"]
+        assert first["input"] == "what is the meaning?" and first["output"] == "It is 42."
+        assert [(x["tool"], x["decision"], x["status"]) for x in first["tools"]] == [
+            ("demo__lookup", "auto", "success")
+        ]
+        assert "meaning" in first["tools"][0]["args"]
+        assert second["status"] == "awaiting_approval" and second["input"] == "wipe everything"
+        assert third["input"] == "Approval response: reject"
+        assert [(x["tool"], x["decision"]) for x in third["tools"]] == [("demo__wipe", "rejected")]
+        assert third["output"] == "Okay, nothing was wiped."
+
+        found = (await client.get("/metrics/conversations?days=1&q=meaning", headers=h)).json()
+        assert any(c["thread_id"] == t["id"] for c in found["conversations"])
+        none = (await client.get("/metrics/conversations?days=1&q=zzzz-none", headers=h)).json()
+        assert none["conversations"] == []
+
+        pool = create_pool(test_settings.database_url)
+        await pool.open()
+        email = f"c{uuid.uuid4().hex[:8]}@test.local"
+        await create_user(pool, email, "another long password")
+        await pool.close()
+        other = await login(client, email, "another long password")
+        theirs = (await client.get("/metrics/conversations?days=1", headers=other)).json()
+        assert theirs["scope"] == "mine" and theirs["conversations"] == []  # non-admin: own only

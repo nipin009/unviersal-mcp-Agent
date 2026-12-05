@@ -34,8 +34,10 @@ class Recorder:
     def __init__(self) -> None:
         self.finished: list[tuple[str, str, dict[str, Any]]] = []
 
-    async def start(self, run_id: str, thread_id: str, user_id: str | None, kind: str) -> None:
-        pass
+    async def start(
+        self, run_id: str, thread_id: str, user_id: str | None, kind: str, input: str | None = None
+    ) -> None:
+        self.input = input
 
     async def finish(self, run_id: str, status: str, metrics: dict[str, Any]) -> None:
         self.finished.append((run_id, status, metrics))

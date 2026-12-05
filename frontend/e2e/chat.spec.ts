@@ -64,6 +64,14 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   await expect(activity).toContainText("nexus-core");
   await expect(activity).toContainText("notes_save");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/5-activity.png` });
+
+  // Conversations tab: this chat, its turns and the tool that answered.
+  await activity.getByRole("tab", { name: "conversations" }).click();
+  const conv = activity.getByTestId("conversation").filter({ hasText: note }).first();
+  await expect(conv).toBeVisible();
+  await expect(conv).toContainText("Save a note titled");
+  await expect(conv.getByTestId("tool-call-row").filter({ hasText: "notes save" }).first()).toContainText("approved");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/5b-conversations.png` });
   await activity.getByRole("button", { name: "Close" }).click();
 
   // Memory panel opens (memory may be empty for this user).

@@ -4,6 +4,7 @@ All queries use a single optional user filter: `(%(uid)s IS NULL OR user_id = %(
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -173,5 +174,114 @@ async def overview(
                 "error": s.get("error"),
             }
             for s in live.values()
+        ],
+    }
+
+
+CONV_THREADS = """
+SELECT t.id, t.title, t.user_id, u.email,
+       max(r.started_at)                              AS last_at,
+       count(r.id)                                    AS runs,
+       coalesce(sum(r.tool_calls), 0)                 AS tool_calls,
+       count(r.id) FILTER (WHERE r.status = 'error')  AS errors
+FROM runs r
+JOIN threads t ON t.id = r.thread_id
+JOIN users u ON u.id = t.user_id
+WHERE r.started_at >= %(since)s
+  AND (%(uid)s::uuid IS NULL OR r.user_id = %(uid)s::uuid)
+  AND (%(q)s::text IS NULL OR t.title ILIKE %(q)s OR r.input ILIKE %(q)s OR r.output ILIKE %(q)s)
+GROUP BY t.id, t.title, t.user_id, u.email
+ORDER BY last_at DESC
+LIMIT %(limit)s
+"""
+
+CONV_RUNS = """
+SELECT id, thread_id, kind, status, started_at, duration_ms, input, output, llm_calls, error
+FROM runs WHERE thread_id = ANY(%(threads)s::uuid[]) AND started_at >= %(since)s
+ORDER BY started_at
+"""
+
+CONV_TOOLS = """
+SELECT run_id, tool, server, risk, decision, status, duration_ms, error, args
+FROM audit_log WHERE run_id = ANY(%(runs)s::uuid[]) ORDER BY at, id
+"""
+
+
+@router.get("/conversations")
+async def conversations(
+    user: CurrentUser,
+    request: Request,
+    days: int = Query(7, ge=1, le=90),
+    mine: bool = False,
+    q: str | None = Query(None, max_length=200),
+    limit: int = Query(30, ge=1, le=100),
+) -> dict[str, Any]:
+    """Recent conversations with each turn's request, the tools called (in order, with
+    decision, status, duration and redacted arguments) and the answer."""
+    uid = None if (user.is_admin and not mine) else str(user.id)
+    since = datetime.now(UTC) - timedelta(days=days)
+    pattern = f"%{q.strip()}%" if q and q.strip() else None
+    async with pool(request).connection() as conn:
+        threads = await (
+            await conn.execute(
+                CONV_THREADS, {"since": since, "uid": uid, "q": pattern, "limit": limit}
+            )
+        ).fetchall()
+        tids = [t["id"] for t in threads]
+        runs = (
+            await (await conn.execute(CONV_RUNS, {"threads": tids, "since": since})).fetchall()
+            if tids
+            else []
+        )
+        rids = [r["id"] for r in runs]
+        tools = await (await conn.execute(CONV_TOOLS, {"runs": rids})).fetchall() if rids else []
+
+    by_run: dict[Any, list[dict[str, Any]]] = {}
+    for c in tools:
+        by_run.setdefault(c["run_id"], []).append(
+            {
+                "tool": c["tool"],
+                "server": c["server"],
+                "risk": c["risk"],
+                "decision": c["decision"],
+                "status": c["status"],
+                "duration_ms": c["duration_ms"],
+                "error": (c["error"] or "")[:300] or None,
+                "args": json.dumps(c["args"], ensure_ascii=False, default=str)[:300]
+                if c["args"]
+                else None,
+            }
+        )
+    by_thread: dict[Any, list[dict[str, Any]]] = {}
+    for r in runs:
+        by_thread.setdefault(r["thread_id"], []).append(
+            {
+                "run_id": str(r["id"]),
+                "kind": r["kind"],
+                "status": r["status"],
+                "started_at": r["started_at"].isoformat(),
+                "duration_ms": r["duration_ms"],
+                "input": r["input"],
+                "output": r["output"],
+                "llm_calls": r["llm_calls"],
+                "error": (r["error"] or "")[:300] or None,
+                "tools": by_run.get(r["id"], []),
+            }
+        )
+    return {
+        "scope": "all" if uid is None else "mine",
+        "conversations": [
+            {
+                "thread_id": str(t["id"]),
+                "title": t["title"],
+                "user_email": t["email"],
+                "own": str(t["user_id"]) == str(user.id),
+                "last_at": t["last_at"].isoformat(),
+                "runs": t["runs"],
+                "tool_calls": int(t["tool_calls"]),
+                "errors": t["errors"],
+                "turns": by_thread.get(t["id"], []),
+            }
+            for t in threads
         ],
     }

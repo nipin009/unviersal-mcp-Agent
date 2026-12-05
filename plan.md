@@ -353,3 +353,9 @@ START → load_context (memories, user profile, selected tools)
 - PDF answers now end with the source label (instruction placed next to the passages): 3/3 e2e runs cited the page.
 - README written. 93 tests (77 unit + 16 integration) plus 2 browser e2e tests.
 - Full eval baseline (qwen3:8b, default settings): 8/9. `report_file` failed as in earlier runs: the model wrote every category but omitted the product count (an 8B model skipping part of a multi-step instruction).
+
+**Conversations view in the Activity dashboard (2026-12-05):**
+- New Conversations tab: recent chats (search over titles, questions and answers), each expandable into turns. Each turn shows the request (or the approval response), the tool calls in order (decision, status, duration, redacted arguments, errors) and the answer.
+- Admins see all users' conversations, including message text; other users see only their own. "Open this chat" appears only for your own chats.
+- Migration v5: `runs.input` / `runs.output`. The automatic per-message PDF retrieval is now audited as `documents__search_auto` (query and pages found), so answers grounded in a PDF show what was retrieved.
+- Turns from before this change show "(not recorded)" for the question.

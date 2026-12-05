@@ -142,6 +142,15 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX document_chunks_tsv_idx ON document_chunks USING gin (tsv);
         """,
     ),
+    (
+        5,
+        "run input/output text for the conversations view",
+        """
+        ALTER TABLE runs ADD COLUMN input TEXT, ADD COLUMN output TEXT;
+        CREATE INDEX runs_thread_idx ON runs (thread_id, started_at);
+        CREATE INDEX audit_run_idx ON audit_log (run_id);
+        """,
+    ),
 ]
 
 

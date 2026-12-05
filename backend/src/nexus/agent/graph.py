@@ -21,6 +21,7 @@ import asyncio
 import json
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
@@ -69,6 +70,8 @@ NUDGE = (
     "[system] You described a next step but did not call a tool. If more work is needed, call "
     "the tool now. Otherwise give your final answer."
 )
+
+AUTO_RETRIEVAL = "documents__search_auto"  # audit name of the per-message passage retrieval
 
 EMPTY_NUDGE = (
     "Your last reply was empty. Answer the user's latest message now, or call the tool you "
@@ -214,8 +217,27 @@ def build_agent(
                 if ready and request:
                     # Retrieve for every message: small models often skip the search tool and
                     # then wrongly claim the document doesn't cover something.
+                    started = time.perf_counter()
                     hits = await documents.search(uid, request, ready, k=cfg.doc_passages_k)
                     out["doc_passages"] = [f"[{h.cite}]\n{h.text}" for h in hits]
+                    if audit is not None:  # visible in the activity views like a tool call
+                        configurable = config.get("configurable", {})
+                        await audit(
+                            {
+                                "user_id": uid,
+                                "thread_id": str(tid),
+                                "tool_call_id": f"auto-{uuid.uuid4()}",
+                                "server": "documents",
+                                "tool": AUTO_RETRIEVAL,
+                                "risk": "read",
+                                "decision": "auto",
+                                "status": "success",
+                                "duration_ms": _ms(started),
+                                "args": {"query": request[:300], "found": [h.cite for h in hits]},
+                                "error": None,
+                                "run_id": configurable.get("run_id"),
+                            }
+                        )
             except Exception as exc:
                 log.warning("documents_lookup_failed", error=str(exc)[:200])
         if memory is not None and request:
