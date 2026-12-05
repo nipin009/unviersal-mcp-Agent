@@ -1,0 +1,16 @@
+# Minimal SearXNG config for agent use: JSON API on, bot limiter off (local only).
+use_default_settings: true
+
+server:
+  limiter: false
+  image_proxy: false
+  public_instance: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+
+ui:
+  static_use_hash: true

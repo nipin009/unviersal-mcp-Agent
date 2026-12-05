@@ -1,0 +1,24 @@
+# Every integration is declared here; the agent core has no hardcoded servers.
+# `${VAR}` / `${VAR:-default}` are expanded from the environment (plus REPO_ROOT, PYTHON).
+# Servers whose required env vars are missing are skipped with a warning.
+#
+# transport: stdio | http        auth: none | bearer | oauth
+# include_tools / exclude_tools: glob patterns on the server's own tool names.
+
+servers:
+  nexus-core:
+    description: Notes, tasks, timezone math, meeting-slot finding, web page reading.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.server"]
+    env:
+      NEXUS_CORE_DATABASE_URL: ${NEXUS_DATABASE_URL:-postgresql://nexus:nexus@localhost:5433/nexus}
+      NEXUS_CORE_TIMEZONE: ${NEXUS_AGENT_TIMEZONE:-UTC}
+
+  filesystem:
+    description: >-
+      Read, write and search files. The ONLY accessible folder is
+      ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace} ; always pass absolute paths inside it.
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"]

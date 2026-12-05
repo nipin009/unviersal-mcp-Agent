@@ -1,0 +1,435 @@
+"""MCPHub: connects to many MCP servers, discovers their tools and routes calls.
+
+Design:
+  * One supervisor task per server owns the `mcp.Client` context (anyio requires the
+    context to be entered and exited in the same task). Calls from any task go through the
+    shared, concurrency-safe session.
+  * Tools are exposed under namespaced names `<server>__<tool>`.
+  * Failures are isolated per server: a failing server is marked `failed`, the rest keep
+    working. Transport failures trip a circuit breaker; read-only/idempotent calls are
+    retried once after a reconnect (writes are never retried automatically).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fnmatch
+import hashlib
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, TextIO
+
+import httpx2
+from mcp import Client, StdioServerParameters
+from mcp.client.stdio import get_default_environment
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, Implementation, TextContent, Tool, ToolAnnotations
+
+from nexus import __version__
+from nexus.mcp.config import ServerConfig
+from nexus.observability.logging import get_logger
+
+log = get_logger(__name__)
+
+ServerState = Literal["disabled", "unavailable", "connecting", "connected", "failed", "stopped"]
+SEP = "__"
+_SAFE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+class ToolNotFoundError(KeyError):
+    pass
+
+
+class ServerUnavailableError(RuntimeError):
+    pass
+
+
+def qualify(server: str, tool: str) -> str:
+    """`server__tool`, sanitized to the ^[a-zA-Z0-9_-]{1,64}$ form every LLM API accepts."""
+    name = _SAFE.sub("_", f"{server}{SEP}{tool}")
+    if len(name) > 64:
+        digest = hashlib.sha1(name.encode()).hexdigest()[:8]  # noqa: S324 - not security
+        name = f"{name[:55]}_{digest}"
+    return name
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    server: str
+    name: str
+    qualified_name: str
+    description: str
+    input_schema: dict[str, Any]
+    annotations: ToolAnnotations | None
+    title: str | None = None
+
+    @property
+    def read_only(self) -> bool:
+        return bool(self.annotations and self.annotations.read_only_hint)
+
+    @property
+    def retry_safe(self) -> bool:
+        a = self.annotations
+        return bool(a and (a.read_only_hint or a.idempotent_hint))
+
+
+@dataclass
+class CircuitBreaker:
+    threshold: int = 3
+    cooldown_s: float = 30.0
+    failures: int = 0
+    opened_at: float | None = None
+
+    def allow(self) -> bool:
+        if self.opened_at is None:
+            return True
+        if time.monotonic() - self.opened_at >= self.cooldown_s:
+            self.opened_at = None  # half-open: let one attempt through
+            self.failures = self.threshold - 1
+            return True
+        return False
+
+    def success(self) -> None:
+        self.failures, self.opened_at = 0, None
+
+    def failure(self) -> None:
+        self.failures += 1
+        if self.failures >= self.threshold:
+            self.opened_at = time.monotonic()
+
+
+@dataclass
+class ServerConnection:
+    config: ServerConfig
+    log_dir: Path
+    state: ServerState = "stopped"
+    error: str | None = None
+    protocol_version: str | None = None
+    instructions: str | None = None
+    tools: dict[str, ToolSpec] = field(default_factory=dict)  # qualified name -> spec
+    connected_at: float | None = None
+    breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
+
+    _client: Client | None = None
+    _task: asyncio.Task[None] | None = None
+    _ready: asyncio.Event = field(default_factory=asyncio.Event)
+    _stop: asyncio.Event = field(default_factory=asyncio.Event)
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @property
+    def name(self) -> str:
+        return self.config.name
+
+    @property
+    def is_connected(self) -> bool:
+        return self.state == "connected"
+
+    # ------------------------------------------------------------------ lifecycle
+    async def start(self) -> None:
+        cfg = self.config
+        if not cfg.enabled:
+            self.state = "disabled"
+            return
+        if cfg.missing_env:
+            self.state = "unavailable"
+            self.error = f"missing environment variables: {', '.join(cfg.missing_env)}"
+            log.warning("mcp_server_unavailable", server=self.name, missing=cfg.missing_env)
+            return
+        async with self._lock:
+            await self._stop_task()
+            self._ready, self._stop = asyncio.Event(), asyncio.Event()
+            self.state, self.error = "connecting", None
+            self._task = asyncio.create_task(self._supervise(), name=f"mcp:{self.name}")
+            try:
+                await asyncio.wait_for(self._ready.wait(), timeout=cfg.connect_timeout_s)
+            except TimeoutError:
+                self.state, self.error = (
+                    "failed",
+                    f"connect timed out after {cfg.connect_timeout_s}s",
+                )
+                await self._stop_task()
+        if self.is_connected:
+            log.info(
+                "mcp_server_connected",
+                server=self.name,
+                tools=len(self.tools),
+                protocol=self.protocol_version,
+            )
+        else:
+            log.warning("mcp_server_failed", server=self.name, error=self.error)
+
+    async def stop(self) -> None:
+        async with self._lock:
+            await self._stop_task()
+            if self.state not in ("disabled", "unavailable"):
+                self.state = "stopped"
+
+    async def _stop_task(self) -> None:
+        if self._task and not self._task.done():
+            self._stop.set()
+            try:
+                await asyncio.wait_for(asyncio.shield(self._task), timeout=10)
+            except (TimeoutError, Exception):
+                self._task.cancel()
+                with contextlib.suppress(BaseException):
+                    await self._task
+        self._task, self._client = None, None
+
+    def _make_client(self, errlog: TextIO) -> Client:
+        cfg = self.config
+        info = Implementation(name="nexus", version=__version__)
+        if cfg.transport == "stdio":
+            assert cfg.command
+            params = StdioServerParameters(
+                command=cfg.command,
+                args=cfg.args,
+                env={**get_default_environment(), **cfg.env},  # minimal env + own secrets
+                cwd=cfg.cwd,
+            )
+            from mcp.client.stdio import stdio_client
+
+            return Client(stdio_client(params, errlog=errlog), client_info=info)
+        assert cfg.url
+        http = httpx2.AsyncClient(headers=cfg.headers, timeout=httpx2.Timeout(30.0, read=300.0))
+        return Client(streamable_http_client(cfg.url, http_client=http), client_info=info)
+
+    async def _supervise(self) -> None:
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        with (self.log_dir / f"{self.name}.log").open("a", encoding="utf-8") as errlog:
+            try:
+                async with self._make_client(errlog) as client:
+                    self._client = client
+                    self.protocol_version = client.protocol_version
+                    self.instructions = client.instructions
+                    await self._refresh_tools()
+                    self.state, self.connected_at = "connected", time.time()
+                    self.breaker.success()
+                    self._ready.set()
+                    await self._stop.wait()
+            except BaseException as exc:
+                self.state = "failed"
+                self.error = _describe(exc)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+            finally:
+                self._client = None
+                self._ready.set()
+
+    async def _refresh_tools(self) -> None:
+        assert self._client is not None
+        tools: list[Tool] = []
+        cursor: str | None = None
+        while True:
+            page = await self._client.list_tools(cursor=cursor)
+            tools.extend(page.tools)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        cfg = self.config
+        specs: dict[str, ToolSpec] = {}
+        for t in tools:
+            if cfg.include_tools is not None and not _matches(t.name, cfg.include_tools):
+                continue
+            if _matches(t.name, cfg.exclude_tools):
+                continue
+            q = qualify(self.name, t.name)
+            specs[q] = ToolSpec(
+                server=self.name,
+                name=t.name,
+                qualified_name=q,
+                description=(t.description or t.title or t.name).strip(),
+                input_schema=dict(t.input_schema or {"type": "object", "properties": {}}),
+                annotations=t.annotations,
+                title=t.title,
+            )
+        self.tools = specs
+
+    # ------------------------------------------------------------------ calls
+    async def call(self, tool: str, arguments: dict[str, Any], timeout: float) -> CallToolResult:
+        if not self.breaker.allow():
+            raise ServerUnavailableError(
+                f"server {self.name!r} is temporarily disabled after repeated failures "
+                f"({self.error}); retry later"
+            )
+        client = self._client
+        if client is None or self.state != "connected":
+            raise ServerUnavailableError(
+                f"server {self.name!r} is {self.state}: {self.error or ''}"
+            )
+        try:
+            result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=timeout)
+        except TimeoutError:
+            self.breaker.failure()
+            raise
+        except Exception as exc:
+            self.breaker.failure()
+            self.error = _describe(exc)
+            raise
+        self.breaker.success()
+        return result
+
+
+def _matches(name: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def _describe(exc: BaseException) -> str:
+    # Unwrap anyio/asyncio exception groups to the first real cause.
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    msg = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else ""
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
+
+
+class MCPHub:
+    """Registry of MCP server connections with a unified tool namespace."""
+
+    def __init__(self, configs: list[ServerConfig], log_dir: Path) -> None:
+        self._log_dir = log_dir
+        self._servers: dict[str, ServerConnection] = {
+            c.name: ServerConnection(c, log_dir) for c in configs
+        }
+
+    # ------------------------------------------------------------------ lifecycle
+    async def start(self) -> None:
+        await asyncio.gather(*(s.start() for s in self._servers.values()))
+
+    async def stop(self) -> None:
+        await asyncio.gather(*(s.stop() for s in self._servers.values()), return_exceptions=True)
+
+    async def __aenter__(self) -> MCPHub:
+        await self.start()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.stop()
+
+    async def add_server(self, config: ServerConfig) -> ServerConnection:
+        if config.name in self._servers:
+            await self._servers[config.name].stop()
+        conn = ServerConnection(config, self._log_dir)
+        self._servers[config.name] = conn
+        await conn.start()
+        return conn
+
+    async def remove_server(self, name: str) -> None:
+        conn = self._servers.pop(name, None)
+        if conn:
+            await conn.stop()
+
+    async def restart_server(self, name: str) -> ServerConnection:
+        conn = self._servers[name]
+        await conn.start()
+        return conn
+
+    # ------------------------------------------------------------------ discovery
+    @property
+    def servers(self) -> dict[str, ServerConnection]:
+        return dict(self._servers)
+
+    def list_tools(self) -> list[ToolSpec]:
+        return [
+            spec
+            for s in self._servers.values()
+            if s.state == "connected"
+            for spec in s.tools.values()
+        ]
+
+    def get_tool(self, qualified_name: str) -> ToolSpec:
+        server = self._servers.get(qualified_name.split(SEP, 1)[0])
+        if server and qualified_name in server.tools:
+            return server.tools[qualified_name]
+        for s in self._servers.values():  # names may have been hashed/sanitized
+            if qualified_name in s.tools:
+                return s.tools[qualified_name]
+        raise ToolNotFoundError(qualified_name)
+
+    def status(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": s.name,
+                "transport": s.config.transport,
+                "state": s.state,
+                "error": s.error,
+                "protocol_version": s.protocol_version,
+                "tools": len(s.tools),
+                "description": s.config.description,
+            }
+            for s in self._servers.values()
+        ]
+
+    def server_instructions(self) -> dict[str, str]:
+        """Config description (operator-written, e.g. sandbox roots) + server's own instructions."""
+        out: dict[str, str] = {}
+        for s in self._servers.values():
+            if s.state != "connected":
+                continue
+            parts = [p.strip() for p in (s.config.description, s.instructions or "") if p.strip()]
+            if parts:
+                out[s.name] = " ".join(parts)[:1500]
+        return out
+
+    # ------------------------------------------------------------------ execution
+    async def call_tool(
+        self, qualified_name: str, arguments: dict[str, Any], timeout: float | None = None
+    ) -> CallToolResult:
+        spec = self.get_tool(qualified_name)
+        conn = self._servers[spec.server]
+        timeout = timeout or conn.config.call_timeout_s
+        started = time.perf_counter()
+        try:
+            try:
+                result = await conn.call(spec.name, arguments, timeout)
+            except (ServerUnavailableError, TimeoutError):
+                raise
+            except Exception:
+                if not spec.retry_safe:
+                    raise
+                log.warning("mcp_call_retry", tool=qualified_name, server=spec.server)
+                await conn.start()  # reconnect, then one retry for read-only/idempotent tools
+                result = await conn.call(spec.name, arguments, timeout)
+        except Exception as exc:
+            log.warning(
+                "mcp_call_failed",
+                tool=qualified_name,
+                error=_describe(exc),
+                ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise
+        log.info(
+            "mcp_call",
+            tool=qualified_name,
+            is_error=bool(result.is_error),
+            ms=round((time.perf_counter() - started) * 1000),
+        )
+        return result
+
+
+def result_to_text(result: CallToolResult, max_chars: int) -> str:
+    """Flatten a CallToolResult to text for the LLM (text blocks, else structured JSON)."""
+    import json
+
+    parts: list[str] = []
+    for block in result.content:
+        if isinstance(block, TextContent):
+            parts.append(block.text)
+        else:
+            btype = getattr(block, "type", "content")
+            resource = getattr(block, "resource", None)
+            if resource is not None and getattr(resource, "text", None):
+                parts.append(str(resource.text))
+            elif btype == "resource_link":
+                parts.append(f"[resource link: {getattr(block, 'uri', '')}]")
+            else:
+                parts.append(f"[{btype} omitted: {getattr(block, 'mime_type', '')}]")
+    text = "\n".join(p for p in parts if p)
+    if not text and result.structured_content is not None:
+        text = json.dumps(result.structured_content, ensure_ascii=False, default=str)
+    if not text:
+        text = "(no output)"
+    if len(text) > max_chars:
+        text = text[:max_chars] + f"\n…[truncated {len(text) - max_chars} chars]"
+    return text

@@ -1,0 +1,24 @@
+# Tool risk policy. Risk defaults come from MCP tool annotations:
+#   readOnlyHint=true -> read · destructiveHint=false -> write · otherwise -> destructive
+#   names like send/reply/post/publish/share -> external_comm
+# Rules below override that (first match wins). `tool` is a glob or a list of globs.
+#
+# risk:     read | write | destructive | external_comm
+# approval: auto | ask | always | deny
+defaults:
+  read: auto
+  write: ask
+  destructive: always
+  external_comm: always
+
+rules:
+  # The filesystem server marks write_file/edit_file destructive (they overwrite). Inside the
+  # sandboxed workspace that is an ordinary write: ask once, remember for the session.
+  - server: filesystem
+    tool: [write_file, edit_file, create_directory, copy_file]
+    risk: write
+    reason: "write inside the sandboxed workspace"
+  - server: filesystem
+    tool: move_file
+    risk: destructive
+    reason: "moves/renames files"

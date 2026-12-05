@@ -1,0 +1,60 @@
+"""Assembles the running system (settings → hub → model → policy → agent)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Checkpointer
+
+from nexus.agent.graph import AgentConfig, AgentState, build_agent
+from nexus.config import LLMProvider, Settings
+from nexus.llm.factory import create_chat_model
+from nexus.mcp.config import load_config, runtime_env
+from nexus.mcp.hub import MCPHub
+from nexus.security.policy import PolicyEngine
+
+
+@dataclass
+class Runtime:
+    settings: Settings
+    hub: MCPHub
+    policy: PolicyEngine
+    model: BaseChatModel
+    agent: CompiledStateGraph[AgentState, None, AgentState, AgentState]
+
+    @staticmethod
+    def new_turn(text: str) -> dict[str, Any]:
+        """Input for one user turn (resets the per-turn step counter)."""
+        return {"messages": [{"role": "user", "content": text}], "steps": 0}
+
+
+@asynccontextmanager
+async def open_runtime(
+    settings: Settings,
+    *,
+    checkpointer: Checkpointer = None,
+    provider: LLMProvider | None = None,
+    model: str | None = None,
+) -> AsyncIterator[Runtime]:
+    env = {**runtime_env(), "NEXUS_DATABASE_URL": settings.database_url}
+    hub = MCPHub(load_config(settings.mcp_config_path, env), settings.data_dir / "logs")
+    policy = PolicyEngine.from_file(settings.policy_config_path)
+    chat = create_chat_model(settings, provider=provider, model=model)
+    agent = build_agent(
+        chat,
+        hub,
+        policy,
+        AgentConfig(
+            max_steps=settings.agent_max_steps,
+            timezone=settings.agent_timezone,
+            tool_result_max_chars=settings.tool_result_max_chars,
+        ),
+        checkpointer=checkpointer,
+    )
+    async with hub:
+        yield Runtime(settings, hub, policy, chat, agent)

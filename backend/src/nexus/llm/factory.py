@@ -1,0 +1,70 @@
+"""Provider-independent construction of chat and embedding models."""
+
+from __future__ import annotations
+
+from langchain_core.embeddings import Embeddings
+from langchain_core.language_models import BaseChatModel
+
+from nexus.config import LLMProvider, Settings
+
+
+class LLMConfigError(RuntimeError):
+    pass
+
+
+def create_chat_model(
+    settings: Settings,
+    *,
+    provider: LLMProvider | None = None,
+    model: str | None = None,
+    temperature: float | None = None,
+) -> BaseChatModel:
+    provider = provider or settings.llm_provider
+    model = model or settings.llm_model
+    temperature = settings.llm_temperature if temperature is None else temperature
+
+    if provider == "ollama":
+        from langchain_ollama import ChatOllama
+
+        return ChatOllama(
+            model=model,
+            base_url=settings.ollama_base_url,
+            temperature=temperature,
+            reasoning=settings.llm_reasoning,
+            num_ctx=settings.ollama_num_ctx,
+        )
+
+    from langchain.chat_models import init_chat_model
+
+    if provider == "openai_compatible":
+        if not settings.openai_compatible_base_url:
+            raise LLMConfigError(
+                "NEXUS_OPENAI_COMPATIBLE_BASE_URL is required for openai_compatible"
+            )
+        chat = init_chat_model(
+            model,
+            model_provider="openai",
+            base_url=settings.openai_compatible_base_url,
+            api_key=settings.openai_compatible_api_key.get_secret_value(),
+            temperature=temperature,
+        )
+    else:
+        try:
+            chat = init_chat_model(model, model_provider=provider, temperature=temperature)
+        except ImportError as exc:
+            raise LLMConfigError(
+                f"provider {provider!r} needs its integration package: {exc}"
+            ) from exc
+    if not isinstance(chat, BaseChatModel):  # configurable models are not used here
+        raise LLMConfigError("unexpected configurable model")
+    return chat
+
+
+def create_embeddings(settings: Settings) -> Embeddings:
+    if settings.embedding_provider == "ollama":
+        from langchain_ollama import OllamaEmbeddings
+
+        return OllamaEmbeddings(model=settings.embedding_model, base_url=settings.ollama_base_url)
+    from langchain.embeddings import init_embeddings
+
+    return init_embeddings(settings.embedding_model, provider=settings.embedding_provider)

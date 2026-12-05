@@ -1,0 +1,150 @@
+"""Declarative MCP server configuration (config/mcp_servers.yaml).
+
+Two shapes are accepted:
+  * native:   `servers: {name: {transport: stdio|http, ...}}`
+  * standard: `mcpServers: {name: {command|url, type?, ...}}`  (Claude/Cursor style JSON)
+
+`${VAR}` and `${VAR:-default}` are expanded from the environment (plus the built-ins
+`REPO_ROOT`, `PYTHON`). A server that references an unset variable without a default is
+kept but marked unavailable, so one missing secret never breaks startup.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field, model_validator
+
+from nexus.config import REPO_ROOT
+
+# ${VAR} or ${VAR:-default}; the default may itself contain one level of ${OTHER}.
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-((?:[^{}]|\$\{[^{}]*\})*))?\}")
+_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+class MCPConfigError(ValueError):
+    pass
+
+
+class ServerConfig(BaseModel):
+    name: str
+    transport: Literal["stdio", "http"]
+    description: str = ""
+    enabled: bool = True
+
+    # stdio
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    cwd: str | None = None
+
+    # http
+    url: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    auth: Literal["none", "bearer", "oauth"] = "none"
+
+    # behaviour
+    connect_timeout_s: float = 45.0
+    call_timeout_s: float = 120.0
+    include_tools: list[str] | None = None  # glob patterns; None = all
+    exclude_tools: list[str] = Field(default_factory=list)
+
+    # filled by the loader
+    missing_env: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> ServerConfig:
+        if not _NAME.match(self.name):
+            raise ValueError(f"server name {self.name!r} must match {_NAME.pattern}")
+        if self.transport == "stdio" and not self.command:
+            raise ValueError(f"server {self.name!r}: stdio transport needs 'command'")
+        if self.transport == "http" and not self.url:
+            raise ValueError(f"server {self.name!r}: http transport needs 'url'")
+        return self
+
+    @property
+    def available(self) -> bool:
+        return self.enabled and not self.missing_env
+
+
+def _builtins() -> dict[str, str]:
+    return {"REPO_ROOT": str(REPO_ROOT), "PYTHON": sys.executable}
+
+
+def expand(value: Any, missing: set[str], env: dict[str, str]) -> Any:
+    if isinstance(value, str):
+
+        def sub(m: re.Match[str]) -> str:
+            var, default = m.group(1), m.group(2)
+            if env.get(var):
+                return env[var]
+            if default is not None:
+                return str(expand(default, missing, env))
+            missing.add(var)
+            return ""
+
+        return _VAR.sub(sub, value)
+    if isinstance(value, list):
+        return [expand(v, missing, env) for v in value]
+    if isinstance(value, dict):
+        return {k: expand(v, missing, env) for k, v in value.items()}
+    return value
+
+
+def _normalize_standard(raw: dict[str, Any]) -> dict[str, Any]:
+    out = dict(raw)
+    kind = out.pop("type", None)
+    if "transport" not in out:
+        if kind in ("http", "streamable-http", "streamable_http") or "url" in out:
+            out["transport"] = "http"
+        else:
+            out["transport"] = "stdio"
+    return out
+
+
+def parse_config(data: dict[str, Any], env: dict[str, str] | None = None) -> list[ServerConfig]:
+    env = {**_builtins(), **(env if env is not None else dict(os.environ))}
+    if "servers" in data:
+        entries = data.get("servers") or {}
+    elif "mcpServers" in data:
+        entries = {k: _normalize_standard(v) for k, v in (data["mcpServers"] or {}).items()}
+    else:
+        raise MCPConfigError("config must have a top-level 'servers' or 'mcpServers' key")
+    if not isinstance(entries, dict):
+        raise MCPConfigError("'servers' must be a mapping of name -> server config")
+
+    servers: list[ServerConfig] = []
+    for name, raw in entries.items():
+        missing: set[str] = set()
+        expanded = expand(raw or {}, missing, env)
+        if expanded.get("command") == "python":
+            expanded["command"] = sys.executable
+        try:
+            servers.append(
+                ServerConfig.model_validate(
+                    {**expanded, "name": name, "missing_env": sorted(missing)}
+                )
+            )
+        except ValueError as exc:
+            raise MCPConfigError(f"invalid config for server {name!r}: {exc}") from exc
+    return servers
+
+
+def runtime_env(dotenv_path: Path | None = None) -> dict[str, str]:
+    """Process environment layered over `.env` (process env wins)."""
+    from dotenv import dotenv_values
+
+    file_values = dotenv_values(dotenv_path or REPO_ROOT / ".env")
+    return {**{k: v for k, v in file_values.items() if v is not None}, **os.environ}
+
+
+def load_config(path: Path, env: dict[str, str] | None = None) -> list[ServerConfig]:
+    if not path.exists():
+        raise MCPConfigError(f"MCP config not found: {path}")
+    data = yaml.safe_load(path.read_text()) or {}
+    return parse_config(data, env if env is not None else runtime_env())

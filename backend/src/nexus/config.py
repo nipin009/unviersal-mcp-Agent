@@ -1,0 +1,60 @@
+"""Application settings, loaded from environment variables and `.env`."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+LLMProvider = Literal["ollama", "anthropic", "openai", "google_genai", "openai_compatible"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="NEXUS_",
+        env_file=REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    env: Literal["dev", "test", "prod"] = "dev"
+    log_level: str = "INFO"
+    log_json: bool = False
+
+    secret_key: SecretStr = SecretStr("")
+    jwt_secret: SecretStr = SecretStr("")
+
+    database_url: str = "postgresql://nexus:nexus@localhost:5433/nexus"
+
+    llm_provider: LLMProvider = "ollama"
+    llm_model: str = "qwen3:8b"
+    llm_temperature: float = 0.0
+    ollama_base_url: str = "http://localhost:11434"
+    openai_compatible_base_url: str | None = None
+    embedding_provider: LLMProvider = "ollama"
+    embedding_model: str = "nomic-embed-text"
+    llm_reasoning: bool = False  # enable "thinking" on models that support it (slower)
+    ollama_num_ctx: int = 16384
+    openai_compatible_api_key: SecretStr = SecretStr("not-needed")
+
+    agent_max_steps: int = 15
+    agent_timezone: str = "UTC"
+    tool_result_max_chars: int = 30_000
+
+    data_dir: Path = Field(default=REPO_ROOT / "data")
+    workspace_dir: Path = Field(default=REPO_ROOT / "workspace")
+
+    mcp_config_path: Path = Field(default=REPO_ROOT / "config" / "mcp_servers.yaml")
+    policy_config_path: Path = Field(default=REPO_ROOT / "config" / "policy.yaml")
+
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

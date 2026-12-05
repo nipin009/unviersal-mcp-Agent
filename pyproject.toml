@@ -1,0 +1,52 @@
+[project]
+name = "nexus-workspace"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+
+[tool.uv.workspace]
+members = ["backend", "mcp_servers/nexus_core"]
+
+[tool.uv.sources]
+nexus = { workspace = true }
+nexus-core = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "pre-commit",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "SIM", "RUF"]
+ignore = [
+    "S101",     # assert is fine
+    "ASYNC109", # explicit per-call timeout params are part of the MCP hub API
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S", "B"]
+# f-strings there only interpolate constant column lists / fixed clauses; all values are bound.
+"mcp_servers/nexus_core/src/nexus_core/store.py" = ["S608"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["backend/tests", "mcp_servers/nexus_core/tests"]
+markers = [
+    "integration: needs docker services (postgres, searxng) running",
+]

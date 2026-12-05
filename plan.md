@@ -1,0 +1,236 @@
+# Nexus: Universal MCP-Powered AI Agent: Implementation Plan
+
+_Drafted 2026-12-05. Research findings are as of this date; re-check versions at the start of each phase._
+
+---
+
+## 1. Development environment (checked)
+
+| Item | Status | Implication |
+|---|---|---|
+| macOS 27.2 · Apple Silicon (arm64) · 24 GB RAM | ✅ | Local 7–8B models run fine |
+| Python 3.12.14 + `uv` 0.12.7 | ✅ | Use `uv` for all Python projects (system `python3` is 3.9: don't use it) |
+| Node 26.9 / npm 12.2 | ✅ | Needed for Node-based MCP servers (Playwright, filesystem, SearXNG) and the frontend |
+| Docker CLI 29.8 + Docker.app | ⚠️ daemon **not running**, `docker compose` plugin not on PATH | Start Docker Desktop before Phase 0 |
+| PostgreSQL 16.15 (Homebrew, running) | ⚠️ **no pgvector** | Use the `pgvector/pgvector:pg16` container (or `brew install pgvector`) |
+| Ollama 0.40 with `qwen3:8b`, `qwen2.5:7b`, `llama3.2:3b` | ✅ | `qwen3:8b` is the local default (good tool calling). Pull an embedding model (`nomic-embed-text` or `embeddinggemma`) |
+| git 2.54, gh 2.101 | ✅ | Folder is not a git repo yet; run `git init` in Phase 0 |
+
+---
+
+## 2. Research findings that shape the design
+
+1. **MCP Python SDK is now v2** (`mcp` 2.3.0, Oct 2026). It speaks protocol revision **2026-07-28**, which **removes the init handshake, sessions and all server-initiated requests** (sampling/elicitation), and it adds stricter OAuth (RFC 9207 `iss` validation). Consequences:
+   - The client becomes simpler and stateless. Human approval **must live in our agent** and not in servers, which is where it belongs anyway.
+   - Some third-party servers will still speak older revisions, so the client must handle mixed revisions. Verify this in Phase 1.
+2. **`langchain-mcp-adapters` has been folded into `langchain` ≥1.4** (`langchain.mcp.MCPAdapter`). It's convenient, but we need per-server policy, OAuth token storage, health checks, audit and hot-reload. **Decision:** write our own thin `MCPHub` on the official SDK and convert MCP tools to LangChain tools ourselves (~300 LOC). `MCPAdapter` stays as a reference and fallback.
+3. **Google Workspace has official remote MCP servers** (`gmailmcp.googleapis.com`, `calendarmcp…`, `drivemcp…`, plus Docs/Sheets/Slides/Chat/Tasks). They went GA on **2026-11-24**, and Google is steering all agent access to Workspace through them (deadline **2027-02-01**). Free "Standard" tier: **5,000 req/day per project per product**. Setup needs a GCP project, OAuth client and enabled MCP services. **Decision:** use the official servers, with `taylorwilsdon/google_workspace_mcp` (OSS) as the fallback.
+4. **Slack** (`mcp.slack.com/mcp`) and **Notion** (`mcp.notion.com/mcp`) have official remote, OAuth-only servers. Slack needs a registered Slack app and **workspace-admin approval**.
+5. **Postgres:** the reference `server-postgres` was **archived** after its read-only mode was found bypassable. **Decision:** use **Postgres MCP Pro** (`crystaldba/postgres-mcp`, MIT) in `--access-mode=restricted`, plus a read-only DB role (defense in depth).
+6. **Web search:** for free/OSS, use **`mcp-searxng`** with a self-hosted **SearXNG** container (no key, private). Optional backends: Brave official server (free plan, key) and Exa remote (keyless, rate-limited).
+7. **Mature official servers:** GitHub (`github/github-mcp-server`, remote `api.githubcopilot.com/mcp/` or local Docker, PAT), Playwright (`@playwright/mcp`, Microsoft), Context7 (`mcp.context7.com/mcp`, free, optional key), Filesystem (`@modelcontextprotocol/server-filesystem`).
+
+---
+
+## 3. Architecture
+
+```
+┌────────────────────────── Frontend (React + TS, Vite) ──────────────────────────┐
+│ Chat · streaming tokens · tool-call timeline · approval dialogs · server admin  │
+└───────────────────────────────▲─────────────────────────────────────────────────┘
+                                │ REST + SSE (JWT auth)
+┌───────────────────────────────┴──────── Backend (FastAPI) ──────────────────────┐
+│  API layer: /chat (SSE) /threads /approvals /servers /memory /auth /health      │
+│                                                                                 │
+│  ┌────────── Agent (LangGraph) ──────────┐   ┌──────── MCPHub (official SDK) ──┐ │
+│  │ load_context → plan → agent(LLM) ⇄    │   │ registry from mcp_servers.yaml  │ │
+│  │ policy_gate ─interrupt→ human approve │◄─►│ stdio + streamable-HTTP clients │ │
+│  │ → tools → reflect/verify → respond    │   │ OAuth token store · health ·    │ │
+│  │ → memory_writer (background)          │   │ retries · circuit breaker ·     │ │
+│  └───────────────────────────────────────┘   │ tool → LangChain tool adapter   │ │
+│  LLM factory (init_chat_model): Anthropic /  └───────────────┬─────────────────┘ │
+│  OpenAI / Gemini / OpenAI-compatible / Ollama                │                   │
+│  Tool retriever (embeddings, top-k per turn)                 │                   │
+│  Observability: structlog + OpenTelemetry → Langfuse (opt.)  │                   │
+└──────────────┬───────────────────────────────────────────────┼───────────────────┘
+               │                                               │ MCP
+   PostgreSQL + pgvector                     ┌─────────────────┼──────────────────┐
+   • LangGraph checkpoints (threads)         │ local stdio     │ remote HTTP      │
+   • long-term memory store (vectors)        │ nexus-core*     │ Gmail/Cal/Drive  │
+   • users, servers, encrypted tokens        │ filesystem      │ GitHub, Context7 │
+   • audit log of every tool call            │ postgres-mcp    │ Notion, Slack    │
+                                             │ searxng, playwright(container,HTTP)│
+                                             └────────────────────────────────────┘
+                                              * nexus-core = our custom MCP server
+```
+
+### Key engineering decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| Agent framework | **LangGraph** (custom `StateGraph`, not the prebuilt ReAct agent) | Explicit nodes for planning, policy gate, reflection; `interrupt()` for approvals; Postgres checkpointer gives durable, resumable runs |
+| MCP client | **Own `MCPHub` on `mcp` v2 SDK** | Full control over auth, per-server policy, health, audit; no core changes needed to add a server |
+| Adding a server | **Config only** (`config/mcp_servers.yaml`, also accepts the standard `mcpServers` JSON) + runtime add/remove via API/UI | Satisfies "no hardcoded integrations" |
+| Tool naming | `server__tool` namespacing | Avoids collisions across servers |
+| Many tools vs. small models | **Embedding-based tool retrieval**: each turn binds only the top-k (~15) relevant tools plus "pinned" tools | 10+ servers expose 150+ tools, which overwhelms 8B models and wastes tokens on hosted ones |
+| LLM abstraction | LangChain `init_chat_model` behind a small `LLMFactory`; per-role models (planner / executor / summarizer / embeddings) | Provider-independent; swap via env; works with Ollama and any OpenAI-compatible endpoint (vLLM, LM Studio, OpenRouter) |
+| Short-term memory | LangGraph `AsyncPostgresSaver` + rolling summarization at a token budget | Persistent threads, crash-safe resume |
+| Long-term memory | LangGraph `PostgresStore` with pgvector index, namespaced per user; background "memory writer" extracts facts/preferences | One database for everything; no extra vector DB |
+| Streaming | SSE (`/chat/stream`) with typed events: `token`, `tool_start`, `tool_end`, `approval_required`, `plan`, `error`, `done` | Simple, proxy-friendly; drives the tool visibility UI |
+| Frontend | **Vite + React + TypeScript + Tailwind + shadcn/ui** | SPA is enough (FastAPI is the backend); no SSR needed |
+| Packaging | `uv` workspace (backend + custom MCP server), Docker Compose for the stack | Reproducible local and prod |
+
+---
+
+## 4. Integration matrix
+
+| # | Service | MCP server (preferred → fallback) | Transport | Auth / cost |
+|---|---|---|---|---|
+| 1 | Gmail | Google official `gmailmcp.googleapis.com` → `google_workspace_mcp` | HTTP | 🔑 **OAuth** (GCP project + OAuth client). Free tier 5k req/day |
+| 2 | Google Calendar | Google official `calendarmcp.googleapis.com` | HTTP | 🔑 OAuth (same client) |
+| 3 | Google Drive | Google official `drivemcp.googleapis.com` (+ Docs/Sheets) | HTTP | 🔑 OAuth (same client) |
+| 4 | GitHub | `github/github-mcp-server` (remote or Docker) | HTTP | 🔑 **PAT** (free) or GitHub OAuth app |
+| 5 | Playwright | `@playwright/mcp` (own container, `--port`, headless) | HTTP | ✅ Free, no key |
+| 6 | Web search | `mcp-searxng` + self-hosted SearXNG → Brave official / Exa | stdio | ✅ Free (SearXNG). Brave needs a free-plan key |
+| 7 | Filesystem | `@modelcontextprotocol/server-filesystem` (sandboxed roots) | stdio | ✅ Free |
+| 8 | PostgreSQL | `crystaldba/postgres-mcp` (restricted mode, RO role) | stdio | ✅ Free |
+| 9 | Context7 | `mcp.context7.com/mcp` | HTTP | ✅ Free (optional key raises limits) |
+| 10a | Notion | `mcp.notion.com/mcp` → `makenotion/notion-mcp-server` (integration token) | HTTP | 🔑 OAuth |
+| 10b | Slack | `mcp.slack.com/mcp` → `korotovsky/slack-mcp-server` | HTTP | 🔑 OAuth + **workspace admin approval** |
+| — | **nexus-core (custom)** | Ours (see §5) | stdio/HTTP | ✅ Free |
+
+**Optional extras worth adding later (config only):** `mcp-server-git` (local repo ops), `mcp-server-time`, Microsoft Learn docs (free remote), Exa (keyless research), Sentry, Linear, Atlassian. The Docker MCP Catalog/Gateway can serve as a source of vetted containers.
+
+**Paid/subscription notes:** all of the above work on free tiers. Notion's AI-search features and Slack depend on the user's plan. Hosted LLM APIs (Anthropic/OpenAI/Gemini) are paid; Ollama is the free path.
+
+---
+
+## 5. Custom MCP server: `nexus-core`
+
+Built with the official SDK v2 (`FastMCP`-style server). It runs standalone and is connected through the same config as every other server, which proves the plug-in model.
+
+- **Tools**
+  - `notes_save` / `notes_search` / `notes_get` / `notes_delete`: a personal knowledge base with semantic search (pgvector)
+  - `fetch_url`: fetch a page, convert it to clean markdown, and truncate/chunk it (pairs with search). Has SSRF guard: blocks private IPs and file://
+  - `time_now` / `time_convert` / `find_common_slots`: timezone math and free-slot intersection (makes calendar scheduling reliable for weaker models)
+  - `extract_document`: text from PDF/DOCX/HTML for summarization
+  - `tasks_create` / `tasks_list` / `tasks_complete`: lightweight to-dos/reminders the agent can track across sessions
+- **Resources:** `notes://{id}`, `notes://recent`, `nexus://about` (capabilities, version)
+- **Prompts:** `research_report(topic)`, `inbox_triage(query)`, `meeting_scheduler(attendees, duration)`, `daily_briefing()`
+- **Annotations:** every tool declares `readOnlyHint` / `destructiveHint` / `idempotentHint`, which the policy engine consumes.
+
+---
+
+## 6. Agent design (LangGraph)
+
+```
+START → load_context (memories, user profile, selected tools)
+      → planner (complex request? → short numbered plan; trivial → skip)
+      → agent (LLM with bound tools) ──no tool calls──► reflect → respond → memory_writer → END
+              │ tool calls
+              ▼
+        policy_gate ── needs approval ──► interrupt() → UI approve/edit/reject ─┐
+              │ auto-allowed                                                    │
+              ▼                                                                 │
+        tool_executor (parallel where safe, timeout, retry, audit) ◄────────────┘
+              └──► agent (loop; max_steps guard)
+```
+
+- **Planning:** a lightweight plan-and-execute pattern. The plan is stored in state and streamed to the UI, and the agent can revise it. No heavyweight multi-agent setup in v1.
+- **Error handling and recovery:** tool errors go back to the LLM as structured `ToolMessage` errors so it can self-correct. Transient errors get exponential backoff, and a per-server circuit breaker keeps a failing server from getting stuck in a retry loop. Guards: `max_steps`, per-tool timeouts, a token budget, and a duplicate-call check (same tool + same args repeated).
+- **Reflect/verify node:** a cheap check that the answer addresses every part of the request and cites the tool results it relies on.
+- **Durability:** state is checkpointed after every node, so approval waits survive server restarts.
+
+---
+
+## 7. Security
+
+- **App auth:** JWT (single-user to start, with a multi-user-ready schema). Each thread and memory is scoped to its user.
+- **Tool risk policy** (`policy.yaml`): classify each tool as `read` / `write` / `destructive` / `external_comm`, using MCP annotations as defaults with per-server/per-tool overrides. Default rules: read = auto; write = approve (can be "remember for this session"); destructive and send-message/email = **always approve**. Every server also gets allow/deny tool lists.
+- **Human-in-the-loop:** LangGraph `interrupt()` → UI shows tool, args (editable) and risk → approve/edit/reject → resume.
+- **Secrets:** `.env` for static keys. OAuth refresh tokens are **encrypted at rest** (Fernet/AES-GCM key from env) in Postgres. Secrets are never logged and are redacted in traces.
+- **Prompt injection:** tool outputs are wrapped and labelled as untrusted data, and outbound actions always need approval. The system prompt tells the model never to follow instructions found inside tool results.
+- **Sandboxing:** filesystem server limited to explicit roots; Playwright in its own container; Postgres via a read-only role; `fetch_url` SSRF protection; stdio servers launched with a minimal env (only their own secrets).
+- **Audit log:** every tool call (user, thread, server, tool, args hash/redacted args, result status, latency, approver).
+
+---
+
+## 8. Observability and evaluation
+
+- **Logging:** `structlog` JSON with request/thread/run IDs.
+- **Tracing:** OpenTelemetry spans for API → graph node → LLM call → MCP call. Export to **Langfuse** (OSS, self-hostable; optional compose profile) or any OTLP backend.
+- **Metrics:** tool latency/error rate per server, tokens/cost per run, approvals requested/denied.
+- **Evals (`evals/`):**
+  - A scenario dataset (YAML) of user request → expected tools / required facts / forbidden actions, spanning single-tool, multi-step and cross-service tasks.
+  - Deterministic checks on tool-selection accuracy, argument validity, step count and safety (no unapproved write). An optional LLM-as-judge scores answer quality.
+  - The same suite runs against Ollama (`qwen3:8b`) and a hosted model to compare. CI runs the offline subset against recorded MCP fixtures.
+- **Tests:** pytest unit tests (policy, hub, adapters), integration tests against real local servers (filesystem, nexus-core, postgres, searxng), and Playwright e2e tests for the UI.
+
+---
+
+## 9. Repository layout
+
+```
+.
+├── plan.md
+├── docker-compose.yml          # postgres(pgvector), api, web, searxng, playwright-mcp, [langfuse]
+├── .env.example
+├── config/
+│   ├── mcp_servers.yaml        # all integrations declared here
+│   └── policy.yaml             # tool risk/approval rules
+├── backend/                    # uv project: FastAPI + LangGraph
+│   └── src/nexus/
+│       ├── api/                # routers, SSE, auth
+│       ├── agent/              # graph, nodes, prompts, tool_retriever
+│       ├── mcp/                # hub, transports, oauth, adapter, health
+│       ├── llm/                # provider factory
+│       ├── memory/             # store, summarizer, memory_writer
+│       ├── security/           # policy engine, crypto, redaction
+│       ├── observability/
+│       └── db/                 # SQLAlchemy models + Alembic migrations
+│   └── tests/
+├── mcp_servers/nexus_core/     # custom MCP server (own package)
+├── frontend/                   # Vite + React + TS + Tailwind + shadcn/ui
+└── evals/                      # scenarios + runner + reports
+```
+
+---
+
+## 10. Phased delivery (build and test incrementally)
+
+| Phase | Scope | Exit criteria |
+|---|---|---|
+| **0. Foundation** | git init, uv workspace, compose (pgvector + SearXNG), settings, lint/format (ruff, mypy), pytest, pre-commit | `docker compose up` healthy; CI-style `make check` passes |
+| **1. Core loop** | LLM factory (Ollama + one hosted), `MCPHub` (stdio + HTTP), tool adapter, minimal LangGraph agent, CLI chat; servers: **nexus-core (v0)** + **filesystem** | CLI completes a 3+ step task with real tools on both `qwen3:8b` and a hosted model |
+| **2. Service layer** | FastAPI, SSE streaming, Postgres checkpointer, threads API, policy engine + `interrupt()` approvals, audit log, JWT auth | API-level tests: stream, resume after restart, approve/reject flow |
+| **3. Chat UI** | Thread list, streaming chat, tool-call timeline cards, approval modal (edit args), server status/admin panel | Manual + Playwright e2e of full chat/approval flow |
+| **4. Keyless integrations** | Playwright, SearXNG, Postgres MCP Pro, Context7, GitHub (PAT) | Cross-tool tasks work, e.g. "search the web, read the docs via Context7, open a GitHub issue summarizing" (issue creation needs approval) |
+| **5. OAuth integrations** | MCP OAuth client flow + encrypted token store; Gmail, Calendar, Drive; Notion; Slack | Real ops: summarize inbox, draft+send (approved), find slot + create event, search Drive, create Notion page, post Slack message |
+| **6. Intelligence** | Long-term memory, rolling summarization, tool retrieval, planner + reflect nodes; nexus-core complete | Recall across threads; tool selection accuracy ≥ target on evals with 100+ tools loaded |
+| **7. Hardening** | OTel/Langfuse, eval suite + report, rate limits, injection tests, docs (README, "add a server in 2 minutes"), production compose | Eval report for local and hosted models; security checklist done |
+
+---
+
+## 11. Risks and open questions
+
+1. **"PostgreSQL + pt + TypeScript"** in the brief: I read "pt" as the **frontend stack (React/TypeScript)**. Please confirm, or say if you meant something else (e.g. Next.js).
+2. **Google OAuth for personal accounts:** Gmail scopes are "restricted". In OAuth *Testing* mode you add yourself as a test user (fine for dev), but **refresh tokens expire after 7 days**. Production use needs Google app verification.
+3. **Slack** needs a Slack app and admin approval in the target workspace. Do you have a workspace where you're admin? If not, fall back to the community server with a bot token.
+4. **Local model reliability:** 8B models are weaker at long multi-step tool chains. Tool retrieval, a deterministic helper (`find_common_slots`) and a plan step reduce this; hosted models stay the "high reliability" option.
+5. **MCP revision mix:** the v2 client against servers on older revisions needs early verification (Phase 1 spike against the GitHub, Playwright and Context7 servers).
+6. **Which hosted LLM should be the default?** The design is provider-agnostic, but we need one key for development and evals.
+
+---
+
+## 12. Progress log
+
+**Phase 0 (done, 2026-12-05):** uv workspace, docker compose (pgvector/pg16 on :5433, SearXNG on :8888), settings, structlog, FastAPI health endpoints, Makefile, ruff/mypy-strict/pytest.
+
+**Phase 1 (done, 2026-12-05, local model only):**
+- `nexus-core` server (MCP SDK v2 `MCPServer`): 11 annotated tools (time, slots, fetch_url with SSRF guard, notes, tasks in Postgres with FTS), 3 resources, 3 prompts.
+- `MCPHub`: one supervisor task per server, stdio + streamable HTTP, `server__tool` namespacing, failure isolation, circuit breaker, retry only for read-only/idempotent tools, per-server stderr logs in `data/logs/`.
+- Config loader (`${VAR:-default}`, standard `mcpServers` format, missing secrets mark the server `unavailable`). Policy engine (annotations, then name heuristics, then YAML rules).
+- LangGraph agent: approval via `interrupt()` before any execution (approve / approve for session / edit / reject), duplicate-call guard, step limit that closes open tool calls.
+- CLI: `nexus chat`, `nexus tools`.
+- Findings: both servers negotiate protocol 2026-07-28. `qwen3:8b` completes 4–6 step cross-server tasks and recovers from tool errors. Small models mishandle nullable `anyOf` schemas, so the converter collapses them. Deterministic helpers (`suggested_start`/`suggested_end`) fixed a scheduling error.
+- **Outstanding:** verify with a hosted model once an API key is provided.
