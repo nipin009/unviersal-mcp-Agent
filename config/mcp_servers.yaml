@@ -121,21 +121,6 @@ servers:
     url: https://mcp.notion.com/mcp
     auth: oauth          # dynamic client registration: no setup needed
 
-  slack:
-    description: >-
-      Slack workspace of the connected user (official hosted server): search messages,
-      read channels and threads, send messages (always confirmed first).
-    transport: http
-    url: https://mcp.slack.com/mcp
-    auth: oauth
-    oauth:               # needs a Slack app (api.slack.com/apps) installed by a workspace admin
-      client_id: ${SLACK_CLIENT_ID}
-      client_secret: ${SLACK_CLIENT_SECRET}
-      scopes: [search:read.public, search:read.private, search:read.im, search:read.mpim,
-               search:read.users, channels:read, channels:history, groups:read,
-               groups:history, im:read, im:history, mpim:read, mpim:history, users:read,
-               chat:write]
-
   # Google Workspace official MCP servers share one OAuth client (Google Cloud console →
   # APIs & Services → Credentials → "Web application", redirect URI
   # ${NEXUS_PUBLIC_URL}/oauth/callback). Each product is connected separately with the

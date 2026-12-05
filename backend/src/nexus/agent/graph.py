@@ -30,6 +30,7 @@ from langchain_core.messages import (
     AIMessage,
     AnyMessage,
     HumanMessage,
+    RemoveMessage,
     SystemMessage,
     ToolCall,
     ToolMessage,
@@ -40,7 +41,7 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, interrupt
 
-from nexus.agent.context import ContextWindow, Prepared, current_turn, note
+from nexus.agent.context import ContextWindow, Prepared, current_turn, note, text_of
 from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflect
 from nexus.agent.prompts import build_system_prompt
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
@@ -68,6 +69,17 @@ NUDGE = (
     "[system] You described a next step but did not call a tool. If more work is needed, call "
     "the tool now. Otherwise give your final answer."
 )
+
+EMPTY_NUDGE = (
+    "Your last reply was empty. Answer the user's latest message now, or call the tool you "
+    "need with valid arguments."
+)
+
+
+def is_empty_reply(m: AnyMessage) -> bool:
+    """No text and no tool call: e.g. a malformed tool call the provider couldn't parse."""
+    return isinstance(m, AIMessage) and not m.tool_calls and not text_of(m).strip()
+
 
 # Receives one record per tool call (see nexus.db.audit.AuditRecord); must not raise.
 AuditSink = Callable[[dict[str, Any]], Awaitable[None]]
@@ -474,7 +486,23 @@ def build_agent(
         return {"messages": [*skipped, final]}
 
     async def nudge(state: AgentState) -> dict[str, Any]:
+        last = state["messages"][-1]
+        if is_empty_reply(last) and last.id:
+            log.info("empty_reply_retry")
+            # Drop the empty message (it would show as a blank bubble) and ask again.
+            return {
+                "messages": [RemoveMessage(id=last.id), note(EMPTY_NUDGE)],
+                "nudges": state.get("nudges", 0) + 1,
+            }
         return {"messages": [note(NUDGE)], "nudges": state.get("nudges", 0) + 1}
+
+    async def give_up(state: AgentState) -> dict[str, Any]:
+        last = state["messages"][-1]
+        reply = AIMessage(
+            "Sorry, I couldn't produce an answer to that (the model returned an empty reply). "
+            "Please try rephrasing the question."
+        )
+        return {"messages": [RemoveMessage(id=last.id), reply] if last.id else [reply]}
 
     async def check(state: AgentState) -> dict[str, Any]:
         """Reflection: is the answer complete? If not, send the agent back once."""
@@ -500,15 +528,21 @@ def build_agent(
         }
 
     # ------------------------------------------------------------------ edges
-    def route(state: AgentState) -> Literal["tools", "limit", "nudge", "reflect", "__end__"]:
+    def route(
+        state: AgentState,
+    ) -> Literal["tools", "limit", "nudge", "give_up", "reflect", "__end__"]:
         last = state["messages"][-1]
         steps = state.get("steps", 0)
         if isinstance(last, AIMessage) and last.tool_calls:
             return "limit" if steps >= cfg.max_steps else "tools"
         if not isinstance(last, AIMessage) or steps >= cfg.max_steps - 1:
             return "__end__"
-        if state.get("nudges", 0) < MAX_NUDGES and announces_unfinished_work(last):
+        if state.get("nudges", 0) < MAX_NUDGES and (
+            is_empty_reply(last) or announces_unfinished_work(last)
+        ):
             return "nudge"
+        if is_empty_reply(last):
+            return "give_up"
         if (
             cfg.reflect
             and state.get("reflections", 0) < MAX_REFLECTIONS
@@ -526,6 +560,7 @@ def build_agent(
     graph.add_node("tools", tools)
     graph.add_node("limit", limit)
     graph.add_node("nudge", nudge)
+    graph.add_node("give_up", give_up)
     graph.add_node("reflect", check)
     graph.add_edge(START, "prepare")
     graph.add_edge("prepare", "agent")
@@ -533,5 +568,6 @@ def build_agent(
     graph.add_edge("tools", "agent")
     graph.add_edge("limit", END)
     graph.add_edge("nudge", "agent")
+    graph.add_edge("give_up", END)
     graph.add_conditional_edges("reflect", after_reflect)
     return graph.compile(checkpointer=checkpointer, name="nexus")

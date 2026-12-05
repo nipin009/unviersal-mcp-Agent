@@ -51,5 +51,5 @@ expose it, set `PHOENIX_ENABLE_AUTH=true`, create an API key in Phoenix, and set
 
 **Privacy:** by default, spans carry timings, names, token counts and errors, but no content.
 `NEXUS_OTEL_CAPTURE_CONTENT=true` also attaches prompts, model output and tool arguments and
-results. Once Gmail, Drive or Slack are connected, that includes email and document text, so turn
+results. Once Gmail or Drive are connected, that includes email and document text, so turn
 it on only while debugging, and only with a backend you control.

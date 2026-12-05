@@ -13,7 +13,6 @@ access. When it closes, the server shows as *connected* with its tools.
 |---|---|---|
 | Notion | Nothing to set up. Click Connect and pick the pages to share. | Free |
 | Gmail, Calendar, Drive | One Google Cloud OAuth client (below) | Free (5k requests/day per product) |
-| Slack | A Slack app installed by a workspace admin (below) | Free |
 
 ## Google Workspace (Gmail, Calendar, Drive)
 
@@ -39,19 +38,6 @@ Scopes requested (least privilege; change them in `config/mcp_servers.yaml`):
 - Gmail: `gmail.modify` (read and label, no permanent delete) and `gmail.compose` (drafts and send).
 - Calendar: `calendar.events` and `calendar.readonly`.
 - Drive: `drive.readonly` and `drive.file` (writes only to files Nexus created).
-
-## Slack
-
-1. Go to https://api.slack.com/apps → **Create New App** → *From scratch*, and pick your workspace.
-2. **OAuth & Permissions**:
-   - Add the redirect URL `http://localhost:8000/oauth/callback`. If Slack insists on HTTPS, use a
-     tunnel (e.g. `cloudflared tunnel --url http://localhost:8000`) and set `NEXUS_PUBLIC_URL` to
-     the tunnel URL.
-   - Add the **User Token Scopes** listed under `slack.oauth.scopes` in `config/mcp_servers.yaml`.
-3. Enable the app for the Slack MCP server (Slack's "MCP / AI apps" settings). A workspace admin
-   may need to approve it.
-4. Put `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` (from **Basic Information**) in `.env`,
-   restart the API and click Connect.
 
 ## Other deployments
 

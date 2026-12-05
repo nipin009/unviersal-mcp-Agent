@@ -174,3 +174,17 @@ async def test_step_limit_closes_open_tool_calls() -> None:
     assert isinstance(last_ai, AIMessage) and "stopped after 3 steps" in str(last_ai.content)
     ids = {c["id"] for m in out["messages"] if isinstance(m, AIMessage) for c in m.tool_calls}
     assert ids == {m.tool_call_id for m in tool_msgs(out)}  # every call answered
+
+
+async def test_empty_reply_is_retried_and_removed() -> None:
+    agent, _hub, cfg = make([AIMessage("", id="empty-1"), AIMessage("The answer is 7.")])
+    out = await agent.ainvoke(turn("what is it?"), cfg)
+    ais = [m for m in out["messages"] if isinstance(m, AIMessage)]
+    assert [str(m.content) for m in ais] == ["The answer is 7."]  # blank reply dropped
+
+
+async def test_persistent_empty_reply_gives_an_explanation() -> None:
+    agent, _hub, cfg = make([AIMessage("", id=f"e{i}") for i in range(3)])
+    out = await agent.ainvoke(turn("what is it?"), cfg)
+    ais = [m for m in out["messages"] if isinstance(m, AIMessage)]
+    assert len(ais) == 1 and "empty reply" in str(ais[0].content)

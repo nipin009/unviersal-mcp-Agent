@@ -331,4 +331,7 @@ START → load_context (memories, user profile, selected tools)
 - An in-process `documents` toolset in the hub (`search`, `read_pages`, `list`) shares policy, audit and tracing with MCP tools. The caller identity is passed via a contextvar.
 - Every message in a conversation with documents gets the top 4 passages retrieved automatically. Reason: qwen3:8b often skipped the search tool and wrongly said the document didn't cover something.
 - Live: the 5-page handbook was answered correctly with page citations (e2e test). On the 24-page manual, summary, bike allowance (p. 9) and "not covered" (company cars) were correct. **Open bug:** the pension question got an empty reply even though p. 17 was retrieved first; likely an empty model output after a long read_pages context. Next: retry or nudge on empty final answers, then re-test.
+- Fixed: empty model replies (likely malformed tool calls that were dropped) are now removed and retried, with up to 2 retries and then an explanation to the user. The 24-page re-test got 4/4 correct; the pension answer recovered via one retry.
 - Scanned (image-only) PDFs are rejected with a clear message; no OCR yet.
+
+**Decision (2026-12-05):** Slack dropped at the user's request (server config, env vars and docs removed; the generic OAuth code is unchanged). Account setup (Notion, GitHub, Google) is done by the user after the remaining build work.
