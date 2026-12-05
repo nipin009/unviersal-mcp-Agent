@@ -1,8 +1,9 @@
-import { ArrowUp, Brain, Server } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { ArrowUp, Brain, Paperclip, Server } from "lucide-react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import type { ToolInfo } from "../api/types";
 import { useThread } from "../hooks/useThread";
 import { ApprovalPanel } from "./ApprovalPanel";
+import { AttachmentBar, useAttachments } from "./Attachments";
 import { MessageList } from "./MessageList";
 import { Button, Spinner } from "./ui";
 
@@ -30,6 +31,9 @@ export function ChatView({
 }) {
   const { view, send, answer } = useThread(threadId, onRunFinished);
   const [text, setText] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const files = useRef<HTMLInputElement>(null);
+  const att = useAttachments(threadId);
   const blocked = view.running || view.pending !== null;
 
   function submit(value = text) {
@@ -50,6 +54,20 @@ export function ChatView({
     <div
       className="flex h-full min-w-0 flex-1 flex-col"
       data-testid="chat"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        if (e.dataTransfer.files.length) void att.upload(e.dataTransfer.files);
+      }}
       data-state={view.loading ? "loading" : view.pending ? "awaiting_approval" : view.running ? "running" : "idle"}
     >
       <header className="flex items-center justify-between border-b border-zinc-200 bg-white/80 px-4 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/80">
@@ -108,11 +126,38 @@ export function ChatView({
           </div>
         )}
         {view.pending && <ApprovalPanel key={view.pending.requests[0]?.tool_call_id} request={view.pending} onSubmit={answer} />}
+        <AttachmentBar docs={att.docs} error={att.error} onRemove={(id) => void att.remove(id)} onDismissError={att.clearError} />
+        {dragging && (
+          <div className="rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50/60 p-4 text-center text-sm text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-300">
+            Drop PDF files to chat with them
+          </div>
+        )}
         <div className="flex items-end gap-2 rounded-2xl border border-zinc-300 bg-white p-2 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/15 dark:border-zinc-700 dark:bg-zinc-900">
+          <input
+            ref={files}
+            type="file"
+            accept="application/pdf,.pdf"
+            multiple
+            hidden
+            data-testid="file-input"
+            onChange={(e) => {
+              if (e.target.files?.length) void att.upload(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <Button variant="ghost" className="h-9 w-9 rounded-xl p-0" onClick={() => files.current?.click()} aria-label="Attach PDF" title="Attach PDF">
+            <Paperclip size={17} />
+          </Button>
           <textarea
             className="max-h-48 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none placeholder:text-zinc-400"
             rows={1}
-            placeholder={view.pending ? "Answer the approval request above first" : "Ask Nexus to do something…"}
+            placeholder={
+              view.pending
+                ? "Answer the approval request above first"
+                : att.docs.some((d) => d.status === "ready")
+                  ? "Ask about your documents, or anything else…"
+                  : "Ask Nexus to do something…"
+            }
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}

@@ -99,6 +99,49 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX audit_at_idx ON audit_log (at DESC);
         """,
     ),
+    (
+        4,
+        "uploaded documents (PDF) with chunk embeddings",
+        """
+        CREATE EXTENSION IF NOT EXISTS vector;
+        CREATE TABLE documents (
+            id           UUID PRIMARY KEY,
+            user_id      UUID REFERENCES users(id) ON DELETE CASCADE,
+            thread_id    UUID REFERENCES threads(id) ON DELETE CASCADE,
+            filename     TEXT NOT NULL,
+            status       TEXT NOT NULL,          -- processing | ready | error
+            error        TEXT,
+            pages        INTEGER NOT NULL DEFAULT 0,
+            chunks       INTEGER NOT NULL DEFAULT 0,
+            size_bytes   INTEGER NOT NULL DEFAULT 0,
+            embed_model  TEXT NOT NULL,
+            created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+            ready_at     TIMESTAMPTZ
+        );
+        CREATE INDEX documents_user_idx ON documents (user_id, created_at DESC);
+        CREATE INDEX documents_thread_idx ON documents (thread_id);
+        CREATE TABLE document_pages (
+            document_id  UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            page         INTEGER NOT NULL,
+            text         TEXT NOT NULL,
+            PRIMARY KEY (document_id, page)
+        );
+        -- Untyped vector: the embedding model (and its dimension) is configurable. Search is an
+        -- exact scan within one user's documents, which is fast at personal-library scale.
+        CREATE TABLE document_chunks (
+            id           BIGSERIAL PRIMARY KEY,
+            document_id  UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            ord          INTEGER NOT NULL,
+            page_start   INTEGER NOT NULL,
+            page_end     INTEGER NOT NULL,
+            text         TEXT NOT NULL,
+            embedding    vector NOT NULL,
+            tsv          tsvector GENERATED ALWAYS AS (to_tsvector('english', text)) STORED
+        );
+        CREATE INDEX document_chunks_doc_idx ON document_chunks (document_id);
+        CREATE INDEX document_chunks_tsv_idx ON document_chunks USING gin (tsv);
+        """,
+    ),
 ]
 
 

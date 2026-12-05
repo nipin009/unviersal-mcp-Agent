@@ -168,7 +168,7 @@ export function ServersPanel({
                       </Button>
                     )
                   )}
-                  {isAdmin && s.state !== "disabled" && s.state !== "unavailable" && s.state !== "needs_auth" && (
+                  {isAdmin && s.transport !== "builtin" && s.state !== "disabled" && s.state !== "unavailable" && s.state !== "needs_auth" && (
                     <Button variant="ghost" onClick={() => restart(s.name)} disabled={busy !== null} title="Reconnect">
                       {busy === s.name ? <Spinner /> : <RefreshCw size={14} />}
                     </Button>

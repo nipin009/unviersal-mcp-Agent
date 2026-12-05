@@ -31,6 +31,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from nexus import __version__
 from nexus.mcp.config import ServerConfig
+from nexus.mcp.local import LocalToolset
 from nexus.mcp.oauth import AuthorizationRequired, Grant, StoredGrantAuth, TokenStore
 from nexus.observability.logging import get_logger
 from nexus.observability.tracing import content, run_span, tool_span
@@ -347,6 +348,13 @@ class MCPHub:
         self._servers: dict[str, ServerConnection] = {
             c.name: ServerConnection(c, log_dir, token_store=token_store) for c in configs
         }
+        self._local: dict[str, LocalToolset] = {}
+
+    def add_local(self, toolset: LocalToolset) -> None:
+        """Register an in-process tool set (see mcp/local.py)."""
+        if toolset.name in self._servers:
+            raise ValueError(f"{toolset.name!r} is already an MCP server name")
+        self._local[toolset.name] = toolset
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -393,9 +401,14 @@ class MCPHub:
             for s in self._servers.values()
             if s.state == "connected"
             for spec in s.tools.values()
-        ]
+        ] + [spec for t in self._local.values() for spec in t.tools()]
 
     def get_tool(self, qualified_name: str) -> ToolSpec:
+        local = self._local.get(qualified_name.split(SEP, 1)[0])
+        if local is not None:
+            for spec in local.tools():
+                if spec.qualified_name == qualified_name:
+                    return spec
         server = self._servers.get(qualified_name.split(SEP, 1)[0])
         if server and qualified_name in server.tools:
             return server.tools[qualified_name]
@@ -418,6 +431,19 @@ class MCPHub:
                 "oauth": s.grant.summary() if s.grant else None,
             }
             for s in self._servers.values()
+        ] + [
+            {
+                "name": t.name,
+                "transport": "builtin",
+                "state": "connected",
+                "error": None,
+                "protocol_version": None,
+                "tools": len(t.tools()),
+                "description": t.description,
+                "auth": "none",
+                "oauth": None,
+            }
+            for t in self._local.values()
         ]
 
     def can_use(self, server: str, user_id: str | None) -> bool:
@@ -429,15 +455,18 @@ class MCPHub:
 
     def core_tools(self) -> dict[str, set[str]]:
         """server -> qualified names of its `core_tools` (see ServerConfig)."""
-        return {
+        out = {
             name: {qualify(name, t) for t in s.config.core_tools}
             for name, s in self._servers.items()
             if s.config.core_tools
         }
+        out.update({n: {qualify(n, x) for x in t.core_tools} for n, t in self._local.items()})
+        return out
 
     def server_descriptions(self) -> dict[str, str]:
         """Operator-written descriptions from config (used for tool retrieval)."""
-        return {name: s.config.description for name, s in self._servers.items()}
+        out = {name: s.config.description for name, s in self._servers.items()}
+        return out | {n: t.description for n, t in self._local.items()}
 
     def server_instructions(self) -> dict[str, str]:
         """Config description (operator-written, e.g. sandbox roots) + server's own instructions."""
@@ -448,6 +477,8 @@ class MCPHub:
             parts = [p.strip() for p in (s.config.description, s.instructions or "") if p.strip()]
             if parts:
                 out[s.name] = " ".join(parts)[:1500]
+        for t in self._local.values():
+            out[t.name] = " ".join(p for p in (t.description, t.instructions) if p)[:1500]
         return out
 
     # ------------------------------------------------------------------ execution
@@ -457,7 +488,12 @@ class MCPHub:
         spec = self.get_tool(qualified_name)
         with tool_span(qualified_name, spec.server, arguments) as span:
             try:
-                result = await self._call(spec, arguments, timeout)
+                if (local := self._local.get(spec.server)) is not None:
+                    result = await asyncio.wait_for(
+                        local.call(spec.name, arguments), timeout or 120
+                    )
+                else:
+                    result = await self._call(spec, arguments, timeout)
             except Exception as exc:
                 span.record_exception(exc)
                 span.set_status(Status(StatusCode.ERROR, _describe(exc)))

@@ -45,7 +45,9 @@ from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflec
 from nexus.agent.prompts import build_system_prompt
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
+from nexus.documents.library import DocumentLibrary
 from nexus.mcp.hub import MCPHub, ToolNotFoundError, ToolSpec, result_to_text
+from nexus.mcp.local import ToolContext, tool_context
 from nexus.memory.store import MemoryStore
 from nexus.observability.logging import get_logger
 from nexus.security.policy import Approval, Decision, PolicyEngine, Risk
@@ -80,6 +82,8 @@ class AgentState(TypedDict):
     reflections: NotRequired[int]  # self-checks used in the current turn
     plan: NotRequired[str | None]  # plan for the current turn
     memories: NotRequired[list[str]]  # long-term memories recalled for the current turn
+    documents: NotRequired[list[str]]  # descriptions of documents attached to the conversation
+    doc_passages: NotRequired[list[str]]  # passages retrieved for the current user message
     summary: NotRequired[str | None]  # running summary of messages[:summary_upto]
     summary_upto: NotRequired[int]
 
@@ -99,6 +103,7 @@ class AgentConfig:
     reflect: bool = False
     context_budget_tokens: int = 0  # 0 = send the whole conversation
     recall_k: int = 5
+    doc_passages_k: int = 4  # passages auto-retrieved per message from attached documents
 
 
 @dataclass
@@ -137,6 +142,13 @@ def _call_key(name: str, args: dict[str, Any]) -> str:
     return name + json.dumps(args, sort_keys=True, default=str)
 
 
+def _doc_line(d: Any) -> str:
+    if d.status == "ready":
+        return f"{d.filename} ({d.pages} pages)"
+    state = "still processing" if d.status == "processing" else f"failed: {d.error or ''}"
+    return f"{d.filename} ({state})"
+
+
 def build_agent(
     model: BaseChatModel,
     hub: MCPHub,
@@ -146,6 +158,7 @@ def build_agent(
     audit: AuditSink | None = None,
     selector: ToolSelector | None = None,
     memory: MemoryStore | None = None,
+    documents: DocumentLibrary | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     cfg = config or AgentConfig()
     window = ContextWindow(model, cfg.context_budget_tokens) if cfg.context_budget_tokens else None
@@ -173,7 +186,26 @@ def build_agent(
     async def prepare(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Once per user turn: recall memories, maybe plan. Never fails the run."""
         request = str(current_turn(state["messages"])[0].content) if state["messages"] else ""
-        out: dict[str, Any] = {"plan": None, "memories": [], "reflections": 0}
+        out: dict[str, Any] = {
+            "plan": None,
+            "memories": [],
+            "reflections": 0,
+            "documents": [],
+            "doc_passages": [],
+        }
+        if documents is not None and (tid := config.get("configurable", {}).get("thread_id")):
+            try:
+                uid = config.get("configurable", {}).get("user_id")
+                attached = await documents.catalog(uid, str(tid))
+                out["documents"] = [_doc_line(d) for d in attached]
+                ready = [d.id for d in attached if d.status == "ready"]
+                if ready and request:
+                    # Retrieve for every message: small models often skip the search tool and
+                    # then wrongly claim the document doesn't cover something.
+                    hits = await documents.search(uid, request, ready, k=cfg.doc_passages_k)
+                    out["doc_passages"] = [f"[{h.cite}]\n{h.text}" for h in hits]
+            except Exception as exc:
+                log.warning("documents_lookup_failed", error=str(exc)[:200])
         if memory is not None and request:
             try:
                 user_id = config.get("configurable", {}).get("user_id")
@@ -211,6 +243,8 @@ def build_agent(
                 memories=state.get("memories") or [],
                 plan=state.get("plan"),
                 summary=prepared.summary,
+                documents=state.get("documents") or [],
+                doc_passages=state.get("doc_passages") or [],
             )
         )
         messages: list[AnyMessage] = [system, *prepared.messages]
@@ -226,6 +260,8 @@ def build_agent(
 
     async def tools(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         configurable = config.get("configurable", {})
+        # Who is calling, for in-process tool sets (inherited by the call tasks below).
+        tool_context.set(ToolContext(configurable.get("user_id"), configurable.get("thread_id")))
         last = state["messages"][-1]
         assert isinstance(last, AIMessage)
         session_ok = set(state.get("session_approvals", []))

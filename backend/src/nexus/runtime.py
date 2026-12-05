@@ -18,6 +18,8 @@ from nexus.agent.context import current_turn
 from nexus.agent.graph import AgentConfig, AgentState, AuditSink, build_agent
 from nexus.agent.tool_selection import ToolSelector
 from nexus.config import LLMProvider, Settings
+from nexus.documents.library import DocumentLibrary
+from nexus.documents.tools import DocumentTools
 from nexus.llm.factory import create_chat_model, create_embeddings
 from nexus.mcp.config import load_config, runtime_env
 from nexus.mcp.hub import MCPHub
@@ -39,6 +41,7 @@ class Runtime:
     agent: CompiledStateGraph[AgentState, None, AgentState, AgentState]
     memory: MemoryStore | None = None
     memory_writer: MemoryWriter | None = None
+    documents: DocumentLibrary | None = None
     _background: set[asyncio.Task[None]] = field(default_factory=set)
 
     def after_turn(self, user_id: str | None, thread_id: str) -> None:
@@ -63,6 +66,8 @@ class Runtime:
         """Wait for background work (CLI exit, shutdown, tests)."""
         if self._background:
             await asyncio.gather(*self._background, return_exceptions=True)
+        if self.documents is not None:
+            await self.documents.drain()
 
     @staticmethod
     def new_turn(text: str) -> dict[str, Any]:
@@ -90,6 +95,7 @@ async def open_runtime(
     chat_model: BaseChatModel | None = None,
     token_store: TokenStore | None = None,
     store: BaseStore | None = None,
+    documents: DocumentLibrary | None = None,
 ) -> AsyncIterator[Runtime]:
     """`hub` / `chat_model` overrides exist for tests and embedding."""
     if hub is None:
@@ -100,6 +106,8 @@ async def open_runtime(
             token_store=token_store,
         )
     policy = PolicyEngine.from_file(settings.policy_config_path)
+    if documents is not None:
+        hub.add_local(DocumentTools(documents))
     # `store` is None when memory is disabled (see open_memory_store).
     memory = MemoryStore(store, min_score=settings.memory_min_score) if store is not None else None
     chat = chat_model or create_chat_model(settings, provider=provider, model=model)
@@ -125,10 +133,11 @@ async def open_runtime(
             pinned=settings.pinned_tools,
         ),
         memory=memory,
+        documents=documents,
     )
     writer = MemoryWriter(chat, memory) if memory is not None else None
     async with hub:
-        rt = Runtime(settings, hub, policy, chat, agent, memory, writer)
+        rt = Runtime(settings, hub, policy, chat, agent, memory, writer, documents)
         try:
             yield rt
         finally:
@@ -158,3 +167,19 @@ async def open_memory_store(pool: Any, settings: Settings) -> BaseStore | None:
     except Exception as exc:
         log.warning("memory_unavailable", error=f"{type(exc).__name__}: {exc}"[:300])
         return None
+
+
+def open_document_library(pool: Any, settings: Settings) -> DocumentLibrary | None:
+    """Uploaded-documents library; None if disabled or embeddings are unavailable."""
+    if not settings.documents_enabled:
+        return None
+    from nexus.memory.store import PrefixedEmbeddings
+
+    try:
+        emb = PrefixedEmbeddings(create_embeddings(settings), settings.embedding_model)
+    except Exception as exc:
+        log.warning("documents_unavailable", error=str(exc)[:200])
+        return None
+    return DocumentLibrary(
+        pool, emb, settings.embedding_model, max_pages=settings.documents_max_pages
+    )

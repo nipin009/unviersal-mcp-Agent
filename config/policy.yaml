@@ -23,6 +23,13 @@ rules:
     risk: destructive
     reason: "moves/renames files"
 
+  # ---------------------------------------------------------------- documents (built in)
+  # Search/read the calling user's own uploaded PDFs; scoped per user in the tool itself.
+  - server: documents
+    tool: "*"
+    risk: read
+    reason: "reads the user's own uploaded documents"
+
   # ---------------------------------------------------------------- postgres
   # Postgres MCP Pro publishes no annotations (=> "destructive" by spec default). It runs in
   # --access-mode=restricted with a role that has default_transaction_read_only and SELECT on

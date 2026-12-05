@@ -68,7 +68,7 @@ export type ApprovalDecision =
 
 export interface ServerStatus {
   name: string;
-  transport: "stdio" | "http";
+  transport: "stdio" | "http" | "builtin";
   state: "disabled" | "unavailable" | "needs_auth" | "connecting" | "connected" | "failed" | "stopped";
   error: string | null;
   protocol_version: string | null;
@@ -76,6 +76,18 @@ export interface ServerStatus {
   description: string;
   auth: "none" | "bearer" | "oauth";
   oauth: OAuthGrantInfo | null;
+}
+
+export interface DocumentInfo {
+  id: string;
+  thread_id: string | null;
+  filename: string;
+  status: "processing" | "ready" | "error";
+  error: string | null;
+  pages: number;
+  chunks: number;
+  size_bytes: number;
+  created_at: string;
 }
 
 export interface TimelinePoint {

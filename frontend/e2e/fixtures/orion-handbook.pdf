@@ -1,0 +1,104 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R 12 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 283 >>
+stream
+BT /F1 11 Tf 14 TL 50 780 Td
+(Orion Labs - Employee Handbook \(2026 edition\)) Tj T*
+() Tj T*
+(Welcome to Orion Labs. This handbook explains how we work,) Tj T*
+(what you can expect from us, and what we expect from you.) Tj T*
+(Questions go to people-ops@orionlabs.example.) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 293 >>
+stream
+BT /F1 11 Tf 14 TL 50 780 Td
+(1. Working hours and remote work) Tj T*
+(Core hours are 11:00 to 16:00 local time. Outside core hours) Tj T*
+(you choose your schedule. Employees may work remotely up to three days per week;) Tj T*
+(Tuesdays and Thursdays are office days for every team.) Tj T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 376 >>
+stream
+BT /F1 11 Tf 14 TL 50 780 Td
+(2. Leave) Tj T*
+(Annual leave is 24 working days per year, plus public holidays.) Tj T*
+(Parental leave is 18 weeks at full pay for every parent, regardless of gender,) Tj T*
+(and can be taken in up to three blocks within the child's first two years.) Tj T*
+(Sick leave does not require a doctor's note for absences of up to three days.) Tj T*
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 385 >>
+stream
+BT /F1 11 Tf 14 TL 50 780 Td
+(3. Travel and expenses) Tj T*
+(Book travel through the Navigator portal. Economy class is the default;) Tj T*
+(flights longer than eight hours may be booked in premium economy.) Tj T*
+(Submit expense claims within 30 days of the trip with itemised receipts.) Tj T*
+(The daily meal allowance is 45 euros in Europe and 60 dollars in North America.) Tj T*
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 281 >>
+stream
+BT /F1 11 Tf 14 TL 50 780 Td
+(4. Security) Tj T*
+(All laptops use full-disk encryption and lock after five minutes.) Tj T*
+(Report a lost device to security@orionlabs.example within two hours.) Tj T*
+(Never share passwords; use the company password manager \(Vaultline\).) Tj T*
+ET
+endstream
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000141 00000 n 
+0000000211 00000 n 
+0000000337 00000 n 
+0000000671 00000 n 
+0000000797 00000 n 
+0000001141 00000 n 
+0000001267 00000 n 
+0000001694 00000 n 
+0000001822 00000 n 
+0000002259 00000 n 
+0000002387 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R >>
+startxref
+2720
+%%EOF

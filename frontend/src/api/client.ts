@@ -1,4 +1,4 @@
-import type { ApprovalDecision, MemoryItem, MetricsOverview, RunEvent, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
+import type { ApprovalDecision, DocumentInfo, MemoryItem, MetricsOverview, RunEvent, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -110,6 +110,17 @@ export const api = {
   servers: () => request<ServerStatus[]>("GET", "/servers"),
   tools: () => request<ToolInfo[]>("GET", "/tools"),
   restartServer: (name: string) => request<ServerStatus>("POST", `/servers/${name}/restart`),
+  documents: (threadId?: string) =>
+    request<DocumentInfo[]>("GET", `/documents${threadId ? `?thread_id=${threadId}` : ""}`),
+  uploadDocument: async (file: File, threadId?: string): Promise<DocumentInfo> => {
+    const form = new FormData();
+    form.append("file", file);
+    if (threadId) form.append("thread_id", threadId);
+    const res = await fetch(BASE + "/documents", { method: "POST", headers: headers(false), body: form });
+    if (!res.ok) throw await errorFrom(res);
+    return (await res.json()) as DocumentInfo;
+  },
+  deleteDocument: (id: string) => request<void>("DELETE", `/documents/${id}`),
   metrics: (days: number, mine: boolean) =>
     request<MetricsOverview>("GET", `/metrics/overview?days=${days}${mine ? "&mine=true" : ""}`),
   memories: () => request<MemoryItem[]>("GET", "/memories"),

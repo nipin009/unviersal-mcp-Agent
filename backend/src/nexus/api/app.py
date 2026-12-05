@@ -13,6 +13,7 @@ from nexus import __version__
 from nexus.agent.runs import RunManager
 from nexus.api import (
     auth_routes,
+    document_routes,
     health,
     memory_routes,
     metrics_routes,
@@ -28,7 +29,7 @@ from nexus.db.runs import PostgresRunStore
 from nexus.mcp.oauth import OAuthManager, PostgresTokenStore
 from nexus.observability.logging import configure_logging, get_logger
 from nexus.observability.tracing import configure_tracing, shutdown_tracing
-from nexus.runtime import Runtime, open_memory_store, open_runtime
+from nexus.runtime import Runtime, open_document_library, open_memory_store, open_runtime
 from nexus.security.auth import ensure_admin
 
 log = get_logger(__name__)
@@ -79,6 +80,9 @@ def create_app(
         await migrate(pool)
         await ensure_admin(pool, settings)
         checkpointer = AsyncPostgresSaver(pool)
+        documents = open_document_library(pool, settings)
+        if documents is not None:
+            await documents.close_stale()
         await checkpointer.setup()
         tokens = PostgresTokenStore(pool, settings.secret_key.get_secret_value())
         app.state.oauth = OAuthManager(tokens, f"{settings.public_url.rstrip('/')}/oauth/callback")
@@ -89,6 +93,7 @@ def create_app(
                 audit=PostgresAuditSink(pool),
                 token_store=tokens,
                 store=await open_memory_store(pool, settings),
+                documents=documents,
             )
         )
         run_store = PostgresRunStore(pool)
@@ -114,6 +119,7 @@ def create_app(
     app.include_router(oauth_routes.router)
     app.include_router(memory_routes.router)
     app.include_router(metrics_routes.router)
+    app.include_router(document_routes.router)
     return app
 
 

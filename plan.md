@@ -325,3 +325,10 @@ START → load_context (memories, user profile, selected tools)
 - Bug found by the e2e test: LangChain keeps callback handlers in sets, so a dataclass handler with `eq` defined crashed real runs. Fixed with `eq=False` plus a regression test.
 - Known gap: CLI `chat`/`eval` runs are not recorded in `runs` or traced.
 - 82 tests in total (69 unit + 13 integration); the e2e test also opens the Activity and Memory panels. Docs: `docs/observability.md`.
+
+**Phase 7b: chat with uploaded PDFs (2026-12-05, mostly done):**
+- Upload a PDF in the chat (paperclip or drag and drop). pypdf extracts the text; it is split into chunks that never cross a page, embedded with nomic-embed-text, and stored in Postgres (migration v4: `documents`, `document_pages`, `document_chunks` with pgvector + full-text). Hybrid search (vector + keyword, RRF). Each user's documents are private; deleting a chat deletes its documents.
+- An in-process `documents` toolset in the hub (`search`, `read_pages`, `list`) shares policy, audit and tracing with MCP tools. The caller identity is passed via a contextvar.
+- Every message in a conversation with documents gets the top 4 passages retrieved automatically. Reason: qwen3:8b often skipped the search tool and wrongly said the document didn't cover something.
+- Live: the 5-page handbook was answered correctly with page citations (e2e test). On the 24-page manual, summary, bike allowance (p. 9) and "not covered" (company cars) were correct. **Open bug:** the pension question got an empty reply even though p. 17 was retrieved first; likely an empty model output after a long read_pages context. Next: retry or nudge on empty final answers, then re-test.
+- Scanned (image-only) PDFs are rejected with a clear message; no OCR yet.

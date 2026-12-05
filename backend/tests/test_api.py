@@ -9,39 +9,17 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-import psycopg
 import pytest
+from conftest import ADMIN
 from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage
 from langgraph.store.memory import InMemoryStore
 from nexus.api.app import create_app
-from nexus.config import Settings, get_settings
+from nexus.config import Settings
 from nexus.runtime import Runtime, open_runtime
-from pydantic import SecretStr
 from test_intelligence import WordEmbeddings
 
 pytestmark = pytest.mark.integration
-
-ADMIN = ("admin@test.local", "correct horse battery staple")
-
-
-@pytest.fixture(scope="session")
-def test_settings() -> Settings:
-    base = get_settings()
-    admin_dsn = base.database_url
-    test_dsn = admin_dsn.rsplit("/", 1)[0] + "/nexus_test"
-    with psycopg.connect(admin_dsn, autocommit=True) as conn:
-        conn.execute("DROP DATABASE IF EXISTS nexus_test WITH (FORCE)")
-        conn.execute("CREATE DATABASE nexus_test")
-    return base.model_copy(
-        update={
-            "database_url": test_dsn,
-            "admin_email": ADMIN[0],
-            "admin_password": SecretStr(ADMIN[1]),
-            "memory_enabled": False,  # the test factory supplies an in-memory store
-            "jwt_secret": SecretStr("x" * 48),
-        }
-    )
 
 
 def factory_for(model: ScriptedModel, hub: FakeHub) -> Callable[..., Any]:
