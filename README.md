@@ -354,4 +354,5 @@ config/               MCP servers and tool policy
 infra/                Docker images, nginx, Postgres init, SearXNG
 docs/                 account setup, observability
 plan.md               design, decisions and progress log
+CLAUDE.md             notes for AI coding assistants: commands, architecture, rules
 ```
