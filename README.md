@@ -24,7 +24,58 @@ by default (Ollama), so your data stays on your machine.
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
   viewer), and an end-to-end evaluation suite.
 
+## Contents
+
+- [How it works](#how-it-works)
+- [Quick start (development)](#quick-start-development)
+- [Run everything in Docker](#run-everything-in-docker)
+- [Integrations](#integrations)
+- [Uploads and pictures](#uploads-and-pictures)
+- [Choosing the model](#choosing-the-model)
+- [Performance](#performance)
+- [Configuration](#configuration)
+- [Commands](#commands)
+- [Security model](#security-model)
+- [Observability and testing](#observability-and-testing)
+- [Troubleshooting](#troubleshooting)
+- [Layout](#layout)
+
+## How it works
+
+```
+ Browser (React)                 API (FastAPI)                         MCP servers
+ ───────────────     SSE      ─────────────────────────────────      ─────────────────────
+ chat, approvals  ◀────────▶  run manager ─▶ agent (LangGraph)  ◀──▶  nexus-core, research,
+ uploads, activity            │   prepare: memories, file passages    analysis, filesystem,
+                              │   agent:   pick tools, call model     git, web search,
+                              │   tools:   policy check, approval     browser, postgres,
+                              │            card, call, audit          Context7, Notion,
+                              │   after the reply: summary, read-ahead GitHub, Google
+                              ▼
+                         Postgres + pgvector: users, conversations (checkpoints), memories,
+                         documents and passages, audit log, encrypted OAuth tokens
+```
+
+1. **Prepare.** Your message is matched against your long-term memories and the files
+   attached to the conversation; the best passages go into the prompt, after your message.
+2. **Pick tools.** Of all connected tools (over 250 with every account connected), a hybrid
+   keyword + embedding search picks the few relevant ones. The model can ask for more with
+   `find_tools`.
+3. **Call the model**, which answers or asks for tool calls.
+4. **Check each tool call** against the policy: reads run at once; writes, deletions and
+   anything that sends a message stop at an approval card in the chat; denied tools are never
+   offered. Every call is audited, then the model sees the result and continues (up to 15
+   steps).
+5. **After the reply**, long conversations are summarized and the local model reads the
+   conversation ahead of your next message; facts worth remembering are saved once the chat
+   goes quiet.
+
 ## Quick start (development)
+
+Requirements: Python 3.12 (installed by uv), Docker Desktop, [uv](https://docs.astral.sh/uv/),
+Node 22+, and [Ollama](https://ollama.com) 0.40 or later. A Mac with Apple Silicon and 16 GB of
+memory runs the chat model; 24 GB or more leaves room for the vision model as well.
+Pull these models:
 
 Requirements: Docker Desktop, [uv](https://docs.astral.sh/uv/), Node 22+, and
 [Ollama](https://ollama.com) with these models:
@@ -138,7 +189,7 @@ start with the model you picked last.
 |---|---|---|
 | Cost | free | paid per use (about $0.002 per message here) |
 | Privacy | everything stays on your machine | messages, tool results, email/Drive content and PDF passages go to Google |
-| Speed | 10-40 s per reply on a laptop | a few seconds |
+| Speed | 2-15 s per reply on a recent laptop (M5, 24 GB); longer for multi-step tasks | a few seconds |
 | Works offline | yes | no |
 
 To enable Gemini, put an API key from [Google AI Studio](https://aistudio.google.com/apikey)
@@ -207,6 +258,50 @@ What you can do:
   took more steps per task (evals: 19/20 in 477 s against qwen3:8b's 20/20 in 453 s).
 - A hosted model (Anthropic, OpenAI, …) answers in a few seconds regardless of your machine.
 
+## Configuration
+
+Everything is set in `.env` (see [`.env.example`](.env.example), which explains each line).
+Settings are named `NEXUS_` + the setting; the ones you are most likely to change:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `NEXUS_LLM_PROVIDER`, `NEXUS_LLM_MODEL` | `ollama`, `qwen3:8b` | the default chat model |
+| `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, Gemini Flash-Lite | models offered in the chat header |
+| `NEXUS_VISION_MODEL` | `ollama:qwen3-vl:8b-instruct` | describes pictures; empty turns it off |
+| `NEXUS_OCR_ENABLED` | `true` | text recognition in pictures and scanned PDFs |
+| `NEXUS_CONTEXT_BUDGET_TOKENS` | `6000` | conversation sent per call; older turns are summarized |
+| `NEXUS_OLLAMA_KEEP_ALIVE_S` | `3600` | how long Ollama keeps the chat model loaded |
+| `NEXUS_OLLAMA_NUM_PREDICT` | `4096` | most tokens one reply may generate |
+| `NEXUS_AGENT_TIMEZONE` | `UTC` | the clock and calendar time zone of the agent |
+| `NEXUS_AGENT_MAX_STEPS` | `15` | model calls per message |
+| `NEXUS_MEMORY_ENABLED` | `true` | long-term memory |
+| `NEXUS_DOCUMENTS_MAX_MB` | `25` | largest upload |
+| `NEXUS_AGENT_PLANNER`, `NEXUS_AGENT_REFLECT` | `off`, `false` | planning and self-check steps |
+| `NEXUS_OTEL_ENDPOINT` | — | send traces to Phoenix or another OpenTelemetry collector |
+
+Secrets (`NEXUS_SECRET_KEY`, `NEXUS_JWT_SECRET`, the admin password, API keys and tokens) live
+only in `.env`, which git ignores. MCP servers are added or changed in
+[`config/mcp_servers.yaml`](config/mcp_servers.yaml), tool risk rules in
+[`config/policy.yaml`](config/policy.yaml).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make sync` | install Python and frontend dependencies |
+| `make up` / `make down` | start / stop Postgres and SearXNG |
+| `make seed` | re-apply database roles and the demo store to a running stack |
+| `make serve` | API on http://localhost:8000, reloading on code changes |
+| `make web` | UI dev server on http://localhost:5173 |
+| `make prod` / `make prod-down` | the whole app in Docker on http://localhost:8080 |
+| `make logs` | follow the Docker services' logs |
+| `make phoenix` | optional trace viewer on http://localhost:6006 |
+| `make check` | lint, type check and unit tests |
+| `make test-int` | integration tests (needs `make up`) |
+| `make e2e` | browser end-to-end tests against the real stack |
+| `make fmt` | format and auto-fix the Python code |
+| `uv run nexus eval` | the evaluation suite (`--model`, `--only`, `--repeat`, `--json`) |
+
 ## Security model
 
 - Sign-in with JWT; failed sign-ins are throttled per account and per client address.
@@ -230,6 +325,24 @@ What you can do:
   note, time zones, browser, PDF, a receipt picture (OCR), counting shapes in a picture (vision
   model), web search, library docs, interest calculation, currency, weather, Wikipedia, paper
   lookup, YouTube, a CSV file, Python, git history) and checks each against ground truth.
+
+## Troubleshooting
+
+- **"Ollama isn't reachable" or "model not found".** Start the Ollama app and pull the models
+  listed in the quick start. In Docker, Ollama must run on the host.
+- **Pictures get only their text, no description.** The vision model isn't pulled
+  (`ollama pull qwen3-vl:8b-instruct`); the upload's tooltip says so.
+- **Replies are slow or erratic.** Check for swapping (`sysctl vm.swapusage`) and see
+  [Performance](#performance). The Activity dashboard shows where the time went.
+- **Gmail, Calendar or Drive return nothing about other people.** Google asks for your
+  permission first: answer the card in the chat (Allow once / Always allow).
+- **A Notion or Google server shows "needs sign-in".** Click **Connect** in the Servers panel;
+  see [docs/connect-accounts.md](docs/connect-accounts.md).
+- **Paper search is slow.** arXiv often refuses automated queries; Nexus then uses OpenAlex
+  for 5 minutes, without anything to do on your side.
+- **`make prod` refuses to start.** Production mode checks its settings at startup and names
+  the unsafe one (short admin password, wildcard CORS, a non-HTTPS public URL, content capture
+  in traces).
 
 ## Layout
 
