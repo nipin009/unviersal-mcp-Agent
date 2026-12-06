@@ -3,7 +3,9 @@
 With many MCP servers connected, sending every tool definition on every call wastes context
 (Playwright alone is ~5k tokens) and confuses smaller models. The selector ranks tools by
 semantic similarity to the request (embeddings, cached per tool) with a keyword fallback when
-no embedding model is reachable, and always keeps:
+no embedding model is reachable. Of the top_k best, only clearly relevant ones are shown (see
+`relevant`): weak matches that merely fill the slots make the prompt longer and pull small
+models off course. It always keeps:
   * pinned tools (cheap, broadly useful, e.g. the clock),
   * tools already used in the current turn (so a multi-step plan keeps its tools),
   * tools the model discovered via the `find_tools` meta-tool.
@@ -88,6 +90,13 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+@dataclass(frozen=True)
+class Ranked:
+    spec: ToolSpec
+    keyword: float
+    semantic: float | None  # None when no embedding model is reachable
+
+
 @dataclass
 class ToolSelector:
     embeddings: Embeddings | None
@@ -95,6 +104,11 @@ class ToolSelector:
     threshold: int = 20  # bind everything when the catalogue is this small
     pinned: list[str] = field(default_factory=list)
     sticky_add: int = 5  # best matches a kept tool set must contain (see select)
+    # A ranked tool is shown when its meaning is close to the best match's, or it shares the
+    # request's words almost as well as the best keyword match; the first min_tools always are.
+    semantic_margin: float = 0.06
+    keyword_share: float = 0.5
+    min_tools: int = 3
     _cache: dict[str, list[float]] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _embeddings_ok: bool = True
@@ -122,7 +136,7 @@ class ToolSelector:
         if not self.active(specs):
             return list(specs)
         keep = (keep or set()) | set(self.pinned)
-        ranked = await self.rank(specs, query, context)
+        ranked = self.relevant(await self.rank_scored(specs, query, context))
         by_name = {s.qualified_name: s for s in specs}
 
         def with_core(names: set[str]) -> set[str]:
@@ -144,6 +158,11 @@ class ToolSelector:
     ) -> list[ToolSpec]:
         """Hybrid ranking: reciprocal-rank fusion of semantic and keyword rankings (each
         catches cases the other misses); keyword-only when embeddings are unavailable."""
+        return [r.spec for r in await self.rank_scored(specs, query, context)]
+
+    async def rank_scored(
+        self, specs: Sequence[ToolSpec], query: str, context: dict[str, str] | None = None
+    ) -> list[Ranked]:
         texts = [tool_text(s, (context or {}).get(s.server, "")) for s in specs]
         keyword = self._keyword_scores(texts, specs, query)
         semantic = await self._semantic_scores(texts, query)
@@ -155,7 +174,27 @@ class ToolSelector:
             for rank, i in enumerate(order):
                 fused[i] += 1.0 / (RRF_K + rank)
         order = sorted(range(len(specs)), key=lambda i: fused[i], reverse=True)
-        return [specs[i] for i in order]
+        return [
+            Ranked(specs[i], keyword[i], semantic[i] if semantic is not None else None)
+            for i in order
+        ]
+
+    def relevant(self, ranked: Sequence[Ranked]) -> list[ToolSpec]:
+        """The top_k best, minus weak matches. Without embeddings there is no reliable measure
+        of "weak", so the top_k are kept as they are."""
+        best = ranked[: self.top_k]
+        sems = [r.semantic for r in ranked if r.semantic is not None]
+        if not sems:
+            return [r.spec for r in best]
+        top_sem = max(sems)
+        top_kw = max(r.keyword for r in ranked)
+        return [
+            r.spec
+            for i, r in enumerate(best)
+            if i < self.min_tools
+            or (r.semantic is not None and r.semantic >= top_sem - self.semantic_margin)
+            or (top_kw > 0 and r.keyword >= self.keyword_share * top_kw)
+        ]
 
     # ------------------------------------------------------------------ scoring
     async def _semantic_scores(self, texts: Sequence[str], query: str) -> list[float] | None:

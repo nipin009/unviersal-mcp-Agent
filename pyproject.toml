@@ -40,6 +40,9 @@ ignore = [
 "backend/src/nexus/mcp/oauth.py" = ["S105", "S106"]
 # SQL is composed from module constants only; every value is a bound parameter.
 "backend/src/nexus/documents/library.py" = ["S608"]
+# Only a file path is interpolated, quoted with '' escaping; the user's own SQL is the input of
+# that tool by design, and DuckDB is locked to read-only access inside the workspace.
+"mcp_servers/nexus_core/src/nexus_core/datafiles.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.12"

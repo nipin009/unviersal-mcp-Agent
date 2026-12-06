@@ -1,5 +1,6 @@
 # Nexus API + agent + MCP clients. Stdio MCP servers run inside this container, so it carries
-# Python (uv), Node (npx servers) and Chromium (Playwright). Ollama stays on the host.
+# Python (uv), Node (npx servers), Chromium (Playwright) and git (git server). Ollama stays on
+# the host.
 FROM python:3.12-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -8,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     UV_COMPILE_BYTECODE=1 \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates gnupg git \
  && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/*
@@ -43,7 +44,12 @@ RUN npm cache add @modelcontextprotocol/server-filesystem@2.4.1 mcp-searxng@2.12
         @playwright/mcp@0.0.86 \
  && npx -y playwright@1.66.0-alpha-2026-11-18 install chromium
 RUN cd /app && uv tool run --quiet --python=3.12 \
-        --overrides=infra/mcp/postgres-mcp-overrides.txt postgres-mcp==0.3.0 --help >/dev/null
+        --overrides=infra/mcp/postgres-mcp-overrides.txt postgres-mcp==0.3.0 --help >/dev/null \
+ && uv tool run --quiet mcp-server-git==2026.12.5 --help >/dev/null
+# DuckDB's Excel reader (the analysis server cannot download extensions at run time), and git
+# access to repositories mounted with another owner (docker-compose mounts one read-only).
+RUN python -c "import duckdb; duckdb.connect().execute('INSTALL excel')" \
+ && git config --global --add safe.directory '*'
 
 USER root
 RUN mkdir -p /app/data /app/workspace && chown -R nexus:nexus /app/data /app/workspace

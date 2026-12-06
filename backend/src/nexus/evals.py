@@ -11,9 +11,13 @@ database at run time, so the evals stay correct if the seed changes.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import random
 import re
 import shutil
+import subprocess
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -21,13 +25,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from nexus.config import Settings
+from nexus.config import REPO_ROOT, Settings
 from nexus.db.pool import create_pool
 from nexus.documents.library import DocumentLibrary
 from nexus.runtime import Runtime, open_document_library, open_runtime
@@ -51,6 +56,10 @@ class Truth:
     db: dict[str, Any]
     workspace: Path
 
+    def settings_git_repo(self) -> Path:
+        """The repository the git MCP server is pointed at (mcp_servers.yaml default)."""
+        return Path(os.environ.get("NEXUS_GIT_REPOSITORY") or REPO_ROOT)
+
 
 @dataclass
 class Task:
@@ -58,6 +67,7 @@ class Task:
     request: str
     check: Check
     tags: list[str] = field(default_factory=list)
+    setup: Callable[[Truth], None] | None = None  # runs after side effects are reset
 
 
 def _num(text: str) -> str:
@@ -135,6 +145,120 @@ async def _check_browser(o: Outcome, t: Truth) -> list[str]:
     return errs
 
 
+def _used(o: Outcome, *names: str) -> list[str]:
+    return [] if any(t in names for t in o.tools) else [f"used none of {', '.join(names)}"]
+
+
+def _numbers(text: str) -> list[float]:
+    return [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", _num(text))]
+
+
+def _near(answer: str, value: float, rel: float) -> bool:
+    return any(abs(n - value) <= abs(value) * rel for n in _numbers(answer))
+
+
+async def _check_interest(o: Outcome, t: Truth) -> list[str]:
+    errs = _used(o, "nexus-core__calculate", "analysis__run_python")
+    return errs + _has(o.answer, "3935.6")  # 2500 * (1 + 0.065/12) ** 84 = 3935.598...
+
+
+async def _check_currency(o: Outcome, t: Truth) -> list[str]:
+    async with httpx.AsyncClient(timeout=20) as client:
+        data = (
+            await client.get(
+                "https://api.frankfurter.dev/v1/latest", params={"base": "USD", "symbols": "EUR"}
+            )
+        ).json()
+    euros = 250 * float(data["rates"]["EUR"])
+    errs = _used(o, "nexus-core__convert_currency")
+    return errs + ([] if _near(o.answer, euros, 0.005) else [f"answer lacks ~{euros:.2f} EUR"])
+
+
+async def _check_weather(o: Outcome, t: Truth) -> list[str]:
+    errs = _used(o, "nexus-core__weather")
+    async with httpx.AsyncClient(timeout=20) as client:
+        data = (
+            await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": 35.6895,
+                    "longitude": 139.69171,
+                    "timezone": "auto",
+                    "daily": "temperature_2m_max",
+                    "forecast_days": 2,
+                },
+            )
+        ).json()
+    high = float(data["daily"]["temperature_2m_max"][1])
+    return errs + (
+        []
+        if _near(o.answer, high, 0.1) or str(round(high)) in o.answer
+        else [f"answer lacks tomorrow's high of about {high} C"]
+    )
+
+
+async def _check_wikipedia(o: Outcome, t: Truth) -> list[str]:
+    return _used(o, "research__wikipedia_search", "research__wikipedia_article") + _has(
+        o.answer, "330"
+    )
+
+
+async def _check_paper(o: Outcome, t: Truth) -> list[str]:
+    return _used(o, "research__paper_search") + _has(o.answer, "1706.03762")
+
+
+async def _check_youtube(o: Outcome, t: Truth) -> list[str]:
+    return _used(o, "research__youtube_transcript") + _has(o.answer, "give you up")
+
+
+SALES_REGIONS = ["north", "south", "east", "west", "central"]
+
+
+def _write_sales(t: Truth) -> None:
+    rng = random.Random(7)  # noqa: S311 - test data, not security
+    rows = [
+        (
+            i + 1,
+            rng.choice(SALES_REGIONS),
+            rng.choice(["laptop", "phone", "tablet"]),
+            round(rng.uniform(50, 2000), 2),
+        )
+        for i in range(240)
+    ]
+    path = t.workspace / "eval" / "sales.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "order_id,region,product,amount\n" + "".join(f"{a},{b},{c},{d}\n" for a, b, c, d in rows)
+    )
+    totals: dict[str, float] = {}
+    for _, region, _, amount in rows:
+        totals[region] = totals.get(region, 0.0) + amount
+    t.db["sales_top"] = max(totals.items(), key=lambda kv: kv[1])
+
+
+async def _check_sales(o: Outcome, t: Truth) -> list[str]:
+    region, total = t.db["sales_top"]
+    errs = _used(o, "analysis__query_data_files", "analysis__run_python")
+    errs += _has(o.answer, region)
+    return errs + ([] if _near(o.answer, total, 0.0001) else [f"answer lacks total {total:.2f}"])
+
+
+async def _check_primes(o: Outcome, t: Truth) -> list[str]:
+    return _used(o, "analysis__run_python") + _has(o.answer, "454396537")
+
+
+async def _check_git(o: Outcome, t: Truth) -> list[str]:
+    done = await asyncio.to_thread(
+        subprocess.run,
+        ["git", "-C", str(t.settings_git_repo()), "log", "-1", "--format=%s"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    subject = done.stdout.strip()
+    return _used(o, "git__git_log", "git__git_show") + _has(o.answer, subject[:40])
+
+
 TASKS = [
     Task(
         "sql_revenue",
@@ -197,6 +321,64 @@ TASKS = [
         "Use the browser to open https://example.com and tell me the URL its only link points to.",
         _check_browser,
         ["playwright"],
+    ),
+    Task(
+        "calc_interest",
+        "If I invest 2500 dollars at 6.5% annual interest compounded monthly, how much will I "
+        "have after 7 years? Give the amount to the cent.",
+        _check_interest,
+        ["nexus-core", "analysis"],
+    ),
+    Task(
+        "currency",
+        "How much is 250 US dollars in euros at today's exchange rate?",
+        _check_currency,
+        ["nexus-core", "network"],
+    ),
+    Task(
+        "weather",
+        "What is tomorrow's weather forecast for Tokyo? Include the high temperature.",
+        _check_weather,
+        ["nexus-core", "network"],
+    ),
+    Task(
+        "wikipedia",
+        "According to Wikipedia, how tall is the Eiffel Tower in metres?",
+        _check_wikipedia,
+        ["research", "network"],
+    ),
+    Task(
+        "paper_lookup",
+        "Find the research paper 'Attention Is All You Need' and give me its arXiv ID.",
+        _check_paper,
+        ["research", "network"],
+    ),
+    Task(
+        "youtube",
+        "According to the transcript of https://www.youtube.com/watch?v=dQw4w9WgXcQ, what is "
+        "the singer never gonna do? List the first three things.",
+        _check_youtube,
+        ["research", "network"],
+    ),
+    Task(
+        "data_file",
+        "The file eval/sales.csv in my workspace has sales records. Which region had the "
+        "highest total sales amount, and what was that total?",
+        _check_sales,
+        ["analysis"],
+        setup=_write_sales,
+    ),
+    Task(
+        "python_primes",
+        "Use Python to calculate the sum of all prime numbers below 100000.",
+        _check_primes,
+        ["analysis"],
+    ),
+    Task(
+        "git_log",
+        "In the local git repository, what is the subject line of the most recent commit?",
+        _check_git,
+        ["git"],
     ),
 ]
 
@@ -290,6 +472,8 @@ async def run_evals(
         for task in tasks:
             for i in range(repeat):
                 _reset_side_effects(settings)
+                if task.setup is not None:
+                    task.setup(truth)
                 try:
                     outcome = await run_task(rt, task)
                     failures = await task.check(outcome, truth)

@@ -1,18 +1,25 @@
 [project]
 name = "nexus-core"
 version = "0.1.0"
-description = "nexus-core: custom MCP server (notes, fetch, time, documents, tasks)"
+description = "Nexus' own MCP servers: nexus-core (notes, tasks, time, fetch, calculator, conversions, weather), research (Wikipedia, arXiv, YouTube) and analysis (Python sandbox, SQL over data files)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "defusedxml>=0.7.1",
+    "duckdb>=2.0.1",
     "httpx>=0.29.0",
     "markdownify>=1.2.4",
     "mcp>=2.3.0",
+    "pint>=0.26.2",
     "psycopg[binary]>=3.3.9",
+    "pydantic-monty>=1.7.0",
+    "youtube-transcript-api>=1.2.6",
 ]
 
 [project.scripts]
 nexus-core = "nexus_core.server:main"
+nexus-research = "nexus_core.research_server:main"
+nexus-analysis = "nexus_core.analysis_server:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -20,3 +27,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nexus_core"]
+
+[dependency-groups]
+dev = [
+    "respx>=0.23.1",
+]

@@ -49,6 +49,20 @@ class BrokenEmbeddings(TopicEmbeddings):
         raise ConnectionError("ollama down")
 
 
+async def test_weak_matches_do_not_fill_the_slots() -> None:
+    """With top_k=10, a SQL request still sees only the SQL tools: the rest score far below
+    the best match on meaning and share no words with the request."""
+    sel = ToolSelector(TopicEmbeddings(), top_k=10, threshold=5, min_tools=1)
+    chosen = [s.qualified_name for s in await sel.select(CATALOGUE, "run a sql query")]
+    assert chosen == ["postgres__execute_sql"]
+    # a request that names two topics keeps both
+    both = {s.server for s in await sel.select(CATALOGUE, "sql query, then browser snapshot")}
+    assert both == {"postgres", "playwright"}
+    # without embeddings there is no measure of "weak": the top_k are kept
+    keyword_only = ToolSelector(None, top_k=10, threshold=5)
+    assert len(await keyword_only.select(CATALOGUE, "run a sql query")) == 10
+
+
 async def test_small_catalogue_binds_everything() -> None:
     sel = ToolSelector(TopicEmbeddings(), top_k=2, threshold=50)
     assert len(await sel.select(CATALOGUE, "sql")) == len(CATALOGUE)

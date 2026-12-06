@@ -14,24 +14,22 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from nexus_core import __version__, timeutils
+from nexus_core import __version__, calc, timeutils, weather
+from nexus_core.common import DESTRUCTIVE, READ, READ_WEB, WRITE, SourceError, run
 from nexus_core.fetch import FetchError, fetch_markdown
 from nexus_core.store import Store
 
 DEFAULT_TZ = os.environ.get("NEXUS_CORE_TIMEZONE", "UTC")
 
-READ = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
-READ_WEB = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=True)
-WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
-DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
-
 mcp = MCPServer(
     name="nexus-core",
     version=__version__,
     instructions=(
-        "Personal notes & tasks, timezone math, meeting-slot finding and web page reading. "
+        "Personal notes & tasks, timezone math, meeting-slot finding, web page reading, exact "
+        "arithmetic, unit and currency conversion, and weather. "
         "Use find_common_slots after collecting busy times from calendars. "
-        "Use fetch_url to read a page found via web search."
+        "Use fetch_url to read a page found via web search. "
+        "Never do arithmetic in your head: use calculate, convert_units or convert_currency."
     ),
 )
 store = Store()
@@ -128,6 +126,76 @@ async def fetch_url(
     try:
         return await fetch_markdown(url, max_chars=max_chars, start=start)
     except FetchError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- numbers
+@mcp.tool(annotations=READ)
+def calculate(
+    expression: Annotated[
+        str,
+        Field(
+            description="One arithmetic expression, e.g. '2500 * (1 + 0.065/12) ** (12*7)' or "
+            "'sqrt(2) * 15 / 100'. No thousands separators."
+        ),
+    ],
+) -> dict[str, Any]:
+    """Evaluate an arithmetic expression exactly: + - * / // % ** (or ^), parentheses, and
+    math functions (sqrt, log, exp, sin, round, min, max, factorial, ...) and constants (pi,
+    e). Use it for every calculation, including percentages and interest. For several steps
+    or loops, use run_python instead."""
+    try:
+        return calc.calculate(expression)
+    except calc.CalcError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(annotations=READ)
+def convert_units(
+    value: float,
+    from_unit: Annotated[str, Field(description="e.g. 'mile', 'kg', 'degF', 'km/h', 'cup'")],
+    to_unit: Annotated[str, Field(description="e.g. 'km', 'pound', 'degC', 'mph', 'ml'")],
+) -> dict[str, Any]:
+    """Convert a quantity between units of length, mass, volume, temperature, speed, area,
+    time, energy, pressure, data size and more."""
+    try:
+        return calc.convert_units(value, from_unit, to_unit)
+    except calc.CalcError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(annotations=READ_WEB)
+async def convert_currency(
+    amount: float,
+    from_currency: Annotated[str, Field(description="3-letter code, e.g. USD")],
+    to_currency: Annotated[str, Field(description="3-letter code, e.g. INR")],
+    date: Annotated[
+        str | None, Field(description="YYYY-MM-DD for a past rate; omit for the latest")
+    ] = None,
+) -> dict[str, Any]:
+    """Convert money between currencies at the European Central Bank's daily reference rate
+    (about 30 major currencies). Returns the rate, the converted amount and the rate's date."""
+    try:
+        return await calc.convert_currency(amount, from_currency, to_currency, date)
+    except (calc.CalcError, SourceError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- weather
+@mcp.tool(name="weather", annotations=READ_WEB)
+async def weather_tool(
+    location: Annotated[str, Field(description="City, optionally with country: 'Pune, India'")],
+    days: Annotated[
+        int, Field(ge=1, le=16, description="Days of forecast from today (at least 3 are given)")
+    ] = 3,
+    units: Literal["metric", "imperial"] = "metric",
+) -> dict[str, Any]:
+    """Current weather and the daily forecast (conditions, min/max temperature, rain chance,
+    wind, sunrise/sunset) for a place. Each day is labelled: "today", "tomorrow", then the
+    weekday; dates are in the place's own time zone."""
+    try:
+        return await weather.forecast(location, days, units)
+    except SourceError as exc:
         raise ToolError(str(exc)) from exc
 
 
@@ -255,15 +323,7 @@ def daily_briefing() -> str:
 
 
 def main() -> None:
-    transport = os.environ.get("NEXUS_CORE_TRANSPORT", "stdio")
-    if transport == "stdio":
-        mcp.run("stdio")
-    else:
-        mcp.run(
-            "streamable-http",
-            host=os.environ.get("NEXUS_CORE_HOST", "127.0.0.1"),
-            port=int(os.environ.get("NEXUS_CORE_PORT", "8765")),
-        )
+    run(mcp, port=8765)
 
 
 if __name__ == "__main__":

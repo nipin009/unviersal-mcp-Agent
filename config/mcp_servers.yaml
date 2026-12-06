@@ -7,7 +7,9 @@
 
 servers:
   nexus-core:
-    description: Notes, tasks, timezone math, meeting-slot finding, web page reading.
+    description: >-
+      Notes, tasks, timezone math, meeting-slot finding, web page reading, exact arithmetic
+      (calculate), unit and currency conversion, and weather forecasts.
     transport: stdio
     command: python
     args: ["-m", "nexus_core.server"]
@@ -23,6 +25,51 @@ servers:
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"]
     core_tools: [read_text_file, write_file, create_directory, list_directory]
+
+  # Our own servers (mcp_servers/nexus_core); free, no keys.
+  research:
+    description: >-
+      Reference sources: Wikipedia articles (any language), research papers (arXiv, with
+      OpenAlex as fallback) and YouTube video transcripts. Prefer these to general web search
+      for encyclopedic facts, papers and videos; cite the URL.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.research_server"]
+    env:
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}   # optional: larger OpenAlex daily budget
+
+  analysis:
+    description: >-
+      Exact computation and data analysis, read-only: run_python runs Python (standard library
+      only) in a secure sandbox; describe_data_file and query_data_files run SQL (DuckDB) over
+      CSV, Excel, Parquet and JSON files in the workspace
+      ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace} .
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.analysis_server"]
+    env:
+      NEXUS_ANALYSIS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
+    call_timeout_s: 60
+    core_tools: [run_python, describe_data_file, query_data_files]
+
+  git:
+    description: >-
+      Git version control of the local code repository ${NEXUS_GIT_REPOSITORY:-${REPO_ROOT}}
+      (pass it as repo_path): commit history, diffs, staged and unstaged changes, branches,
+      and committing.
+    transport: stdio
+    command: uv
+    args:
+      - tool
+      - run
+      - --quiet
+      - mcp-server-git==2026.12.5
+      - --repository
+      - ${NEXUS_GIT_REPOSITORY:-${REPO_ROOT}}
+    connect_timeout_s: 120   # first run downloads the package
+    # Branch switching, merging and resetting are left out of a personal assistant; remove
+    # names here to enable them (resetting always asks for approval).
+    exclude_tools: [git_checkout, git_create_branch, git_merge, git_reset]
 
   # --------------------------------------------------------------- free / no key
   web-search:
@@ -68,7 +115,9 @@ servers:
       demo.products(id, sku, name, category, unit_price),
       demo.orders(id, customer_id, ordered_at, status in paid|shipped|delivered|refunded),
       demo.order_items(order_id, product_id, quantity, unit_price).
-      Revenue = sum(order_items.quantity * order_items.unit_price).
+      Revenue = sum(order_items.quantity * order_items.unit_price); a product's category is
+      demo.products.category (join order_items to products to group by it).
+      execute_sql returns only the LAST statement's result: send one statement per call.
       For other schemas, inspect tables with list_objects / get_object_details first.
     transport: stdio
     command: uv

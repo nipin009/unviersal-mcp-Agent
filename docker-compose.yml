@@ -54,10 +54,14 @@ services:
       NEXUS_APP_URL: ${NEXUS_PUBLIC_URL_PROD:-http://localhost:8080}
       NEXUS_CORS_ORIGINS: '["${NEXUS_PUBLIC_URL_PROD:-http://localhost:8080}"]'
       NEXUS_OTEL_ENDPOINT: ${NEXUS_OTEL_ENDPOINT_DOCKER:-}
+      NEXUS_GIT_REPOSITORY: /repos/main
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - appdata:/app/data
       - ./workspace:/app/workspace     # the filesystem tool's sandbox, shared with the host
+      # The git server's repository (this one by default), read-only: history and diffs work,
+      # committing does not. Point NEXUS_GIT_REPOSITORY_HOST at another repository to change it.
+      - ${NEXUS_GIT_REPOSITORY_HOST:-.}:/repos/main:ro
     depends_on:
       postgres: { condition: service_healthy }
       searxng: { condition: service_healthy }
