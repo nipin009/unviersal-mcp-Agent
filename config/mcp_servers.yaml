@@ -150,13 +150,23 @@ servers:
   # --------------------------------------------------------------- needs a free token
   github:
     description: >-
-      GitHub (official remote server): repositories, code, issues, pull requests, users.
+      GitHub (official remote server) as the connected user: their repositories, code,
+      issues, pull requests. For "my" repositories call get_me first: its login is the owner;
+      then search_repositories with query "user:<login>". Pass owner and repo separately
+      (repo is only the name, e.g. owner "octocat", repo "hello-world").
     transport: http
     url: https://api.githubcopilot.com/mcp/
     headers:
       Authorization: Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}
       X-MCP-Toolsets: ${GITHUB_TOOLSETS:-context,repos,issues,pull_requests,users}
       X-MCP-Readonly: ${GITHUB_READONLY:-false}
+    core_tools: [get_me, search_repositories]
+    identity:   # tell the model the user's login, so "my repos" needs no guessing
+      tool: get_me
+      field: login
+      note: >-
+        The connected user's GitHub login is {value}: it is the owner of "my" repositories
+        (search them with query "user:{value}").
 
   # ---------------------------------------------------------------- OAuth servers
   # Connect them from the UI (Servers panel → Connect). Tokens are stored encrypted in
@@ -164,11 +174,22 @@ servers:
 
   notion:
     description: >-
-      Notion workspace of the connected user (official hosted server): search pages and
-      databases, read pages, create and update pages, comments.
+      Notion workspace of the connected user (official hosted server): the user's Notion pages,
+      notes, docs and databases. Find pages with notion-search (1-3 distinctive words) or
+      notion-list-recent-pages, then read one with notion-fetch, passing the id or URL from
+      those results (never a page title). Create
+      pages with notion-create-pages; edit with notion-update-page; comments.
     transport: http
     url: https://mcp.notion.com/mcp
     auth: oauth          # dynamic client registration: no setup needed
+    # Left out: features that need Notion Business/AI or a calendar connected in Notion, and
+    # Notion-app housekeeping (remove a pattern to enable it).
+    exclude_tools: ["notion-calendar-*", "*session*", "notion-search-agents", "*skill*",
+                    "*meeting*", "*suggested-edit", "notion-memory-search",
+                    "notion-complete-mcp-setup", "notion-get-setup-guide",
+                    "notion-get-tool-access", "*sidebar-tabs", "notion-update-page-favorites",
+                    "notion-create-file-upload"]
+    core_tools: [notion-search, notion-fetch]
 
   # Google Workspace official MCP servers share one OAuth client (Google Cloud console →
   # APIs & Services → Credentials → "Web application", redirect URI
@@ -176,11 +197,16 @@ servers:
   # least scopes its common tasks need; widen `scopes` if you need more.
   gmail:
     description: >-
-      Gmail of the connected Google account (official Google server): search threads, read
-      messages, labels, drafts; send/reply/forward are always confirmed first.
+      Gmail of the connected Google account (official Google server): the user's email, mail
+      and inbox. Search and read emails (threads, messages, senders, subjects/titles, dates),
+      labels, drafts; send/reply/forward are always confirmed first. For "latest emails" use
+      search_threads.
     transport: http
     url: https://gmailmcp.googleapis.com/mcp/v1
     auth: oauth
+    elicitation: true   # Google asks you to confirm some calls (approval card)
+    core_tools: [search_threads, get_thread]
+    exclude_tools: [apply_sensitive_thread_label, apply_sensitive_message_label]  # denied anyway
     oauth: &google
       client_id: ${GOOGLE_OAUTH_CLIENT_ID}
       client_secret: ${GOOGLE_OAUTH_CLIENT_SECRET}
@@ -190,11 +216,16 @@ servers:
 
   calendar:
     description: >-
-      Google Calendar of the connected account (official Google server): list/search events,
-      suggest free times, create/update events (invitations go to attendees).
+      Google Calendar of the connected account (official Google server): the user's schedule,
+      meetings and events. list_events lists a time range (times without offset or Z, e.g.
+      2026-12-08T00:00:00, plus timeZone); if it fails with "restricted by DLP or grounding
+      policies", use search_events with a short query instead (Google then asks the user to
+      confirm). Also suggest free times, create/update events (invitations go to attendees).
     transport: http
     url: https://calendarmcp.googleapis.com/mcp/v1
     auth: oauth
+    elicitation: true   # Google asks you to confirm some calls (approval card)
+    core_tools: [list_events, search_events]
     oauth:
       <<: *google
       scopes: [https://www.googleapis.com/auth/calendar.events,
@@ -208,6 +239,8 @@ servers:
     transport: http
     url: https://drivemcp.googleapis.com/mcp/v1
     auth: oauth
+    elicitation: true   # Google asks you to confirm some calls (approval card)
+    core_tools: [search_files, read_file_content]
     oauth:
       <<: *google
       scopes: [https://www.googleapis.com/auth/drive.readonly,

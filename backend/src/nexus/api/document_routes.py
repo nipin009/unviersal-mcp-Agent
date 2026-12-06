@@ -1,4 +1,4 @@
-"""Upload PDFs and manage them. Each user sees only their own documents."""
+"""Upload files (PDF, pictures, Office, text) and manage them. Each user sees only their own."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 
 from nexus.api.deps import owned_thread, runtime
+from nexus.documents.formats import detect
 from nexus.documents.library import DocumentLibrary
+from nexus.documents.pdf import DocumentError
 from nexus.security.auth import CurrentUser
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -41,9 +43,11 @@ async def upload(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"the file is larger than {limit // (1024 * 1024)} MB",
         )
-    if not data.startswith(b"%PDF-"):
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "only PDF files are supported")
-    name = (file.filename or "document.pdf").replace("/", "_").replace("\\", "_").strip()
+    name = (file.filename or "upload").replace("/", "_").replace("\\", "_").strip() or "upload"
+    try:
+        detect(name, data)
+    except DocumentError as exc:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
     doc = await lib.create(str(user.id), str(thread_id) if thread_id else None, name, data)
     return doc.as_dict()
 
@@ -62,6 +66,17 @@ async def get_document(doc_id: uuid.UUID, user: CurrentUser, request: Request) -
     if doc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "document not found")
     return doc.as_dict()
+
+
+@router.get("/{doc_id}/image")
+async def get_image(doc_id: uuid.UUID, user: CurrentUser, request: Request) -> Response:
+    """The picture of an image upload (for previews in the chat)."""
+    data = await _library(request).image(str(user.id), str(doc_id))
+    if data is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no picture for this document")
+    return Response(
+        data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
+    )
 
 
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)

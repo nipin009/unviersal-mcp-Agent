@@ -211,6 +211,9 @@ async def _run_turn(rt: Any, inp: Any, thread: dict[str, Any], auto_approve: boo
 def _ask_approval(value: dict[str, Any], auto_approve: bool) -> dict[str, Any]:
     answers: dict[str, Any] = {}
     for req in value.get("requests", []):
+        if req.get("kind") == "input":
+            answers[req["tool_call_id"]] = _ask_input(req, auto_approve)
+            continue
         body = json.dumps(req["args"], indent=2, ensure_ascii=False)
         console.print(
             Panel(
@@ -234,6 +237,34 @@ def _ask_approval(value: dict[str, Any], auto_approve: bool) -> dict[str, Any]:
             reason = console.input("Reason (optional) > ").strip()
             answers[req["tool_call_id"]] = {"decision": "reject", "message": reason}
     return answers
+
+
+def _ask_input(req: dict[str, Any], auto_approve: bool) -> dict[str, Any]:
+    """The server's own confirmation request: show its message and choices. Never answered
+    automatically (--yes declines), since the server asks the person, not the agent."""
+    inputs: dict[str, Any] = {}
+    for prompt in req.get("prompts", []):
+        console.print(
+            Panel(prompt["message"], title=f"{req.get('server')} asks", border_style="yellow")
+        )
+        props = (prompt.get("schema") or {}).get("properties") or {}
+        field = next(iter(props.items()), None) if len(props) == 1 else None
+        values = list(field[1].get("enum") or []) if field else []
+        labels = list(field[1].get("enumNames") or values) if field else []
+        choices = list(zip(values, labels, strict=False))
+        if auto_approve or prompt.get("mode") != "form" or not choices or field is None:
+            console.print("[dim]declined (answer it in the web app)[/]")
+            inputs[prompt["key"]] = {"action": "decline"}
+            continue
+        for i, (_, label) in enumerate(choices, 1):
+            console.print(f"  {i}. {label}")
+        pick = console.input("Choice number (empty = decline) > ").strip()
+        if pick.isdigit() and 1 <= int(pick) <= len(choices):
+            value = choices[int(pick) - 1][0]
+            inputs[prompt["key"]] = {"action": "accept", "content": {field[0]: value}}
+        else:
+            inputs[prompt["key"]] = {"action": "decline"}
+    return {"decision": "approve", "inputs": inputs}
 
 
 def _short(value: Any, limit: int = 100) -> str:

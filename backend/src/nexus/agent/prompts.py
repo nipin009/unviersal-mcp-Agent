@@ -44,7 +44,6 @@ def build_system_prompt(
     *,
     timezone: str = "UTC",
     partial_tools: bool = False,
-    summary: str | None = None,
 ) -> str:
     """The stable part of the prompt. It must not change between messages of a conversation
     (only the date, no clock, no per-message retrieval): local servers like Ollama then reuse
@@ -62,11 +61,6 @@ def build_system_prompt(
     )
     if partial_tools:
         prompt += TOOLS_SUBSET_NOTE
-    if summary:
-        prompt += (
-            "\n\n# Earlier in this conversation (summary)\n" + summary + "\nThe messages "
-            "that follow are the most recent part of the conversation."
-        )
     return prompt
 
 
@@ -90,14 +84,20 @@ def build_turn_context(
         parts.append(
             "# Documents attached to this conversation\n"
             + "\n".join(f"- {d}" for d in documents)
-            + '\nWhen the user asks about them ("the document", "the PDF", "this file"):\n'
+            + '\nWhen the user asks about them ("the document", "the PDF", "this file", "the '
+            'picture", "this photo"):\n'
             "- For a specific question, call documents__search with the question's key terms. "
             "Search again for each new question unless passages already retrieved answer it.\n"
             "- To summarize or give an overview, call documents__read_pages from page 1 (continue "
             "with later pages if it stops early); search is not suited for summaries.\n"
+            "- A picture's passage is a description by a vision model plus the text read from "
+            "it. If it doesn't answer the question (details, counting, colours, where something "
+            "is, small text), call documents__ask_image with the question: it looks at the "
+            "picture again.\n"
             "- Answer only from document passages and cite them exactly as they are labelled, "
-            "e.g. [<file name>, p. <page>]. Before saying a document doesn't cover something, "
-            "search for it; if nothing relevant comes back, say so instead of guessing."
+            "e.g. [<file name>, p. <page>] or [<picture name>]. Before saying a document doesn't "
+            "cover something, search for it; if nothing relevant comes back, say so instead of "
+            "guessing."
         )
     if doc_passages:
         parts.append(

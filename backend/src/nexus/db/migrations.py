@@ -165,6 +165,22 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         "model chosen per conversation ('provider:model'; NULL = the default model)",
         "ALTER TABLE threads ADD COLUMN model TEXT;",
     ),
+    (
+        8,
+        "uploads of any kind: file kind and part unit; images kept for questions",
+        """
+        -- kind: pdf|image|docx|pptx|xlsx|text; unit: page|slide|sheet|part|image;
+        -- notes: shown to the user, e.g. which pages were read by OCR
+        ALTER TABLE documents ADD COLUMN kind TEXT NOT NULL DEFAULT 'pdf',
+                              ADD COLUMN unit TEXT NOT NULL DEFAULT 'page',
+                              ADD COLUMN notes TEXT;
+        -- The picture itself (normalized JPEG), so later questions can look at it again.
+        CREATE TABLE document_images (
+            document_id  UUID PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+            data         BYTEA NOT NULL
+        );
+        """,
+    ),
 ]
 
 

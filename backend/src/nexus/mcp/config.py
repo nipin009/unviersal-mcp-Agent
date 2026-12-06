@@ -32,6 +32,15 @@ class MCPConfigError(ValueError):
     pass
 
 
+class IdentityConfig(BaseModel):
+    """Learn who the connected account is when the server connects, and tell the model (small
+    models guess "my" account's name instead of looking it up)."""
+
+    tool: str  # a read-only tool of this server, called with no arguments
+    field: str  # dotted path in its JSON result, e.g. "login" or "user.email"
+    note: str = "The connected account is {value}."  # added to the server's description
+
+
 class ServerConfig(BaseModel):
     name: str
     transport: Literal["stdio", "http"]
@@ -61,6 +70,11 @@ class ServerConfig(BaseModel):
     # tool -> optional parameters to hide from the model (simplifies schemas for small models;
     # required parameters are never hidden).
     hide_params: dict[str, list[str]] = Field(default_factory=dict)
+    # The server may ask the user to confirm a call (MCP form elicitation): declare support,
+    # and pause the conversation on an approval card when it asks (Google Workspace servers
+    # withhold data from clients that don't).
+    elicitation: bool = False
+    identity: IdentityConfig | None = None
 
     # filled by the loader
     missing_env: list[str] = Field(default_factory=list)

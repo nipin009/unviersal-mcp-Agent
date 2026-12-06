@@ -4,7 +4,7 @@ import uuid
 from typing import Any
 
 from fakes import FakeHub, ScriptedModel, call
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from nexus.agent.graph import AgentConfig, build_agent
@@ -188,3 +188,121 @@ async def test_persistent_empty_reply_gives_an_explanation() -> None:
     out = await agent.ainvoke(turn("what is it?"), cfg)
     ais = [m for m in out["messages"] if isinstance(m, AIMessage)]
     assert len(ais) == 1 and "empty reply" in str(ais[0].content)
+
+
+# ------------------------------------------------- server-side confirmation (form elicitation)
+
+
+async def test_server_confirmation_pauses_then_repeats_call_with_answer() -> None:
+    agent, hub, cfg = make(
+        [
+            AIMessage(
+                "",
+                tool_calls=[
+                    call("demo__lookup", {"q": "mail"}, "c1"),
+                    call("demo__lookup", {"q": "other"}, "c2"),
+                ],
+            ),
+            AIMessage("here are your emails"),
+        ]
+    )
+    hub.asks["demo__lookup"] = 1  # the first call needs the user's confirmation
+    out = await agent.ainvoke(turn("show my emails"), cfg)
+    [req] = out["__interrupt__"][0].value["requests"]
+    assert req["kind"] == "input" and req["tool_call_id"] in ("c1", "c2")
+    [prompt] = req["prompts"]
+    assert prompt["key"] == "approval_choice" and prompt["mode"] == "form"
+    assert "external items" in prompt["message"]
+    assert prompt["schema"]["properties"]["approval_choice"]["enumNames"][1] == (
+        "Always allow this tool"
+    )
+    assert len(hub.calls) == 1  # the other call already ran, and is not repeated on resume
+
+    answer = {"action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}}
+    out = await agent.ainvoke(
+        Command(
+            resume={
+                req["tool_call_id"]: {"decision": "approve", "inputs": {"approval_choice": answer}}
+            }
+        ),
+        cfg,
+    )
+    assert len(hub.calls) == 2
+    [(name, answers, state)] = hub.answers
+    assert name == "demo__lookup" and state == "state-0"
+    assert answers["approval_choice"] == answer
+    assert {m.tool_call_id for m in tool_msgs(out)} == {"c1", "c2"}
+    assert out["messages"][-1].content == "here are your emails"
+    assert not out.get("pending_inputs")
+
+
+async def test_server_confirmation_rejected_declines() -> None:
+    agent, hub, cfg = make(
+        [AIMessage("", tool_calls=[call("demo__lookup", {"q": "mail"}, "c1")]), AIMessage("ok")]
+    )
+    hub.asks["demo__lookup"] = 1
+    await agent.ainvoke(turn("show my emails"), cfg)
+    out = await agent.ainvoke(Command(resume={"c1": {"decision": "reject"}}), cfg)
+    [(_, answers, _)] = hub.answers
+    assert answers == {"approval_choice": {"action": "decline"}}
+    assert out["messages"][-1].content == "ok"
+
+
+async def test_server_asks_again_pauses_again() -> None:
+    agent, hub, cfg = make(
+        [AIMessage("", tool_calls=[call("demo__lookup", {"q": "mail"}, "c1")]), AIMessage("ok")]
+    )
+    hub.asks["demo__lookup"] = 2
+    await agent.ainvoke(turn("show my emails"), cfg)
+    yes = {
+        "decision": "approve",
+        "inputs": {
+            "approval_choice": {"action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}}
+        },
+    }
+    out = await agent.ainvoke(Command(resume={"c1": yes}), cfg)
+    assert out["__interrupt__"][0].value["requests"][0]["kind"] == "input"
+    assert hub.calls == []
+    out = await agent.ainvoke(Command(resume={"c1": yes}), cfg)
+    assert hub.calls == [("demo__lookup", {"q": "mail"})]
+    assert [s for _, _, s in hub.answers] == ["state-0", "state-1"]
+    assert out["messages"][-1].content == "ok"
+
+
+async def test_tools_blocked_by_policy_are_not_offered() -> None:
+    from nexus.security.policy import PolicyConfig, Rule
+
+    model = ScriptedModel(script=[AIMessage("hi")], seen=[])
+    agent = build_agent(
+        model,
+        FakeHub(),  # type: ignore[arg-type]
+        PolicyEngine(PolicyConfig(rules=[Rule(server="demo", tool="wipe", approval="deny")])),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+    )
+    await agent.ainvoke(turn("hello"), {"configurable": {"thread_id": "t"}})
+    assert model.bound and "demo__wipe" not in model.bound[-1]
+    assert "demo__lookup" in model.bound[-1]
+
+
+async def test_user_messages_reach_the_model_line_ended() -> None:
+    """Ollama's Qwen3 template appends " /no_think" to the last user message."""
+    cfg = {"configurable": {"thread_id": "line-ended"}}
+    scripted = ScriptedModel(script=[AIMessage("ok")], seen=[])
+    agent = build_agent(
+        scripted,
+        FakeHub(),  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+    )
+    await agent.ainvoke(turn("issues in my repo jevjarvis"), cfg)
+    sent = [m for m in scripted.seen[0] if m.type == "human"]
+    assert sent and all(str(m.content).endswith("\n") for m in sent)
+    # a message that ends like a sentence is sent unchanged
+    from nexus.agent.graph import _line_ended
+
+    asked = HumanMessage("Which categories sold most?")
+    assert _line_ended([asked])[0].content == "Which categories sold most?"
+    state = await agent.aget_state(cfg)
+    assert state.values["messages"][0].content == "issues in my repo jevjarvis"  # stored as typed

@@ -23,7 +23,19 @@ class Chunk:
 
 
 def extract_pages(data: bytes, max_pages: int) -> list[str]:
-    """Text of each page (1-based order). Raises DocumentError for unusable files."""
+    """Text of each page (1-based order). Raises DocumentError for unusable files, including
+    image-only PDFs (`formats.extract` reads those with OCR)."""
+    pages = page_texts(data, max_pages)
+    if sum(len(p) for p in pages) < 20:
+        raise DocumentError(
+            "no text could be extracted: it looks like a scanned/image-only PDF and text "
+            "recognition (OCR) is turned off"
+        )
+    return pages
+
+
+def page_texts(data: bytes, max_pages: int) -> list[str]:
+    """Embedded text of each page; empty for pages that are only a picture."""
     if not data.startswith(b"%PDF-"):
         raise DocumentError("not a PDF file")
     try:
@@ -38,11 +50,6 @@ def extract_pages(data: bytes, max_pages: int) -> list[str]:
         raise
     except (PdfReadError, ValueError, KeyError, TypeError) as exc:
         raise DocumentError(f"could not read the PDF ({type(exc).__name__})") from exc
-    if sum(len(p) for p in pages) < 20:
-        raise DocumentError(
-            "no text could be extracted: it looks like a scanned/image-only PDF (OCR is not "
-            "supported yet)"
-        )
     return pages
 
 

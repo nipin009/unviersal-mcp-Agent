@@ -1,9 +1,11 @@
-"""PDF upload -> extraction -> chunks + embeddings -> hybrid search -> agent tools."""
+"""Upload (PDF, picture, Office) -> extraction -> chunks + embeddings -> hybrid search ->
+agent tools."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import math
 import re
 import uuid
@@ -19,11 +21,28 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from nexus.api.app import create_app
 from nexus.config import Settings
 from nexus.documents.library import DocumentLibrary
+from nexus.documents.ocr import OCR
 from nexus.documents.pdf import DocumentError, chunk_pages, extract_pages
 from nexus.mcp.hub import MCPHub
 from nexus.runtime import Runtime, open_runtime
 from pdfgen import make_pdf
 from test_api import login, sse
+
+
+class FakeVision:
+    """Stands in for the vision model: a fixed description; answers name the question."""
+
+    model_id = "fake:vision"
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[bytes, str]] = []
+
+    async def describe(self, jpeg: bytes) -> str:
+        return "A printed cafe receipt photographed on a wooden table, with a red stamp."
+
+    async def ask(self, jpeg: bytes, question: str) -> str:
+        self.asked.append((jpeg, question))
+        return "The stamp is red and round."
 
 
 class HashEmbeddings(Embeddings):
@@ -62,7 +81,7 @@ def test_extract_and_chunk_track_pages() -> None:
 def test_unusable_files_are_explained() -> None:
     with pytest.raises(DocumentError, match="not a PDF"):
         extract_pages(b"hello", 10)
-    with pytest.raises(DocumentError, match="scanned"):
+    with pytest.raises(DocumentError, match=r"scanned.*OCR"):
         extract_pages(make_pdf([[]]), 10)
     with pytest.raises(DocumentError, match="limit is 1"):
         extract_pages(make_pdf([["a page of text"], ["another page of text"]]), 1)
@@ -83,7 +102,13 @@ def factory_for(model: ScriptedModel) -> Callable[..., Any]:
     async def factory(settings: Settings, **kwargs: Any) -> AsyncIterator[Runtime]:
         lib = kwargs["documents"]
         assert lib is not None
-        docs = DocumentLibrary(lib.pool, HashEmbeddings(), "hash-test")
+        docs = DocumentLibrary(
+            lib.pool,
+            HashEmbeddings(),
+            "hash-test",
+            ocr=OCR(),
+            vision=FakeVision(),  # type: ignore[arg-type]
+        )
         hub = MCPHub([], settings.data_dir / "logs")
         async with open_runtime(
             settings,
@@ -118,11 +143,11 @@ async def upload(
 ) -> dict[str, Any]:
     form = {"thread_id": thread} if thread else {}
     r = await client.post(
-        "/documents", headers=h, files={"file": (name, data, "application/pdf")}, data=form
+        "/documents", headers=h, files={"file": (name, data, "application/octet-stream")}, data=form
     )
     assert r.status_code == 202, r.text
     doc = r.json()
-    for _ in range(100):
+    for _ in range(200):
         doc = (await client.get(f"/documents/{doc['id']}", headers=h)).json()
         if doc["status"] != "processing":
             return doc
@@ -163,7 +188,7 @@ async def test_chat_with_uploaded_pdf(test_settings: Settings) -> None:
         user_at = next(i for i, m in enumerate(sent) if "warranty" in str(m.content).lower())
         context = str(sent[user_at + 1].content)
         assert context.startswith("[Added by the system")
-        assert "report.pdf (3 pages)" in context
+        assert "report.pdf (PDF, 3 pages)" in context
         # passages for the question are retrieved automatically, with page labels
         assert "[report.pdf, p. 3]" in context and "24 months" in context
         tool_msg = next(m for m in model.seen[1] if isinstance(m, ToolMessage))
@@ -189,11 +214,13 @@ async def test_documents_are_private_and_deletable(test_settings: Settings) -> N
         h = await login(client)
         doc = await upload(client, h, REPORT, "private.pdf", None)
         bad = await client.post(
-            "/documents", headers=h, files={"file": ("x.pdf", b"not a pdf", "application/pdf")}
+            "/documents",
+            headers=h,
+            files={"file": ("x.pdf", bytes(range(256)) * 4, "application/pdf")},
         )
         assert bad.status_code == 415
         broken = await upload(client, h, make_pdf([[]]), "scan.pdf", None)
-        assert broken["status"] == "error" and "scanned" in broken["error"]
+        assert broken["status"] == "error" and "even with text recognition" in broken["error"]
 
         pool = create_pool(test_settings.database_url)
         await pool.open()
@@ -218,7 +245,83 @@ async def test_documents_are_private_and_deletable(test_settings: Settings) -> N
         r = await rt.hub.call_tool(
             "documents__read_pages", {"document": "private", "start_page": 2}
         )
-        assert "48 million" in r.content[0].text and "page 3" in r.content[0].text
+        assert "48 million" in r.content[0].text and "private.pdf, p. 3" in r.content[0].text
 
         assert (await client.delete(f"/documents/{doc['id']}", headers=h)).status_code == 204
         assert (await client.get(f"/documents/{doc['id']}", headers=h)).status_code == 404
+
+
+@pytest.mark.integration
+async def test_chat_about_an_uploaded_picture(test_settings: Settings) -> None:
+    from test_formats import RECEIPT, encoded, picture
+
+    script = [
+        # gives up on the summary first: nudged to look at the picture itself
+        AIMessage("The description does not mention the colour of the stamp."),
+        AIMessage(
+            "",
+            tool_calls=[
+                call("documents__ask_image", {"question": "What colour is the stamp?"}, "c1")
+            ],
+        ),
+        AIMessage("The stamp is red [receipt.png]."),
+    ]
+    async with app_with(test_settings, script) as (client, model):
+        h = await login(client)
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        doc = await upload(client, h, encoded(picture(RECEIPT), "PNG"), "receipt.png", t["id"])
+        assert doc["status"] == "ready", doc
+        assert (doc["kind"], doc["unit"], doc["pages"]) == ("image", "image", 1)
+        img = await client.get(f"/documents/{doc['id']}/image", headers=h)
+        assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+        assert img.content[:3] == b"\xff\xd8\xff"
+
+        events = sse(
+            (
+                await client.post(
+                    f"/threads/{t['id']}/messages",
+                    json={"content": "What colour is the stamp on it?"},
+                    headers=h,
+                )
+            ).text
+        )
+        assert events[-1]["status"] == "completed"
+        # the picture's description and its text reach the model with the message, even
+        # though the question shares no words with them
+        sent = model.seen[0]
+        user_at = next(i for i, m in enumerate(sent) if "stamp on it" in str(m.content))
+        context = str(sent[user_at + 1].content)
+        assert "receipt.png (picture)" in context and "[receipt.png]" in context
+        assert "wooden table" in context and "400.50" in context  # description + OCR
+        assert "documents__ask_image" in context
+        # the agent asked the vision model, which looked at the kept picture
+        result = next(e for e in events if e["type"] == "tool_result")
+        assert result["status"] == "success"
+        nudged = model.seen[1]
+        assert "documents__ask_image" in str(nudged[-1].content)
+        assert not any("does not mention" in str(m.content) for m in nudged)  # dropped
+        tool_msg = next(m for m in model.seen[2] if isinstance(m, ToolMessage))
+        assert "red and round" in str(tool_msg.content) and "[receipt.png]" in str(tool_msg.content)
+        rt = client._transport.app.state.runtime  # type: ignore[attr-defined]
+        asked = rt.documents.vision.asked
+        assert asked == [(img.content, "What colour is the stamp?")]
+
+        # Office files and text are accepted too; unknown binaries are refused with the list
+        from pptx import Presentation
+
+        deck = Presentation()
+        deck.slides.add_slide(deck.slide_layouts[5]).shapes.title.text = "Roadmap 2027"
+        out = io.BytesIO()
+        deck.save(out)
+        slides = await upload(client, h, out.getvalue(), "deck.pptx", None)
+        assert (slides["status"], slides["kind"], slides["unit"]) == ("ready", "pptx", "slide")
+        bad = await client.post(
+            "/documents", headers=h, files={"file": ("x.bin", bytes(range(256)) * 4, "x/y")}
+        )
+        assert bad.status_code == 415 and "Supported: PDF, pictures" in bad.json()["detail"]
+        # a picture with nothing to read and no description is explained, not stored empty
+        rt.documents.vision = None
+        blank = await upload(
+            client, h, encoded(picture([], size=(200, 200)), "PNG"), "blank.png", None
+        )
+        assert blank["status"] == "error" and "no vision model" in blank["error"]

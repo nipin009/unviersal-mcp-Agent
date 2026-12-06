@@ -16,23 +16,44 @@ access. When it closes, the server shows as *connected* with its tools.
 
 ## Google Workspace (Gmail, Calendar, Drive)
 
-1. Go to https://console.cloud.google.com and create a project (e.g. "nexus").
-2. **APIs & Services → Library**: enable the **Gmail API**, **Google Calendar API** and
-   **Google Drive API**, plus their **MCP** services if they're listed separately.
-3. **Google Auth Platform → Branding/Audience**: set the user type to **External** and the app to
-   *Testing*. Add your Google address under **Test users**.
-4. **Clients → Create client**: choose **Web application**, with this authorized redirect URI:
-   `http://localhost:8000/oauth/callback`
-5. Put the ID and secret in `.env`:
-   ```
-   GOOGLE_OAUTH_CLIENT_ID=....apps.googleusercontent.com
-   GOOGLE_OAUTH_CLIENT_SECRET=...
-   ```
-6. Restart the API, then connect gmail, calendar and drive one by one.
+Google's official MCP servers need an OAuth client marked **for an AI-powered agent**, plus
+both the product APIs and their MCP services enabled. For your own account, Google's
+*personal mode* does all of it on one page, with no consent-screen setup or app verification.
 
-Note: in *Testing* mode Google expires refresh tokens after **7 days**; click Connect again when
-a server shows "needs sign-in". Removing that limit requires Google's app verification, because
-Gmail scopes are "restricted".
+1. Sign in to https://console.cloud.google.com with the Google account you want Nexus to use.
+2. Open personal mode setup for a web client:
+   https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true
+3. **Select Project** → **Create a new project** (e.g. "nexus").
+4. Client details:
+   - **Name**: `Nexus`
+   - **Authorized redirect URIs** → **+ Add URI**: `http://localhost:8000/oauth/callback`
+   - Leave **Use this client for an AI-powered agent** selected.
+5. Accept the Google API Services User Data Policy → **Continue**. Google enables the
+   Workspace APIs and MCP services and creates the client.
+6. Copy the **Client ID** and **Client Secret** into `.env`, replacing the whole lines:
+   ```
+   GOOGLE_OAUTH_CLIENT_ID=1234...-abc.apps.googleusercontent.com
+   GOOGLE_OAUTH_CLIENT_SECRET=GOCSPX-...
+   ```
+7. Restart the API, open **Servers**, and click **Connect** on gmail, then calendar, then
+   drive. Approve the requested access in each popup.
+
+Several people, or an existing project: enable the Gmail, Calendar and Drive APIs *and* the
+Gmail, Calendar and Drive **MCP** APIs, configure the consent screen (Google Auth Platform →
+Branding, Audience with test users, Data Access with the scopes below), then **Clients → Create
+client** → Web application, the redirect URI above, and **Use this client for an AI-powered
+agent** ticked. Google's guide: https://developers.google.com/workspace/guides/configure-mcp-servers
+
+If tool calls fail with `invalid token` or 401/403: the client lacks the AI-powered agent
+setting, an API or MCP service is disabled, or a scope wasn't granted (Disconnect, then
+Connect again).
+
+Google asks you to confirm some calls itself: reading mail from other senders, sending,
+changing shared events, trashing files. The chat then pauses on a **Confirmation requested**
+card with Google's choices (*Allow once*, *Always allow this tool*, *Don't allow*); *Always*
+lasts about 90 days on Google's side. Until you answer, Google withholds that data (an empty
+result marked `DATA_PROTECTION_POLICY`). This is on for the servers with `elicitation: true` in
+`config/mcp_servers.yaml`.
 
 Scopes requested (least privilege; change them in `config/mcp_servers.yaml`):
 - Gmail: `gmail.modify` (read and label, no permanent delete) and `gmail.compose` (drafts and send).

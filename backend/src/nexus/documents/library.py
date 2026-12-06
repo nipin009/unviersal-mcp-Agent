@@ -1,7 +1,9 @@
 """Per-user document library in Postgres + pgvector.
 
-Upload -> `documents` row (status=processing) -> background ingestion: extract page text,
-chunk, embed (batched), store -> status=ready (or error with a reason for the user).
+Upload -> `documents` row (status=processing) -> background ingestion: extract the text of
+each part (PDF page, slide, sheet, ...; OCR for scans and pictures, plus the vision model's
+description of a picture), chunk, embed (batched), store -> status=ready (or error with a
+reason for the user). Pictures are kept, so later questions can look at them again.
 Search is hybrid: pgvector cosine distance + Postgres full-text rank, fused with reciprocal rank
 fusion, so both paraphrased questions and exact terms (codes, names, numbers) are found.
 Everything is scoped by user; documents can be attached to a conversation (thread).
@@ -19,7 +21,9 @@ from typing import Any
 from langchain_core.embeddings import Embeddings
 
 from nexus.db.pool import Pool
-from nexus.documents.pdf import DocumentError, chunk_pages, extract_pages
+from nexus.documents.formats import OCRFunc, detect, extract, image_text
+from nexus.documents.pdf import DocumentError, chunk_pages
+from nexus.documents.vision import Vision, VisionError
 from nexus.observability.logging import get_logger
 
 log = get_logger(__name__)
@@ -41,6 +45,9 @@ class Document:
     chunks: int
     size_bytes: int
     created_at: datetime
+    kind: str = "pdf"
+    unit: str = "page"
+    notes: str | None = None
 
     @classmethod
     def from_row(cls, r: dict[str, Any]) -> Document:
@@ -55,6 +62,9 @@ class Document:
             chunks=r["chunks"],
             size_bytes=r["size_bytes"],
             created_at=r["created_at"],
+            kind=r["kind"],
+            unit=r["unit"],
+            notes=r["notes"],
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -68,7 +78,14 @@ class Document:
             "chunks": self.chunks,
             "size_bytes": self.size_bytes,
             "created_at": self.created_at.isoformat(),
+            "kind": self.kind,
+            "unit": self.unit,
+            "notes": self.notes,
         }
+
+    def where(self, start: int, end: int | None = None) -> str:
+        """How to cite a part: "deck.pptx, slide 4", "photo.jpg"."""
+        return cite(self.filename, self.unit, self.pages, start, end or start)
 
 
 @dataclass
@@ -79,18 +96,27 @@ class Hit:
     page_end: int
     text: str
     score: float
+    unit: str = "page"
+    parts: int = 0  # how many parts the document has
 
     @property
     def cite(self) -> str:
-        pages = (
-            f"p. {self.page_start}"
-            if self.page_start == self.page_end
-            else f"pp. {self.page_start}-{self.page_end}"
-        )
-        return f"{self.filename}, {pages}"
+        return cite(self.filename, self.unit, self.parts, self.page_start, self.page_end)
 
 
-_COLS = "id, user_id, thread_id, filename, status, error, pages, chunks, size_bytes, created_at"
+def cite(filename: str, unit: str, parts: int, start: int, end: int) -> str:
+    """Citation label: "report.pdf, p. 3", "deck.pptx, slides 2-3", "photo.jpg"."""
+    if unit == "image" or (unit == "part" and parts == 1):
+        return filename
+    if unit == "page":
+        return f"{filename}, p. {start}" if start == end else f"{filename}, pp. {start}-{end}"
+    return f"{filename}, {unit} {start}" if start == end else f"{filename}, {unit}s {start}-{end}"
+
+
+_COLS = (
+    "id, user_id, thread_id, filename, status, error, pages, chunks, size_bytes, created_at, "
+    "kind, unit, notes"
+)
 _USER = "user_id IS NOT DISTINCT FROM %(uid)s::uuid"
 
 
@@ -102,12 +128,19 @@ class DocumentLibrary:
         embed_model: str,
         max_pages: int = 500,
         max_chunks: int = 3000,
+        *,
+        ocr: OCRFunc | None = None,
+        ocr_max_pages: int = 100,
+        vision: Vision | None = None,
     ) -> None:
         self.pool = pool
         self.embeddings = embeddings
         self.embed_model = embed_model
         self.max_pages = max_pages
         self.max_chunks = max_chunks
+        self.ocr = ocr
+        self.ocr_max_pages = ocr_max_pages
+        self.vision = vision
         self._tasks: set[asyncio.Task[None]] = set()
 
     # ------------------------------------------------------------------ catalogue
@@ -116,16 +149,31 @@ class DocumentLibrary:
     ) -> Document:
         """Register an upload and start ingesting it in the background."""
         doc_id = str(uuid.uuid4())
+        try:
+            kind = detect(filename, data)
+        except DocumentError:
+            kind = "pdf"  # ingestion records the reason
+        unit = {"image": "image", "pptx": "slide", "xlsx": "sheet", "pdf": "page"}.get(kind, "part")
         async with self.pool.connection() as conn:
             row = await (
                 await conn.execute(
                     f"INSERT INTO documents (id, user_id, thread_id, filename, status, size_bytes, "
-                    f"embed_model) VALUES (%s, %s, %s, %s, 'processing', %s, %s) RETURNING {_COLS}",
-                    (doc_id, user_id, thread_id, filename[:255], len(data), self.embed_model),
+                    f"embed_model, kind, unit) VALUES (%s, %s, %s, %s, 'processing', %s, %s, %s, "
+                    f"%s) RETURNING {_COLS}",
+                    (
+                        doc_id,
+                        user_id,
+                        thread_id,
+                        filename[:255],
+                        len(data),
+                        self.embed_model,
+                        kind,
+                        unit,
+                    ),
                 )
             ).fetchone()
         assert row is not None
-        task = asyncio.create_task(self._ingest(doc_id, data), name=f"ingest:{doc_id}")
+        task = asyncio.create_task(self._ingest(doc_id, filename, data), name=f"ingest:{doc_id}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return Document.from_row(row)
@@ -192,9 +240,33 @@ class DocumentLibrary:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
     # ------------------------------------------------------------------ ingestion
-    async def _ingest(self, doc_id: str, data: bytes) -> None:
+    async def _ingest(self, doc_id: str, filename: str, data: bytes) -> None:
         try:
-            pages = await asyncio.to_thread(extract_pages, data, self.max_pages)
+            got = await asyncio.to_thread(
+                extract,
+                filename,
+                data,
+                max_pages=self.max_pages,
+                ocr=self.ocr,
+                ocr_max_pages=self.ocr_max_pages,
+            )
+            pages, notes = got.pages, list(got.notes)
+            if got.kind == "image":
+                description = None
+                if self.vision is None:
+                    notes.append("no vision model is configured: only text in the picture is read")
+                else:
+                    assert got.image is not None
+                    try:
+                        description = await self.vision.describe(got.image)
+                    except VisionError as exc:
+                        notes.append(f"not described: {exc}")
+                pages = [image_text(description, pages[0])]
+                if not pages[0]:
+                    raise DocumentError(
+                        "nothing could be read from the picture: "
+                        + (notes[-1] if notes else "it has no text")
+                    )
             chunks = chunk_pages(pages)
             if len(chunks) > self.max_chunks:
                 raise DocumentError(f"the document is too long ({len(chunks)} chunks)")
@@ -221,12 +293,31 @@ class DocumentLibrary:
                             for c, v in zip(chunks, vectors, strict=True)
                         ],
                     )
+                if got.image is not None:
+                    await conn.execute(
+                        "INSERT INTO document_images (document_id, data) VALUES (%s, %s)",
+                        (doc_id, got.image),
+                    )
                 await conn.execute(
-                    "UPDATE documents SET status = 'ready', pages = %s, chunks = %s, "
-                    "ready_at = now() WHERE id = %s",
-                    (len(pages), len(chunks), doc_id),
+                    "UPDATE documents SET status = 'ready', pages = %s, chunks = %s, kind = %s, "
+                    "unit = %s, notes = %s, ready_at = now() WHERE id = %s",
+                    (
+                        len(pages),
+                        len(chunks),
+                        got.kind,
+                        got.unit,
+                        "; ".join(notes) or None,
+                        doc_id,
+                    ),
                 )
-            log.info("document_ready", document=doc_id, pages=len(pages), chunks=len(chunks))
+            log.info(
+                "document_ready",
+                document=doc_id,
+                kind=got.kind,
+                pages=len(pages),
+                chunks=len(chunks),
+                notes=notes,
+            )
         except Exception as exc:
             reason = (
                 str(exc)
@@ -278,7 +369,8 @@ class DocumentLibrary:
                    coalesce(1.0 / (%(rrf)s + v.r), 0) + coalesce(1.0 / (%(rrf)s + t.r), 0) AS score
             FROM v FULL OUTER JOIN t ON v.id = t.id
         )
-        SELECT c.document_id, d.filename, c.page_start, c.page_end, c.text, f.score
+        SELECT c.document_id, d.filename, c.page_start, c.page_end, c.text, f.score,
+               d.unit, d.pages
         FROM fused f JOIN document_chunks c ON c.id = f.id JOIN documents d ON d.id = c.document_id
         ORDER BY f.score DESC LIMIT %(k)s
         """
@@ -292,6 +384,8 @@ class DocumentLibrary:
                 r["page_end"],
                 r["text"],
                 float(r["score"]),
+                r["unit"],
+                r["pages"],
             )
             for r in rows
         ]
@@ -310,6 +404,18 @@ class DocumentLibrary:
                 )
             ).fetchall()
         return [(r["page"], r["text"]) for r in rows]
+
+    async def image(self, user_id: str | None, doc_id: str) -> bytes | None:
+        """The kept picture (JPEG) of an image upload of this user."""
+        if await self.get(user_id, doc_id) is None:
+            return None
+        async with self.pool.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT data FROM document_images WHERE document_id = %s", (doc_id,)
+                )
+            ).fetchone()
+        return bytes(row["data"]) if row else None
 
 
 def _vec(v: list[float]) -> str:

@@ -3,7 +3,7 @@ import { type KeyboardEvent, useRef, useState } from "react";
 import type { ModelOption, ToolInfo } from "../api/types";
 import { useThread } from "../hooks/useThread";
 import { ApprovalPanel } from "./ApprovalPanel";
-import { AttachmentBar, useAttachments } from "./Attachments";
+import { ACCEPT, AttachmentBar, useAttachments } from "./Attachments";
 import { MessageList } from "./MessageList";
 import { ModelPicker } from "./ModelPicker";
 import { Button, Spinner } from "./ui";
@@ -139,14 +139,14 @@ export function ChatView({
         <AttachmentBar docs={att.docs} error={att.error} onRemove={(id) => void att.remove(id)} onDismissError={att.clearError} />
         {dragging && (
           <div className="rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50/60 p-4 text-center text-sm text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-300">
-            Drop PDF files to chat with them
+            Drop files to chat with them: PDFs, photos and pictures, Word, PowerPoint, Excel, text
           </div>
         )}
         <div className="flex items-end gap-2 rounded-2xl border border-zinc-300 bg-white p-2 shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/15 dark:border-zinc-700 dark:bg-zinc-900">
           <input
             ref={files}
             type="file"
-            accept="application/pdf,.pdf"
+            accept={ACCEPT}
             multiple
             hidden
             data-testid="file-input"
@@ -155,7 +155,7 @@ export function ChatView({
               e.target.value = "";
             }}
           />
-          <Button variant="ghost" className="h-9 w-9 rounded-xl p-0" onClick={() => files.current?.click()} aria-label="Attach PDF" title="Attach PDF">
+          <Button variant="ghost" className="h-9 w-9 rounded-xl p-0" onClick={() => files.current?.click()} aria-label="Attach files" title="Attach files or pictures">
             <Paperclip size={17} />
           </Button>
           <textarea
@@ -165,12 +165,20 @@ export function ChatView({
               view.pending
                 ? "Answer the approval request above first"
                 : att.docs.some((d) => d.status === "ready")
-                  ? "Ask about your documents, or anything else…"
+                  ? "Ask about your files and pictures, or anything else…"
                   : "Ask Nexus to do something…"
             }
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
+            onPaste={(e) => {
+              // A pasted screenshot or copied picture is uploaded like an attachment.
+              const pasted = Array.from(e.clipboardData.files);
+              if (pasted.length) {
+                e.preventDefault();
+                void att.upload(pasted);
+              }
+            }}
             disabled={view.pending !== null}
             aria-label="Message"
           />

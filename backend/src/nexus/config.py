@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     embedding_model: str = "nomic-embed-text"
     llm_reasoning: bool = False  # enable "thinking" on models that support it (slower)
     ollama_num_ctx: int = 16384
+    # Most tokens one reply may generate: a small local model can fall into a repeating loop,
+    # and Ollama then keeps going (it shifts the context instead of stopping).
+    ollama_num_predict: int = 4096
     # Other models users can pick per conversation, "provider:model". Each is offered only when
     # usable (integration installed, API key set). The default model is always offered.
     llm_alternatives: list[str] = ["ollama:qwen3:8b", "google_genai:gemini-3.1-flash-lite"]
@@ -71,10 +74,19 @@ class Settings(BaseSettings):
     memory_write_delay_s: float = 45.0
     memory_recall_k: int = 5
     memory_min_score: float = 0.0
-    # Uploaded documents (PDF chat). Needs the embedding model (Ollama nomic-embed-text).
+    # Uploaded files (PDF, pictures, Word, PowerPoint, Excel, text). Needs the embedding model
+    # (Ollama nomic-embed-text).
     documents_enabled: bool = True
     documents_max_mb: int = 25
     documents_max_pages: int = 500
+    # Text recognition (OCR) in pictures and scanned PDF pages: RapidOCR, runs locally.
+    ocr_enabled: bool = True
+    documents_ocr_max_pages: int = 100  # scanned pages read per PDF
+    # A vision model ("provider:model") describes uploaded pictures and answers questions about
+    # them. Empty = off (pictures then get OCR text only). Any vision-capable model works, e.g.
+    # "google_genai:gemini-3.1-flash-lite" (pictures then go to Google).
+    vision_model: str = "ollama:qwen3-vl:8b-instruct"
+    vision_keep_alive_s: int = 600  # how long Ollama keeps the vision model loaded after use
     # Observability: OTLP/HTTP traces endpoint, e.g. Phoenix http://localhost:6006/v1/traces.
     otel_endpoint: str | None = None
     # Extra exporter headers, "k=v,k2=v2", e.g. "authorization=Bearer <phoenix api key>".

@@ -4,8 +4,8 @@ Nexus is a self-hosted AI assistant that does real work through
 [Model Context Protocol](https://modelcontextprotocol.io) servers: it queries databases, browses
 the web, reads and writes files, runs Python in a sandbox, analyzes CSV and Excel files,
 looks things up on Wikipedia, in research papers and in YouTube videos, checks the weather,
-reads git history, searches documentation, chats with your PDFs and, once you connect your
-accounts, uses Gmail, Calendar, Drive, Notion and GitHub. It runs on a local model
+reads git history, searches documentation, answers questions about the files and photos you
+upload and, once you connect your accounts, uses Gmail, Calendar, Drive, Notion and GitHub. It runs on a local model
 by default (Ollama), so your data stays on your machine.
 
 - **Any LLM:** Ollama (default `qwen3:8b`), Anthropic, OpenAI, Google, or any OpenAI-compatible
@@ -17,18 +17,22 @@ by default (Ollama), so your data stays on your machine.
   Every call is audited.
 - **Memory:** per-user long-term memory (editable in the UI), plus rolling summaries for long
   conversations.
-- **Chat with PDFs:** upload in the chat; answers cite file and page.
+- **Chat with any upload:** PDFs (scanned ones too), photos, screenshots and other pictures,
+  Word, PowerPoint, Excel and text files. Text in pictures and scans is read with OCR, and a
+  local vision model describes each picture and answers questions about it. Answers cite the
+  file and page, slide or sheet.
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
   viewer), and an end-to-end evaluation suite.
 
 ## Quick start (development)
 
 Requirements: Docker Desktop, [uv](https://docs.astral.sh/uv/), Node 22+, and
-[Ollama](https://ollama.com) with two models:
+[Ollama](https://ollama.com) with these models:
 
 ```bash
 ollama pull qwen3:8b
 ollama pull nomic-embed-text
+ollama pull qwen3-vl:8b-instruct   # optional (6 GB): describes pictures, answers questions about them
 ```
 
 Then:
@@ -48,6 +52,8 @@ Sign in with `NEXUS_ADMIN_EMAIL` / `NEXUS_ADMIN_PASSWORD`. Things to try:
 - "Open https://example.com in the browser and tell me where its link goes."
 - "Save a note titled 'Ideas' with …" (asks for your approval first)
 - Attach a PDF with the paperclip, then ask about it.
+- Paste a screenshot or attach a photo: "What's in this picture?", "What's the total on this
+  receipt?", "What colour is the car on the left?"
 - "How much is 250 US dollars in euros?" · "What's the weather in Pune tomorrow?"
 - "Put sales.csv in my workspace … which region sold the most?" (SQL over the file)
 - "Use Python to find the sum of all primes below 100000."
@@ -83,7 +89,7 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 | Browser (Playwright, headless and isolated) | works out of the box | — |
 | PostgreSQL (read-only role, demo schema) | works out of the box | — |
 | Context7 (library documentation) | works out of the box | optional `CONTEXT7_API_KEY` raises its rate limits |
-| Documents (uploaded PDFs) | built in | — |
+| Documents (uploads: PDF, pictures, Word, PowerPoint, Excel, text) | built in | optional vision model (`ollama pull qwen3-vl:8b-instruct`) |
 | Notion | needs sign-in | click **Connect** in the Servers panel |
 | GitHub | needs a token | `GITHUB_PERSONAL_ACCESS_TOKEN` (free) |
 | Gmail, Calendar, Drive | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
@@ -99,6 +105,29 @@ Servers are configured in [`config/mcp_servers.yaml`](config/mcp_servers.yaml), 
 rules in [`config/policy.yaml`](config/policy.yaml). OAuth tokens are stored encrypted (Fernet)
 in Postgres and refreshed automatically. A connected account is usable only by the user who
 connected it.
+
+## Uploads and pictures
+
+Attach files with the paperclip, by dropping them on the chat, or paste a screenshot into the
+message box (up to 25 MB each). Supported: PDF, pictures (JPEG, PNG, WebP, HEIC, GIF, BMP,
+TIFF), Word (.docx), PowerPoint (.pptx), Excel (.xlsx) and text files (.txt, .md, .csv, .json,
+.html, code). Old .doc/.ppt/.xls files need saving in the new format first.
+
+- **Text recognition (OCR)** runs locally with [RapidOCR](https://github.com/RapidAI/RapidOCR)
+  (PP-OCR models on ONNX Runtime, bundled; no download). It reads pictures and scanned PDF
+  pages (up to 100 per PDF, `NEXUS_DOCUMENTS_OCR_MAX_PAGES`), about a second each. Its models
+  read English and Chinese best.
+- **The vision model** (`NEXUS_VISION_MODEL`, default `ollama:qwen3-vl:8b-instruct`) describes
+  each picture when it is uploaded (about 20 s), so the description and the text found in the
+  picture can be searched and are shown to the chat model with every message. For anything the
+  description doesn't cover (counting, colours, small details) the agent calls
+  `documents__ask_image`, which shows the picture to the vision model again with the question.
+  This works with any chat model, including the text-only default.
+- Pictures are kept (as JPEG, at most 2048 px) so they can be looked at again; other uploads
+  keep only their text. Deleting the upload or the conversation deletes them.
+- Without the vision model (empty `NEXUS_VISION_MODEL`, or not pulled), pictures still get
+  their OCR text; a picture with no text is then refused with the reason. Any vision-capable
+  model works, e.g. `google_genai:gemini-3.1-flash-lite` (pictures then go to Google).
 
 ## Choosing the model
 
@@ -136,17 +165,31 @@ answer (tools take well under a second). The Activity dashboard shows the split 
 under **Where the time goes**, and hovering a turn's duration in **Conversations** shows it per
 message. Nexus keeps the time down by:
 
-- **Reusing Ollama's prompt cache.** The system prompt and the tool list stay identical from
-  one message to the next, and per-message context (clock, memories, PDF passages) goes after
-  the user's message. Ollama then reads only the new part of the conversation instead of all
-  of it on every message.
+- **Reusing Ollama's prompt cache.** Ollama keeps what it has read and reuses the longest
+  unchanged start of the next prompt. Nexus orders the prompt for that: system prompt and tool
+  definitions first (identical within a conversation), the running summary, the conversation,
+  and per-message context (clock, memories, file passages) after the user's message.
+- **A tool list that stays put.** Tool definitions sit at the very start of the prompt, so any
+  change there makes the model read the whole conversation again. The list changes only when a
+  message clearly needs a tool it lacks (small talk and follow-ups like "thanks!" or "and in
+  London?" never change it), and new tools are appended.
+- **Reading ahead while you read.** After each reply, Nexus has the local model read the
+  conversation as your next message will send it, so that message only reads its own words.
+  Summarizing older turns of a long chat also happens then, not while you wait. A new message
+  cancels this work.
 - **Showing only relevant tools**: of the best-matching tools, those that match the request
   clearly less well than the best one are left out, so the model reads a few tool definitions
   instead of dozens (a database question sees the 5 database tools, not 13 mixed ones).
-- **A tool list that changes only when needed**: a message adds a tool only if it is among the
-  best matches and not shown yet.
+- **A cap on reply length** (`NEXUS_OLLAMA_NUM_PREDICT`, 4096 tokens), so a model stuck
+  repeating itself can't hold a conversation for minutes.
 - **Keeping the model loaded** (`NEXUS_OLLAMA_KEEP_ALIVE_S`) and loading it at startup.
 - **Memory extraction after the chat goes quiet**, so it never competes with your next message.
+
+Measured on an M5 with 24 GB (qwen3:8b, the same 7-message conversation: time zones, small
+talk, weather, a unit conversion, listing files): 77 s in total before, 37 s after; time spent
+reading the prompt fell from 46 s to 11 s. Messages that keep their tools read in 0.1-0.5 s.
+A message that switches topic and needs new tools still reads the conversation once (about
+1 s per 1,000 tokens).
 
 What you can do:
 
@@ -159,6 +202,9 @@ What you can do:
   memory with no noticeable quality loss.
 - **Start a new chat for a new topic.** Every message carries the conversation so far; a long
   chat costs more on every turn even with the cache.
+- **Try the MLX build of a model** on Apple Silicon (Ollama 0.40+): `qwen3.5:9b-mlx` read prompts
+  about 35% faster than qwen3:8b here (630 vs 460 tokens/s) and caches them the same way, but
+  took more steps per task (evals: 19/20 in 477 s against qwen3:8b's 20/20 in 453 s).
 - A hosted model (Anthropic, OpenAI, …) answers in a few seconds regardless of your machine.
 
 ## Security model
@@ -180,10 +226,10 @@ What you can do:
   [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
 - **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
   tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
-- **Evaluations:** `uv run nexus eval` runs 18 real tasks (SQL, multi-step SQL to file and to
-  note, time zones, browser, PDF, web search, library docs, interest calculation, currency,
-  weather, Wikipedia, paper lookup, YouTube, a CSV file, Python, git history) and checks each
-  against ground truth.
+- **Evaluations:** `uv run nexus eval` runs 20 real tasks (SQL, multi-step SQL to file and to
+  note, time zones, browser, PDF, a receipt picture (OCR), counting shapes in a picture (vision
+  model), web search, library docs, interest calculation, currency, weather, Wikipedia, paper
+  lookup, YouTube, a CSV file, Python, git history) and checks each against ground truth.
 
 ## Layout
 

@@ -85,7 +85,7 @@ async def test_each_run_uses_the_model_it_asks_for() -> None:
     out = await agent.ainvoke({"messages": [HumanMessage("switch")]}, cfg)
     assert out["messages"][-1].content == "from gemini"
     # the switched-to model sees the whole conversation, including the other model's reply
-    assert [str(m.content) for m in other.seen[0][1:]] == ["hi", "from local", "switch"]
+    assert [str(m.content) for m in other.seen[0][1:]] == ["hi\n", "from local", "switch\n"]
     cfg["configurable"]["model"] = None
     out = await agent.ainvoke({"messages": [HumanMessage("back")]}, cfg)
     assert out["messages"][-1].content == "local again"

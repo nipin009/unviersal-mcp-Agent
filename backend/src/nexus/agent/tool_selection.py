@@ -17,6 +17,7 @@ import asyncio
 import hashlib
 import math
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -80,7 +81,15 @@ def tool_text(spec: ToolSpec, server_context: str = "") -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    return [w for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 1]
+    return [_singular(w) for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 1]
+
+
+def _singular(word: str) -> str:
+    """Crude plural folding, so "mails" meets "mail" and "files" meets "file" (applied to both
+    the request and the tool text, so imperfect stems still match each other)."""
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -109,9 +118,19 @@ class ToolSelector:
     semantic_margin: float = 0.06
     keyword_share: float = 0.5
     min_tools: int = 3
+    # A request "clearly needs" a tool when some tool shares its words this well, or is this
+    # close in meaning. Small talk and follow-ups ("thanks!", "and in London?") score below
+    # (measured with nomic-embed-text: ~0.49-0.58 vs >= 0.64 for real requests), and then the
+    # tool list of the conversation is left exactly as it is.
+    need_keyword: float = 1.0
+    need_semantic: float = 0.62
+    need_covered: int = 2  # the list is kept when it already holds this many best matches
     _cache: dict[str, list[float]] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    _embeddings_ok: bool = True
+    # After an embedding failure, rank by keywords alone for this long, then try again.
+    retry_after_s: float = 60.0
+    embed_batch: int = 32  # texts per embedding request (one huge request can crash Ollama)
+    _embeddings_down_until: float = 0.0
 
     def active(self, specs: Sequence[ToolSpec]) -> bool:
         return len(specs) > self.threshold
@@ -129,14 +148,17 @@ class ToolSelector:
         """The tools to bind for a request.
 
         With `shown` (the tools bound on the previous call) and `sticky_max`, the previous set is
-        kept as is (same order) and only the few best matches it lacks are appended. An
-        identical tool list keeps the prompt prefix identical, which lets a local model server
-        reuse its cache of the conversation instead of reading it all again. When the merged
-        set would exceed `sticky_max`, a fresh selection is made."""
+        kept as is (same order) unless the request clearly needs a tool it lacks; then the few
+        best matches are appended at the end. Tool definitions sit at the start of the prompt
+        (in the system message), so any change there makes a local model server read the whole
+        conversation again (measured: ~17 s for 7.7k tokens on an M5, against ~0.3 s when the
+        list is unchanged). When the merged set would exceed `sticky_max`, a fresh selection
+        is made."""
         if not self.active(specs):
             return list(specs)
         keep = (keep or set()) | set(self.pinned)
-        ranked = self.relevant(await self.rank_scored(specs, query, context))
+        scored = await self.rank_scored(specs, query, context)
+        ranked = self.relevant(scored)
         by_name = {s.qualified_name: s for s in specs}
 
         def with_core(names: set[str]) -> set[str]:
@@ -146,7 +168,11 @@ class ToolSelector:
 
         base = [n for n in shown if n in by_name]
         if sticky_max and base:
-            needed = with_core({s.qualified_name for s in ranked[: self.sticky_add]} | keep)
+            best = [s.qualified_name for s in ranked[: self.need_covered]]
+            wanted: set[str] = set()
+            if self.clear_need(scored) and any(n not in base for n in best):
+                wanted = with_core({s.qualified_name for s in ranked[: self.sticky_add]})
+            needed = wanted | keep
             new = [s.qualified_name for s in specs if s.qualified_name in needed - set(base)]
             if len(base) + len(new) <= sticky_max:
                 return [by_name[n] for n in [*base, *new]]
@@ -179,6 +205,12 @@ class ToolSelector:
             for i in order
         ]
 
+    def clear_need(self, ranked: Sequence[Ranked]) -> bool:
+        """Whether the request names something a tool does (see need_keyword/need_semantic)."""
+        if any(r.keyword >= self.need_keyword for r in ranked):
+            return True
+        return any(r.semantic is not None and r.semantic >= self.need_semantic for r in ranked)
+
     def relevant(self, ranked: Sequence[Ranked]) -> list[ToolSpec]:
         """The top_k best, minus weak matches. Without embeddings there is no reliable measure
         of "weak", so the top_k are kept as they are."""
@@ -198,14 +230,16 @@ class ToolSelector:
 
     # ------------------------------------------------------------------ scoring
     async def _semantic_scores(self, texts: Sequence[str], query: str) -> list[float] | None:
-        if self.embeddings is None or not self._embeddings_ok:
+        if self.embeddings is None or time.monotonic() < self._embeddings_down_until:
             return None
         try:
             vectors = await self._vectors(texts)
             q = await self.embeddings.aembed_query(f"search_query: {query[:2000]}")
         except Exception as exc:  # embedding model unavailable: degrade, don't fail the run
-            log.warning("tool_embeddings_unavailable", error=str(exc)[:200])
-            self._embeddings_ok = False
+            log.warning(
+                "tool_embeddings_unavailable", error=str(exc)[:200], retry_in_s=self.retry_after_s
+            )
+            self._embeddings_down_until = time.monotonic() + self.retry_after_s
             return None
         return [_cosine(q, v) for v in vectors]
 
@@ -214,12 +248,14 @@ class ToolSelector:
         keys = [hashlib.sha1(t.encode()).hexdigest() for t in texts]  # noqa: S324
         async with self._lock:
             missing = [(k, t) for k, t in zip(keys, texts, strict=True) if k not in self._cache]
-            if missing:
+            for start in range(0, len(missing), self.embed_batch):
+                batch = missing[start : start + self.embed_batch]
                 vectors = await self.embeddings.aembed_documents(
-                    [f"search_document: {t}" for _, t in missing]
+                    [f"search_document: {t}" for _, t in batch]
                 )
-                for (k, _), vec in zip(missing, vectors, strict=True):
-                    self._cache[k] = vec
+                for (k, _), vec in zip(batch, vectors, strict=True):
+                    self._cache[k] = vec  # kept even if a later batch fails
+            if missing:
                 log.info("tool_embeddings_cached", added=len(missing), total=len(self._cache))
         return [self._cache[k] for k in keys]
 

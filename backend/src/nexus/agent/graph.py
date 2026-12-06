@@ -13,6 +13,12 @@ tool-using answer for completeness and can send the agent back once.
 `interrupt()` *before anything executes* (on resume the node re-runs from the top, so no side
 effect is ever duplicated). Resume with `Command(resume={tool_call_id: {...}})`, see
 `ApprovalResponse`.
+
+A server can also ask the user to confirm a call itself (MCP form elicitation, e.g. Google
+before releasing mail from other senders). `tools` then records the call in `pending_inputs`
+and `ask_input` pauses on the server's question (same approval channel, items with
+`kind: "input"`); on resume it calls the tool again with the answer. Nothing ran on the server
+before the answer, and `ask_input` does nothing before its interrupt, so resuming is safe.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ from nexus.agent.context import (
     current_turn,
     is_user_message,
     note,
+    summary_note,
     text_of,
     turn_start,
 )
@@ -56,7 +63,14 @@ from nexus.agent.prompts import build_system_prompt, build_turn_context
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
 from nexus.documents.library import DocumentLibrary
-from nexus.mcp.hub import MCPHub, ToolNotFoundError, ToolSpec, result_to_text
+from nexus.mcp.hub import (
+    MCPHub,
+    ToolInputRequired,
+    ToolNotFoundError,
+    ToolSpec,
+    elicit_responses,
+    result_to_text,
+)
 from nexus.mcp.local import ToolContext, tool_context
 from nexus.memory.store import MemoryStore
 from nexus.observability.logging import get_logger
@@ -77,6 +91,20 @@ _INTENT = re.compile(
 NUDGE = (
     "[system] You described a next step but did not call a tool. If more work is needed, call "
     "the tool now. Otherwise give your final answer."
+)
+
+# "The description doesn't say how many…": the model gave up on a picture it can look at.
+_NOT_IN_TEXT = re.compile(
+    r"\b(does not|doesn't|did not|didn't|do not|don't)\s+(specify|mention|provide|say|state|"
+    r"show|include|describe|indicate|give)\b|\b(not|isn't|aren't)\s+(specified|mentioned|"
+    r"provided|stated|described|given|included)\b|\b(cannot|can't|unable to|not possible to)\s+"
+    r"(determine|tell|see|count|identify|confirm)\b",
+    re.IGNORECASE,
+)
+ASK_IMAGE = "documents__ask_image"
+LOOK_NUDGE = (
+    "[system] The picture's description is only a short summary. Call documents__ask_image with "
+    "the user's question: it looks at the picture itself. Then answer from what it sees."
 )
 
 AUTO_RETRIEVAL = "documents__search_auto"  # audit name of the per-message passage retrieval
@@ -111,12 +139,57 @@ class AgentState(TypedDict):
     summary_upto: NotRequired[int]
     turn_context: NotRequired[str | None]  # per-turn note (clock, memories, passages)
     shown_tools: NotRequired[list[str]]  # tools bound on the last model call, in order
+    pending_inputs: NotRequired[list[dict[str, Any]]]  # calls waiting for the user's answer
 
 
 class ApprovalResponse(TypedDict, total=False):
     decision: Literal["approve", "approve_session", "reject", "edit"]
     args: dict[str, Any]  # replacement arguments when decision == "edit"
     message: str  # optional reason, shown to the model on reject
+    # kind "input" requests: input key -> {"action": "accept"|"decline", "content": {...}}
+    inputs: dict[str, dict[str, Any]]
+
+
+def input_request_item(pending: dict[str, Any]) -> dict[str, Any]:
+    """The approval-card item for a call the server wants confirmed (MCP form elicitation)."""
+    prompts = []
+    for key, req in (pending.get("requests") or {}).items():
+        params = req.get("params") or {}
+        if req.get("method") != "elicitation/create":
+            continue
+        prompts.append(
+            {
+                "key": key,
+                "mode": params.get("mode") or "form",
+                "message": str(params.get("message") or ""),
+                "schema": params.get("requestedSchema"),
+                "url": params.get("url"),
+            }
+        )
+    return {
+        "tool_call_id": pending["tool_call_id"],
+        "tool": pending["name"],
+        "server": pending.get("server"),
+        "title": pending.get("title"),
+        "args": pending.get("args") or {},
+        "kind": "input",
+        "risk": pending.get("risk"),
+        "approval": "ask",
+        "reason": "the server asks you to confirm",
+        "prompts": prompts,
+    }
+
+
+def input_answers(pending: dict[str, Any], resp: ApprovalResponse) -> dict[str, dict[str, Any]]:
+    """The user's answers for each of the server's input requests; unanswered ones decline."""
+    given = {} if resp.get("decision") == "reject" else (resp.get("inputs") or {})
+    answers: dict[str, dict[str, Any]] = {}
+    for key, req in (pending.get("requests") or {}).items():
+        if req.get("method") != "elicitation/create":
+            continue  # sampling / roots: not offered by this client
+        a = given.get(key)
+        answers[key] = a if isinstance(a, dict) else {"action": "decline"}
+    return answers
 
 
 @dataclass
@@ -129,6 +202,11 @@ class AgentConfig:
     context_budget_tokens: int = 0  # 0 = send the whole conversation
     recall_k: int = 5
     doc_passages_k: int = 4  # passages auto-retrieved per message from attached documents
+    doc_pictures_max: int = 3  # attached pictures whose description is added to every message
+    # After a reply: summarize once the conversation exceeds this share of the budget, and
+    # have a local model read the conversation ahead of the next message (see after_turn).
+    summarize_after_turn_at: float = 0.75
+    prewarm: bool = True
     # Keep earlier turns' tools bound (up to this many) so the prompt prefix stays identical
     # and the model server can reuse its cache of the conversation. 0 = select afresh each call.
     sticky_tools_max: int = 24
@@ -151,6 +229,51 @@ def with_context(messages: list[AnyMessage], context: str) -> list[AnyMessage]:
     start = turn_start(messages)
     at = start + 1 if messages and is_user_message(messages[start]) else 0
     return [*messages[:at], note(context), *messages[at:]]
+
+
+def _is_ollama(model: Any) -> bool:
+    return type(model).__name__ == "ChatOllama"
+
+
+def _line_ended(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """A user-side message ending on a bare word gets a newline. Ollama's Qwen3 template appends
+    " /no_think" to the last user message; glued to a final name ("…my repo jevjarvis /no_think")
+    the model reads it as part of the name and passes "jevjarvis/no_think" as an argument. A
+    message ending like a sentence is left as is: small models are sensitive to any change in
+    the prompt (a newline after every question measurably changed qwen3:8b's SQL)."""
+    out: list[AnyMessage] = []
+    for m in messages:
+        if isinstance(m, HumanMessage) and isinstance(m.content, str):
+            tail = m.content.rstrip()[-1:]
+            if tail and tail not in ".?!" and not m.content.endswith("\n"):
+                m = m.model_copy(update={"content": m.content + "\n"})
+        out.append(m)
+    return out
+
+
+def attached_file_tools(state: Any) -> set[str]:
+    """With files attached, their tools stay in view whatever the message's words: "how many
+    people are there?" matches no file tool, yet is about the attached photo."""
+    docs = state.get("documents") or []
+    if not docs:
+        return set()
+    names = {"documents__search", "documents__read_pages"}
+    if any(d.endswith("(picture)") for d in docs):
+        names.add(ASK_IMAGE)
+    return names
+
+
+def gave_up_on_picture(state: Any) -> bool:
+    """The reply says the picture's description doesn't cover the question, though a picture
+    is attached and the model hasn't looked at it this turn."""
+    last = state["messages"][-1]
+    text = last.content if isinstance(last.content, str) else ""
+    if not any(d.endswith("(picture)") for d in state.get("documents") or []):
+        return False
+    turn = current_turn(state["messages"])
+    if any(c["name"] == ASK_IMAGE for m in turn if isinstance(m, AIMessage) for c in m.tool_calls):
+        return False
+    return bool(_NOT_IN_TEXT.search(text))
 
 
 def announces_unfinished_work(message: AIMessage) -> bool:
@@ -182,7 +305,9 @@ def _call_key(name: str, args: dict[str, Any]) -> str:
 
 def _doc_line(d: Any) -> str:
     if d.status == "ready":
-        return f"{d.filename} ({d.pages} pages)"
+        from nexus.documents.tools import _size
+
+        return f"{d.filename} ({_size(d)})"
     state = "still processing" if d.status == "processing" else f"failed: {d.error or ''}"
     return f"{d.filename} ({state})"
 
@@ -210,9 +335,14 @@ def build_agent(
     window = ContextWindow(model, cfg.context_budget_tokens) if cfg.context_budget_tokens else None
 
     def usable_specs(config: RunnableConfig) -> list[ToolSpec]:
-        # Read live, so servers added at runtime are usable; hide accounts of other users.
+        # Read live, so servers added at runtime are usable; hide accounts of other users, and
+        # tools the policy blocks (offering them only wastes the model's attention).
         user_id = config.get("configurable", {}).get("user_id")
-        return [s for s in hub.list_tools() if hub.can_use(s.server, user_id)]
+        return [
+            s
+            for s in hub.list_tools()
+            if hub.can_use(s.server, user_id) and policy.decide(s).approval != Approval.DENY
+        ]
 
     async def visible_tools(
         state: AgentState, config: RunnableConfig
@@ -222,7 +352,7 @@ def build_agent(
             return specs, False
         turn = current_turn(state["messages"])
         used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
-        keep = used | set(state.get("discovered_tools", []))
+        keep = used | set(state.get("discovered_tools", [])) | attached_file_tools(state)
         chosen = await selector.select(
             specs,
             _turn_query(turn),
@@ -257,6 +387,17 @@ def build_agent(
                     started = time.perf_counter()
                     hits = await documents.search(uid, request, ready, k=cfg.doc_passages_k)
                     out["doc_passages"] = [f"[{h.cite}]\n{h.text}" for h in hits]
+                    # Attached pictures are always in view (their description and text are
+                    # short): "what's in this photo?" matches no passage by its words.
+                    cited = {h.document_id for h in hits}
+                    pictures = [
+                        d
+                        for d in attached
+                        if d.kind == "image" and d.status == "ready" and d.id not in cited
+                    ]
+                    for d in pictures[: cfg.doc_pictures_max]:
+                        for _, text in await documents.read_pages(uid, d.id, 1, 1):
+                            out["doc_passages"].insert(0, f"[{d.filename}]\n{text}")
                     if audit is not None:  # visible in the activity views like a tool call
                         configurable = config.get("configurable", {})
                         await audit(
@@ -300,31 +441,41 @@ def build_agent(
         )
         return out
 
-    async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-        steps = state.get("steps", 0)
-        specs, partial = await visible_tools(state, config)
+    def compose(
+        specs: list[ToolSpec], partial: bool, prepared: Prepared, context: str | None
+    ) -> tuple[list[dict[str, Any]], list[AnyMessage]]:
+        """Tool definitions and messages for a model call. The order is chosen for a local
+        model server's prompt cache, which reuses the longest unchanged start of the prompt:
+        system prompt and tools (stable within a conversation), the running summary, the
+        conversation, and only then what is new for this message."""
         tool_defs = [to_llm_tool(s) for s in specs]
         if partial:
             tool_defs.append(find_tools_definition())
-        base = chat_model(config)
-        llm = base.bind_tools(tool_defs) if tool_defs else base
-        prepared = (
-            await window.prepare(dict(state), base)
-            if window
-            else Prepared(state["messages"], state.get("summary"), {})
-        )
         servers = {s.server for s in specs}
         system = SystemMessage(
             build_system_prompt(
                 {k: v for k, v in hub.server_instructions().items() if k in servers},
                 timezone=cfg.timezone,
                 partial_tools=partial,
-                summary=prepared.summary,
             )
         )
-        context = state.get("turn_context")
+        head: list[AnyMessage] = [system]
+        if prepared.summary:
+            head.append(summary_note(prepared.summary))
         history = with_context(prepared.messages, context) if context else prepared.messages
-        messages: list[AnyMessage] = [system, *history]
+        return tool_defs, [*head, *history]
+
+    async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        steps = state.get("steps", 0)
+        specs, partial = await visible_tools(state, config)
+        base = chat_model(config)
+        prepared = (
+            await window.prepare(dict(state), base)
+            if window
+            else Prepared(state["messages"], state.get("summary"), {})
+        )
+        tool_defs, messages = compose(specs, partial, prepared, state.get("turn_context"))
+        llm = base.bind_tools(tool_defs) if tool_defs else base
         if steps >= cfg.max_steps - 1:
             messages.append(
                 note(
@@ -332,7 +483,7 @@ def build_agent(
                     "with what you have and say what remains undone."
                 )
             )
-        response = await llm.ainvoke(messages, config)
+        response = await llm.ainvoke(_line_ended(messages), config)
         return {
             "messages": [response],
             "steps": steps + 1,
@@ -445,7 +596,9 @@ def build_agent(
                 name=FIND_TOOLS,
             )
 
-        async def run(p: _Planned) -> ToolMessage:
+        waiting: list[dict[str, Any]] = []  # calls the server wants the user to confirm
+
+        async def run(p: _Planned) -> ToolMessage | None:
             call_id = p.call["id"] or ""
             name = p.call["name"]
             args = p.call["args"]
@@ -480,6 +633,21 @@ def build_agent(
             started = time.perf_counter()
             try:
                 result = await hub.call_tool(name, args)
+            except ToolInputRequired as need:
+                await _audit(p, args, label, "input_required", _ms(started), None)
+                waiting.append(
+                    {
+                        "tool_call_id": call_id,
+                        "name": name,
+                        "args": args,
+                        "server": p.spec.server if p.spec else None,
+                        "title": p.spec.title if p.spec else None,
+                        "risk": p.decision.risk.value if p.decision else None,
+                        "request_state": need.request_state,
+                        "requests": need.requests,
+                    }
+                )
+                return None
             except Exception as exc:
                 err = f"{type(exc).__name__}: {exc}"
                 await _audit(p, args, label, "error", _ms(started), err)
@@ -532,10 +700,81 @@ def build_agent(
 
         messages = await asyncio.gather(*(run(p) for p in planned))
         return {
-            "messages": list(messages),
+            "messages": [m for m in messages if m is not None],
             "session_approvals": sorted(new_session_ok),
             "discovered_tools": sorted(discovered),
+            "pending_inputs": waiting,
         }
+
+    async def ask_input(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        """Pause on the server's own confirmation request, then repeat the call with the answer."""
+        configurable = config.get("configurable", {})
+        tool_context.set(ToolContext(configurable.get("user_id"), configurable.get("thread_id")))
+        pending = state.get("pending_inputs") or []
+        raw = interrupt(
+            {"type": "approval_request", "requests": [input_request_item(p) for p in pending]}
+        )
+        responses: dict[str, ApprovalResponse] = raw if isinstance(raw, dict) else {}
+        still: list[dict[str, Any]] = []
+
+        async def resolve(p: dict[str, Any]) -> ToolMessage | None:
+            call_id, name, args = p["tool_call_id"], p["name"], p.get("args") or {}
+            answers = input_answers(p, responses.get(call_id, {}))
+            choice = ", ".join(
+                str(next(iter((a.get("content") or {}).values()), a.get("action")))
+                for a in answers.values()
+            )
+            started = time.perf_counter()
+            status, error = "success", None
+            message: ToolMessage | None
+            try:
+                result = await hub.call_tool(
+                    name,
+                    args,
+                    input_responses=elicit_responses(answers),
+                    request_state=p.get("request_state"),
+                )
+            except ToolInputRequired as need:  # another question (or the answer was refused)
+                still.append({**p, "request_state": need.request_state, "requests": need.requests})
+                status = "input_required"
+                message = None
+            except Exception as exc:
+                status, error = "error", f"{type(exc).__name__}: {exc}"
+                message = ToolMessage(
+                    f"Tool call failed: {error}", tool_call_id=call_id, name=name, status="error"
+                )
+            else:
+                text = result_to_text(result, cfg.tool_result_max_chars)
+                if result.is_error:
+                    status, error = "error", text[:500]
+                message = ToolMessage(
+                    text,
+                    tool_call_id=call_id,
+                    name=name,
+                    status="error" if result.is_error else "success",
+                    artifact={"structured": result.structured_content, "args": args},
+                )
+            if audit is not None:
+                await audit(
+                    {
+                        "user_id": configurable.get("user_id"),
+                        "thread_id": configurable.get("thread_id"),
+                        "tool_call_id": call_id,
+                        "server": p.get("server"),
+                        "tool": name,
+                        "risk": p.get("risk"),
+                        "decision": f"server asked: {choice}"[:120],
+                        "status": status,
+                        "duration_ms": _ms(started),
+                        "args": args,
+                        "error": error,
+                        "run_id": configurable.get("run_id"),
+                    }
+                )
+            return message
+
+        results = await asyncio.gather(*(resolve(p) for p in pending))
+        return {"messages": [m for m in results if m is not None], "pending_inputs": still}
 
     async def limit(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
@@ -562,6 +801,13 @@ def build_agent(
             # Drop the empty message (it would show as a blank bubble) and ask again.
             return {
                 "messages": [RemoveMessage(id=last.id), note(EMPTY_NUDGE)],
+                "nudges": state.get("nudges", 0) + 1,
+            }
+        if gave_up_on_picture(state) and last.id:
+            log.info("picture_not_looked_at")
+            # Drop the give-up answer: the conversation keeps only the answer after looking.
+            return {
+                "messages": [RemoveMessage(id=last.id), note(LOOK_NUDGE)],
                 "nudges": state.get("nudges", 0) + 1,
             }
         return {"messages": [note(NUDGE)], "nudges": state.get("nudges", 0) + 1}
@@ -608,7 +854,7 @@ def build_agent(
         if not isinstance(last, AIMessage) or steps >= cfg.max_steps - 1:
             return "__end__"
         if state.get("nudges", 0) < MAX_NUDGES and (
-            is_empty_reply(last) or announces_unfinished_work(last)
+            is_empty_reply(last) or announces_unfinished_work(last) or gave_up_on_picture(state)
         ):
             return "nudge"
         if is_empty_reply(last):
@@ -621,23 +867,73 @@ def build_agent(
             return "reflect"
         return "__end__"
 
+    def after_tools(state: AgentState) -> Literal["ask_input", "agent"]:
+        return "ask_input" if state.get("pending_inputs") else "agent"
+
     def after_reflect(state: AgentState) -> Literal["agent", "__end__"]:
         return "agent" if isinstance(state["messages"][-1], HumanMessage) else "__end__"
+
+    async def compact(state: AgentState) -> dict[str, Any]:
+        """Never routed to: `after_turn` records its summary as this node's update, so the
+        finished conversation stays finished (its only edge leads to the end)."""
+        return {}
+
+    async def after_turn(config: RunnableConfig) -> None:
+        """Work done while the user reads the answer, so the next message starts sooner.
+
+        1. Summarize older turns once the conversation nears the budget (instead of making the
+           next message wait for it).
+        2. With a local Ollama model: have it read the conversation as the next message will
+           send it (same system prompt, tools, summary and history), so the next call finds
+           it all in the prompt cache and reads only the new message. Cancelled when the user
+           sends a message first."""
+        snapshot = await compiled.aget_state(config)
+        if snapshot.next or not snapshot.values.get("messages"):
+            return  # waiting for an approval, or empty
+        state = dict(snapshot.values)
+        base = chat_model(config)
+        prepared = Prepared(state["messages"], state.get("summary"), {})
+        if window is not None:
+            prepared = await window.prepare(state, base, at=cfg.summarize_after_turn_at)
+            if prepared.updates:
+                await compiled.aupdate_state(config, prepared.updates, as_node="compact")
+        if not cfg.prewarm or not _is_ollama(base):
+            return
+        names = state.get("shown_tools") or []
+        usable = usable_specs(config)
+        by_name = {s.qualified_name: s for s in usable}
+        specs = [by_name[n] for n in names if n in by_name]
+        partial = selector is not None and selector.active(usable)
+        tool_defs, messages = compose(specs, partial, prepared, None)
+        # A stand-in for the next message: Ollama's template marks the last user message, so
+        # the real conversation must not end on one here.
+        messages.append(HumanMessage("…"))
+        quiet = base.model_copy(update={"num_predict": 1})
+        llm = quiet.bind_tools(tool_defs) if tool_defs else quiet
+        started = time.perf_counter()
+        await llm.ainvoke(_line_ended(messages))
+        log.info("prompt_prewarmed", ms=_ms(started), tools=len(tool_defs), messages=len(messages))
 
     graph = StateGraph(AgentState)
     graph.add_node("prepare", prepare)
     graph.add_node("agent", agent)
     graph.add_node("tools", tools)
+    graph.add_node("ask_input", ask_input)
     graph.add_node("limit", limit)
     graph.add_node("nudge", nudge)
     graph.add_node("give_up", give_up)
     graph.add_node("reflect", check)
+    graph.add_node("compact", compact)
     graph.add_edge(START, "prepare")
     graph.add_edge("prepare", "agent")
     graph.add_conditional_edges("agent", route)
-    graph.add_edge("tools", "agent")
+    graph.add_conditional_edges("tools", after_tools)
+    graph.add_conditional_edges("ask_input", after_tools)
     graph.add_edge("limit", END)
     graph.add_edge("nudge", "agent")
     graph.add_edge("give_up", END)
     graph.add_conditional_edges("reflect", after_reflect)
-    return graph.compile(checkpointer=checkpointer, name="nexus")
+    graph.add_edge("compact", END)
+    compiled = graph.compile(checkpointer=checkpointer, name="nexus")
+    compiled.nexus_after_turn = after_turn  # type: ignore[attr-defined]
+    return compiled

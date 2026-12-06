@@ -45,7 +45,7 @@ async def test_consecutive_turns_share_the_prompt_prefix() -> None:
     assert re.search(r"\d\d:\d\d", system) is None  # no clock: it would change every minute
     # with nothing to add for the turn, no context note: turn 2 extends turn 1's prompt exactly
     assert [m.content for m in second[: len(first)]] == [m.content for m in first]
-    assert str(second[-1].content) == "and again"
+    assert str(second[-1].content) == "and again\n"  # line-ended for Ollama (see _line_ended)
 
 
 def test_context_note_goes_after_the_turns_first_message() -> None:
@@ -74,6 +74,23 @@ async def test_selector_keeps_the_previous_tool_list_unless_a_best_match_is_miss
     # over the cap: a fresh selection instead
     fresh = await sel.select(specs, "run a SQL query", shown=shown, sticky_max=12)
     assert len(fresh) == 8 and "db__execute_sql" in [s.qualified_name for s in fresh]
+    # small talk and follow-ups need no new tool: the list stays exactly as it was
+    for chat in ["thanks!", "and in London?", "hi, how are you?"]:
+        kept = await sel.select(specs, chat, shown=shown, sticky_max=20)
+        assert [s.qualified_name for s in kept] == shown, chat
+    # tools used in the turn are still added even then
+    used = await sel.select(specs, "thanks!", keep={"db__execute_sql"}, shown=shown, sticky_max=20)
+    assert [s.qualified_name for s in used] == [*shown, "db__execute_sql"]
+
+
+async def test_clear_need_from_meaning_or_words() -> None:
+    from nexus.agent.tool_selection import Ranked
+
+    sel = ToolSelector(embeddings=None)
+    s = _spec("x", "t", "d")
+    assert sel.clear_need([Ranked(s, 1.7, 0.50)])  # shares the request's words
+    assert sel.clear_need([Ranked(s, 0.0, 0.65)])  # close in meaning
+    assert not sel.clear_need([Ranked(s, 0.0, 0.58), Ranked(s, 0.4, None)])  # "thanks!"
 
 
 def test_last_turns() -> None:
@@ -120,3 +137,105 @@ async def test_memory_extraction_waits_for_a_quiet_moment_and_batches_turns() ->
     await asyncio.sleep(0.4)
     assert writer.turns == ["q1", "q2"]  # both turns, once, in order
     await rt.drain()
+
+
+class ChatOllama(ScriptedModel):
+    """Named like the real class: after_turn prewarms only for a local Ollama model."""
+
+    num_predict: int | None = None
+
+
+def _ollama_agent(script: list[AIMessage], **cfg: Any) -> tuple[Any, ChatOllama]:
+    model = ChatOllama(script=script)
+    agent = build_agent(
+        model,
+        FakeHub(),  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(timezone="UTC", **cfg),
+        checkpointer=InMemorySaver(),
+    )
+    return agent, model
+
+
+async def test_prewarm_reads_exactly_what_the_next_message_starts_with() -> None:
+    agent, model = _ollama_agent(
+        [
+            AIMessage("first answer"),
+            AIMessage("(warm-up output, discarded)"),
+            AIMessage("second answer"),
+        ]
+    )
+    await agent.ainvoke({"messages": [HumanMessage("hello")]}, _cfg())
+    await agent.nexus_after_turn(_cfg())
+    await agent.ainvoke({"messages": [HumanMessage("and again")]}, _cfg())
+    _, warm, second = model.seen
+    # the warm-up sends the conversation so far plus a stand-in for the next message ...
+    assert [m.content for m in warm[:-1]] == [m.content for m in second[: len(warm) - 1]]
+    assert warm[-1].content != second[len(warm) - 1].content  # "…" vs the real message
+    assert model.bound[1] == model.bound[2]  # ... with the same tools
+    state = await agent.aget_state(_cfg())
+    assert state.next == ()  # still finished; the warm-up is not part of the conversation
+    assert [m.content for m in state.values["messages"]] == [
+        "hello",
+        "first answer",
+        "and again",
+        "second answer",
+    ]
+
+
+async def test_after_turn_summarizes_while_the_user_reads() -> None:
+    long = "word " * 300
+    script = [AIMessage(f"answer {i} {long}") for i in range(4)]
+    agent, model = _ollama_agent(
+        [*script, AIMessage("- earlier: four questions")],
+        context_budget_tokens=2000,
+        prewarm=False,
+    )
+    for i in range(4):
+        await agent.ainvoke({"messages": [HumanMessage(f"question {i}")]}, _cfg())
+    calls = len(model.seen)
+    await agent.nexus_after_turn(_cfg())
+    assert len(model.seen) == calls + 1  # one summarizer call, no prewarm
+    state = await agent.aget_state(_cfg())
+    assert state.values["summary"] == "- earlier: four questions"
+    assert state.values["summary_upto"] > 0 and state.next == ()
+    # nothing to do when already summarized
+    await agent.nexus_after_turn(_cfg())
+    assert len(model.seen) == calls + 1
+
+
+async def test_after_turn_skips_a_conversation_awaiting_approval() -> None:
+    agent, model = _ollama_agent([])
+    await agent.nexus_after_turn(_cfg())  # no conversation yet: nothing to do
+    assert model.seen == []
+
+
+async def test_new_message_cancels_the_after_turn_work() -> None:
+    from nexus.agent.runs import RunManager
+
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def slow(config: Any) -> None:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    model = ScriptedModel(script=[AIMessage("one"), AIMessage("two")])
+    agent = build_agent(
+        model,
+        FakeHub(),  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+    )
+    agent.nexus_after_turn = slow
+    runs = RunManager(agent, FakeHub(), PolicyEngine())  # type: ignore[arg-type]
+    events = [e async for e in runs.start("t1", "u1", {"messages": [HumanMessage("hi")]})]
+    assert events[-1] == {"type": "done", "status": "completed"}
+    await asyncio.wait_for(started.wait(), 2)
+    events = [e async for e in runs.start("t1", "u1", {"messages": [HumanMessage("again")]})]
+    assert cancelled.is_set() and events[-1]["status"] == "completed"
+    await runs.shutdown()

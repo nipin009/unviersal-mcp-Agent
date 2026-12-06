@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
-from nexus.mcp.hub import ToolNotFoundError, ToolSpec, qualify
+from nexus.mcp.hub import ToolInputRequired, ToolNotFoundError, ToolSpec, qualify
 from pydantic import Field
 
 
@@ -20,12 +20,14 @@ class ScriptedModel(BaseChatModel):
     script: list[AIMessage]
     seen: list[list[BaseMessage]] = Field(default_factory=list)
     structured: list[Any] = Field(default_factory=list)  # results for with_structured_output
+    bound: list[list[str]] = Field(default_factory=list)  # tool names bound on each call
 
     @property
     def _llm_type(self) -> str:
         return "scripted"
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> ScriptedModel:  # type: ignore[override]
+        self.bound.append([t["function"]["name"] if isinstance(t, dict) else str(t) for t in tools])
         return self
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Any:  # type: ignore[override]
@@ -51,6 +53,9 @@ class FakeHub:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.owners: dict[str, str] = {}  # server -> owning user id (OAuth servers)
+        # tool -> confirmation rounds the "server" asks for before running (form elicitation)
+        self.asks: dict[str, int] = {}
+        self.answers: list[tuple[str, dict[str, Any], str | None]] = []
         self._tools = {
             s.qualified_name: s
             for s in [
@@ -96,10 +101,47 @@ class FakeHub:
         return {"demo": "test server"}
 
     async def call_tool(
-        self, name: str, args: dict[str, Any], timeout: float | None = None
+        self,
+        name: str,
+        args: dict[str, Any],
+        timeout: float | None = None,
+        *,
+        input_responses: dict[str, Any] | None = None,
+        request_state: str | None = None,
     ) -> CallToolResult:
+        if input_responses is not None:
+            answers = {
+                k: r.model_dump(mode="json", exclude_none=True) for k, r in input_responses.items()
+            }
+            self.answers.append((name, answers, request_state))
+            choice = (answers.get("approval_choice") or {}).get("content", {})
+            if choice.get("approval_choice") == "DENY_ONCE":
+                return CallToolResult(content=[TextContent(type="text", text="withheld")])
+        if self.asks.get(name, 0) > 0:
+            self.asks[name] -= 1
+            raise ToolInputRequired(name, f"state-{len(self.answers)}", {"approval_choice": ASK})
         self.calls.append((name, args))
         return CallToolResult(content=[TextContent(type="text", text=f"{name} ok {args}")])
+
+
+ASK = {
+    "method": "elicitation/create",
+    "params": {
+        "mode": "form",
+        "message": "This agent needs permission to read **2 external items**. Allow?",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "approval_choice": {
+                    "type": "string",
+                    "enum": ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                    "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
+                }
+            },
+            "required": ["approval_choice"],
+        },
+    },
+}
 
 
 def _spec(server: str, name: str, ann: ToolAnnotations) -> ToolSpec:

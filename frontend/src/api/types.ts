@@ -59,6 +59,39 @@ export interface ApprovalRequestItem {
   risk: Risk;
   approval: ApprovalMode;
   reason: string;
+  /** "input": the server itself asks the user to confirm (MCP form elicitation). */
+  kind?: "input";
+  prompts?: InputPrompt[];
+}
+
+/** One question from the server: a form (JSON schema of flat fields) or a URL to open. */
+export interface InputPrompt {
+  key: string;
+  mode: "form" | "url";
+  message: string;
+  schema?: InputSchema | null;
+  url?: string | null;
+}
+
+export interface InputSchema {
+  type?: "object";
+  properties?: Record<string, InputField>;
+  required?: string[];
+}
+
+export interface InputField {
+  type?: "string" | "number" | "integer" | "boolean";
+  title?: string;
+  description?: string;
+  enum?: string[];
+  enumNames?: string[];
+  oneOf?: { const: string; title?: string }[];
+  default?: unknown;
+}
+
+export interface InputAnswer {
+  action: "accept" | "decline";
+  content?: Record<string, unknown>;
 }
 
 export interface ApprovalRequest {
@@ -76,7 +109,8 @@ export type ApprovalDecision =
   | { decision: "approve" }
   | { decision: "approve_session" }
   | { decision: "reject"; message?: string }
-  | { decision: "edit"; args: Record<string, unknown> };
+  | { decision: "edit"; args: Record<string, unknown> }
+  | { decision: "approve"; inputs: Record<string, InputAnswer> };
 
 export interface ServerStatus {
   name: string;
@@ -142,6 +176,9 @@ export interface DocumentInfo {
   chunks: number;
   size_bytes: number;
   created_at: string;
+  kind: "pdf" | "image" | "docx" | "pptx" | "xlsx" | "text";
+  unit: "page" | "slide" | "sheet" | "part" | "image";
+  notes: string | null; // e.g. which pages were read by OCR
 }
 
 export interface TimelinePoint {

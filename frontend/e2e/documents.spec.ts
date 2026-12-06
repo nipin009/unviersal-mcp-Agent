@@ -33,3 +33,29 @@ test("upload a PDF, wait for indexing, chat with it", async ({ page }) => {
   await expect(answer).toContainText("p. 3");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-pdf-answer.png` });
 });
+
+const RECEIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "receipt.png");
+
+test("attach a picture, see its preview, ask about it", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
+  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "New chat" }).first().click();
+  await expect(page.getByText("What can I do for you?")).toBeVisible();
+
+  // The picture's text is read (OCR) and the vision model describes it.
+  await page.getByTestId("file-input").setInputFiles(RECEIPT);
+  const chip = page.getByTestId("attachment").filter({ hasText: "receipt.png" });
+  await expect(chip).toHaveAttribute("data-status", "ready", { timeout: 180_000 });
+  await expect(chip).toContainText("picture");
+  await expect(chip.getByRole("img", { name: "receipt.png" })).toBeVisible(); // preview
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/9-picture-ready.png` });
+
+  await page.getByLabel("Message").fill("What is the total amount on this receipt?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Working…")).toBeHidden({ timeout: 180_000 });
+  const answer = page.getByTestId("assistant-message").last();
+  await expect(answer).toContainText("400.50");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/10-picture-answer.png` });
+});

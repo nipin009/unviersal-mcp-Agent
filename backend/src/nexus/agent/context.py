@@ -134,8 +134,12 @@ class ContextWindow:
         self.budget = budget_tokens
         self.tool_keep_chars = tool_keep_chars
 
-    async def prepare(self, state: dict[str, Any], model: BaseChatModel | None = None) -> Prepared:
-        """`model` overrides the summarizing model (the conversation's chosen model)."""
+    async def prepare(
+        self, state: dict[str, Any], model: BaseChatModel | None = None, *, at: float = 1.0
+    ) -> Prepared:
+        """`model` overrides the summarizing model (the conversation's chosen model). Older turns
+        are summarized once the window exceeds `at` x the budget: after a reply this runs with
+        a lower `at`, so the next message rarely has to wait for a summary."""
         summarizer = model or self.model
         messages: list[AnyMessage] = state["messages"]
         summary: str | None = state.get("summary")
@@ -143,7 +147,7 @@ class ContextWindow:
         window = messages[start:]
         updates: dict[str, Any] = {}
 
-        if summarizer is not None and estimate_tokens(window) > self.budget:
+        if summarizer is not None and estimate_tokens(window) > self.budget * at:
             cut = self._cut_point(messages, start)
             if cut > start:
                 try:
@@ -159,11 +163,13 @@ class ContextWindow:
         return Prepared(window, summary, updates)
 
     def _cut_point(self, messages: list[AnyMessage], start: int) -> int:
-        """Latest user-turn boundary that leaves the remainder within ~60% of the budget, but
-        never past the start of the current turn."""
+        """Earliest user-turn boundary that leaves the remainder within ~40% of the budget, but
+        never past the start of the current turn. Summarizing well below the budget makes it
+        rare: every summary rewrites the start of the conversation, which a local model must
+        then read again."""
         current = turn_start(messages)
         boundaries = [i for i in range(start + 1, current + 1) if is_user_message(messages[i])]
-        target = int(self.budget * 0.6)
+        target = int(self.budget * 0.4)
         for b in boundaries:  # earliest boundary that is enough keeps the most context
             if estimate_tokens(messages[b:]) <= target:
                 return b
@@ -199,3 +205,14 @@ class ContextWindow:
             else:
                 out.append(m)
         return out
+
+
+def summary_note(summary: str) -> HumanMessage:
+    """The running summary, as a note at the start of the conversation. Kept out of the system
+    prompt: the system prompt and the tool definitions then stay the same when the summary
+    changes, and a local model server keeps them cached."""
+    return note(
+        "[Summary of the earlier part of this conversation]\n"
+        + summary.strip()
+        + "\nThe messages that follow are the most recent part of the conversation."
+    )

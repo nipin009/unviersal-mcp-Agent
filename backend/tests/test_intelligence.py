@@ -103,7 +103,7 @@ async def test_window_shrinks_huge_current_turn_without_mutating_state() -> None
     assert len(str(msgs[2].content)) == 30_000  # state untouched
 
 
-async def test_agent_sends_summary_in_system_prompt() -> None:
+async def test_agent_sends_summary_after_the_system_prompt() -> None:
     model = ScriptedModel(script=[AIMessage("- earlier stuff"), AIMessage("final")])
     agent = build_agent(
         model,
@@ -114,7 +114,9 @@ async def test_agent_sends_summary_in_system_prompt() -> None:
     )
     out = await agent.ainvoke({"messages": [*_history(8), HumanMessage("now?")], "steps": 0}, cfg())
     sent = model.seen[-1]
-    assert "earlier stuff" in str(sent[0].content)
+    # the summary is a note right after the system prompt, which stays unchanged (cacheable)
+    assert "earlier stuff" not in str(sent[0].content)
+    assert "earlier stuff" in str(sent[1].content) and "[Summary" in str(sent[1].content)
     assert out["summary_upto"] > 0 and len(out["messages"]) == 8 * 4 + 2  # history kept whole
 
 

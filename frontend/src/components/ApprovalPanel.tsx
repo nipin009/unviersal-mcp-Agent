@@ -1,6 +1,7 @@
 import { ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import type { ApprovalDecision, ApprovalRequest, ApprovalRequestItem } from "../api/types";
+import { InputRequestItem } from "./InputRequestItem";
 import { Button, RiskBadge, splitToolName } from "./ui";
 
 /** Human-in-the-loop: review, edit, approve or reject each pending tool call. */
@@ -28,17 +29,30 @@ export function ApprovalPanel({
     >
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
         <ShieldAlert size={16} />
-        {items.length === 1 ? "Approval required" : `${items.length} actions need approval`}
+        {items.length === 1
+          ? items[0]?.kind === "input"
+            ? "Confirmation requested"
+            : "Approval required"
+          : `${items.length} actions need approval`}
       </div>
       <div className="space-y-3">
-        {items.map((r) => (
-          <ApprovalItem
-            key={r.tool_call_id}
-            item={r}
-            decided={decisions[r.tool_call_id]}
-            onDecide={(d) => decide(r.tool_call_id, d)}
-          />
-        ))}
+        {items.map((r) =>
+          r.kind === "input" ? (
+            <InputRequestItem
+              key={r.tool_call_id}
+              item={r}
+              decided={decisions[r.tool_call_id]}
+              onDecide={(d) => decide(r.tool_call_id, d)}
+            />
+          ) : (
+            <ApprovalItem
+              key={r.tool_call_id}
+              item={r}
+              decided={decisions[r.tool_call_id]}
+              onDecide={(d) => decide(r.tool_call_id, d)}
+            />
+          ),
+        )}
       </div>
       {items.length > 1 && (
         <div className="mt-3 flex justify-end">

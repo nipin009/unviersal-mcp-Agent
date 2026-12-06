@@ -123,6 +123,12 @@ export const api = {
     return (await res.json()) as DocumentInfo;
   },
   deleteDocument: (id: string) => request<void>("DELETE", `/documents/${id}`),
+  /** The picture of an image upload, as an object URL (revoke it when done). */
+  documentImage: async (id: string): Promise<string> => {
+    const res = await fetch(BASE + `/documents/${id}/image`, { headers: headers(false) });
+    if (!res.ok) throw await errorFrom(res);
+    return URL.createObjectURL(await res.blob());
+  },
   conversations: (days: number, mine: boolean, q: string) =>
     request<{ scope: "all" | "mine"; conversations: ConversationActivity[] }>(
       "GET",

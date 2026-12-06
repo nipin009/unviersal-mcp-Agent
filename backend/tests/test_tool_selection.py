@@ -104,7 +104,27 @@ async def test_falls_back_to_keywords_when_embeddings_fail() -> None:
     sel = ToolSelector(BrokenEmbeddings(), top_k=1, threshold=5)
     top = (await sel.rank(CATALOGUE, "browser snapshot of the page"))[0]
     assert top.qualified_name == "playwright__browser_snapshot"
-    assert sel._embeddings_ok is False  # stops retrying a dead embedding service
+    assert sel._embeddings_down_until > 0  # keyword-only for a while, then tries again
+    sel._embeddings_down_until = 0.0
+    assert (await sel._semantic_scores(["x"], "y")) is None  # tried again (still broken)
+
+
+async def test_embeds_in_batches() -> None:
+    sizes: list[int] = []
+
+    class Counting(BrokenEmbeddings):
+        async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+            sizes.append(len(texts))
+            return [[1.0, float(i)] for i, _ in enumerate(texts)]
+
+        async def aembed_query(self, text: str) -> list[float]:
+            return [1.0, 0.0]
+
+    emb = Counting()
+    sel = ToolSelector(emb, embed_batch=4)
+    scores = await sel._semantic_scores([f"tool {i}" for i in range(10)], "q")
+    assert scores is not None and len(scores) == 10
+    assert sizes == [4, 4, 2]
 
 
 async def test_find_tools_meta_tool_discovers_and_binds() -> None:

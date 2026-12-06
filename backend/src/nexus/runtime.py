@@ -241,6 +241,15 @@ def open_document_library(pool: Any, settings: Settings) -> DocumentLibrary | No
     except Exception as exc:
         log.warning("documents_unavailable", error=str(exc)[:200])
         return None
+    from nexus.documents.ocr import OCR
+    from nexus.documents.vision import create_vision
+
     return DocumentLibrary(
-        pool, emb, settings.embedding_model, max_pages=settings.documents_max_pages
+        pool,
+        emb,
+        settings.embedding_model,
+        max_pages=settings.documents_max_pages,
+        ocr=OCR() if settings.ocr_enabled else None,
+        ocr_max_pages=settings.documents_ocr_max_pages,
+        vision=create_vision(settings),
     )

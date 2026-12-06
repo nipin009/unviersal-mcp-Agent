@@ -53,6 +53,7 @@ def create_chat_model(
             temperature=temperature,
             reasoning=settings.llm_reasoning,
             num_ctx=settings.ollama_num_ctx,
+            num_predict=settings.ollama_num_predict,
             keep_alive=settings.ollama_keep_alive_s,
         )
 

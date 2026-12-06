@@ -26,7 +26,15 @@ import httpx2
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import CallToolResult, Implementation, TextContent, Tool, ToolAnnotations
+from mcp.types import (
+    CallToolResult,
+    ElicitResult,
+    Implementation,
+    InputRequiredResult,
+    TextContent,
+    Tool,
+    ToolAnnotations,
+)
 from opentelemetry.trace import Status, StatusCode
 
 from nexus import __version__
@@ -51,6 +59,43 @@ class ToolNotFoundError(KeyError):
 
 class ServerUnavailableError(RuntimeError):
     pass
+
+
+class ToolInputRequired(Exception):
+    """The server needs the user's answer before it runs the call (MCP form elicitation).
+
+    `requests` maps each input key to the server's request as JSON (`method`, `params` with
+    `mode`, `message`, `requestedSchema` or `url`). Call the tool again with the same arguments,
+    `request_state` echoed byte for byte, and `input_responses` built by `elicit_responses`.
+    Nothing has run on the server yet.
+    """
+
+    def __init__(self, tool: str, request_state: str | None, requests: dict[str, Any]) -> None:
+        super().__init__(f"{tool} needs the user's confirmation")
+        self.tool = tool
+        self.request_state = request_state
+        self.requests = requests
+
+
+def elicit_responses(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """`{key: {"action": "accept"|"decline"|"cancel", "content": {...}}}` as MCP input responses."""
+    out: dict[str, Any] = {}
+    for key, a in answers.items():
+        action = (
+            a.get("action") if a.get("action") in ("accept", "decline", "cancel") else "decline"
+        )
+        content = (
+            a.get("content") if action == "accept" and isinstance(a.get("content"), dict) else None
+        )
+        out[key] = ElicitResult(action=action, content=content)
+    return out
+
+
+async def _no_live_elicitation(context: Any, params: Any) -> ElicitResult:
+    """Declares elicitation support. Requests come back as InputRequiredResult (handled by the
+    agent); a server that instead sends a live elicitation request on an older protocol gets a
+    decline, because the user can't be asked in the middle of a call."""
+    return ElicitResult(action="decline")
 
 
 def qualify(server: str, tool: str) -> str:
@@ -120,6 +165,7 @@ class ServerConnection:
     breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
     token_store: TokenStore | None = None
     grant: Grant | None = None  # OAuth servers: the stored grant in use
+    identity_note: str | None = None  # who the connected account is (config `identity`)
 
     _client: Client | None = None
     _task: asyncio.Task[None] | None = None
@@ -196,6 +242,9 @@ class ServerConnection:
     def _make_client(self, errlog: TextIO) -> Client:
         cfg = self.config
         info = Implementation(name="nexus", version=__version__)
+        kwargs: dict[str, Any] = {"client_info": info}
+        if cfg.elicitation:
+            kwargs["elicitation_callback"] = _no_live_elicitation
         if cfg.transport == "stdio":
             assert cfg.command
             params = StdioServerParameters(
@@ -206,7 +255,7 @@ class ServerConnection:
             )
             from mcp.client.stdio import stdio_client
 
-            return Client(stdio_client(params, errlog=errlog), client_info=info)
+            return Client(stdio_client(params, errlog=errlog), **kwargs)
         assert cfg.url
         auth = None
         if cfg.auth == "oauth" and self.grant is not None and self.token_store is not None:
@@ -214,7 +263,7 @@ class ServerConnection:
         http = httpx2.AsyncClient(
             headers=cfg.headers, auth=auth, timeout=httpx2.Timeout(30.0, read=300.0)
         )
-        return Client(streamable_http_client(cfg.url, http_client=http), client_info=info)
+        return Client(streamable_http_client(cfg.url, http_client=http), **kwargs)
 
     async def _supervise(self) -> None:
         self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -225,6 +274,7 @@ class ServerConnection:
                     self.protocol_version = client.protocol_version
                     self.instructions = client.instructions
                     await self._refresh_tools()
+                    self.identity_note = await self._identity(client)
                     self.state, self.connected_at = "connected", time.time()
                     self.breaker.success()
                     self._ready.set()
@@ -240,6 +290,26 @@ class ServerConnection:
             finally:
                 self._client = None
                 self._ready.set()
+
+    async def _identity(self, client: Client) -> str | None:
+        """The `identity` note for this account (None when not configured or not found)."""
+        ident = self.config.identity
+        if ident is None:
+            return None
+        try:
+            result = await asyncio.wait_for(client.call_tool(ident.tool, {}), timeout=20)
+            data: Any = result.structured_content
+            if data is None:
+                import json
+
+                data = json.loads(result_to_text(result, 100_000))
+            for key in ident.field.split("."):
+                data = data[key]
+        except Exception as exc:
+            log.warning("mcp_identity_unavailable", server=self.name, error=_describe(exc))
+            return None
+        value = str(data).strip()
+        return ident.note.format(value=value) if value else None
 
     async def _refresh_tools(self) -> None:
         assert self._client is not None
@@ -274,7 +344,14 @@ class ServerConnection:
         self.tools = specs
 
     # ------------------------------------------------------------------ calls
-    async def call(self, tool: str, arguments: dict[str, Any], timeout: float) -> CallToolResult:
+    async def call(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        timeout: float,
+        input_responses: dict[str, Any] | None = None,
+        request_state: str | None = None,
+    ) -> CallToolResult:
         if not self.breaker.allow():
             raise ServerUnavailableError(
                 f"server {self.name!r} is temporarily disabled after repeated failures "
@@ -286,7 +363,20 @@ class ServerConnection:
                 f"server {self.name!r} is {self.state}: {self.error or ''}"
             )
         try:
-            result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=timeout)
+            if self.config.elicitation:
+                # Drive input rounds ourselves: the user answers between agent steps.
+                result = await asyncio.wait_for(
+                    client.session.call_tool(
+                        tool,
+                        arguments,
+                        input_responses=input_responses,
+                        request_state=request_state,
+                        allow_input_required=True,
+                    ),
+                    timeout=timeout,
+                )
+            else:
+                result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=timeout)
         except TimeoutError:
             self.breaker.failure()
             raise
@@ -295,6 +385,17 @@ class ServerConnection:
             self.error = _describe(exc)
             raise
         self.breaker.success()
+        if isinstance(result, InputRequiredResult):
+            raise ToolInputRequired(
+                tool,
+                result.request_state,
+                {
+                    k: r.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    for k, r in (result.input_requests or {}).items()
+                },
+            )
+        if not isinstance(result, CallToolResult):
+            raise TypeError(f"unexpected result type {type(result).__name__} from {tool}")
         return result
 
 
@@ -474,7 +575,11 @@ class MCPHub:
         for s in self._servers.values():
             if s.state != "connected":
                 continue
-            parts = [p.strip() for p in (s.config.description, s.instructions or "") if p.strip()]
+            parts = [
+                p.strip()
+                for p in (s.config.description, s.identity_note or "", s.instructions or "")
+                if p.strip()
+            ]
             if parts:
                 out[s.name] = " ".join(parts)[:1500]
         for t in self._local.values():
@@ -483,8 +588,16 @@ class MCPHub:
 
     # ------------------------------------------------------------------ execution
     async def call_tool(
-        self, qualified_name: str, arguments: dict[str, Any], timeout: float | None = None
+        self,
+        qualified_name: str,
+        arguments: dict[str, Any],
+        timeout: float | None = None,
+        *,
+        input_responses: dict[str, Any] | None = None,
+        request_state: str | None = None,
     ) -> CallToolResult:
+        """Run a tool. Raises ToolInputRequired when the server first needs the user's answer;
+        pass it back with `input_responses` and `request_state`."""
         spec = self.get_tool(qualified_name)
         with tool_span(qualified_name, spec.server, arguments) as span:
             try:
@@ -493,7 +606,12 @@ class MCPHub:
                         local.call(spec.name, arguments), timeout or 120
                     )
                 else:
-                    result = await self._call(spec, arguments, timeout)
+                    result = await self._call(
+                        spec, arguments, timeout, input_responses, request_state
+                    )
+            except ToolInputRequired:
+                span.set_attribute("nexus.input_required", True)
+                raise
             except Exception as exc:
                 span.record_exception(exc)
                 span.set_status(Status(StatusCode.ERROR, _describe(exc)))
@@ -506,7 +624,12 @@ class MCPHub:
             return result
 
     async def _call(
-        self, spec: ToolSpec, arguments: dict[str, Any], timeout: float | None
+        self,
+        spec: ToolSpec,
+        arguments: dict[str, Any],
+        timeout: float | None,
+        input_responses: dict[str, Any] | None = None,
+        request_state: str | None = None,
     ) -> CallToolResult:
         qualified_name = spec.qualified_name
         conn = self._servers[spec.server]
@@ -514,8 +637,10 @@ class MCPHub:
         started = time.perf_counter()
         try:
             try:
-                result = await conn.call(spec.name, arguments, timeout)
-            except (ServerUnavailableError, TimeoutError):
+                result = await conn.call(
+                    spec.name, arguments, timeout, input_responses, request_state
+                )
+            except (ServerUnavailableError, TimeoutError, ToolInputRequired):
                 raise
             except Exception as exc:
                 if _find(exc, AuthorizationRequired):
@@ -525,8 +650,10 @@ class MCPHub:
                     raise
                 log.warning("mcp_call_retry", tool=qualified_name, server=spec.server)
                 await conn.start()  # reconnect, then one retry for read-only/idempotent tools
-                result = await conn.call(spec.name, arguments, timeout)
-        except AuthorizationRequired:
+                result = await conn.call(
+                    spec.name, arguments, timeout, input_responses, request_state
+                )
+        except (AuthorizationRequired, ToolInputRequired):
             raise
         except Exception as exc:
             log.warning(

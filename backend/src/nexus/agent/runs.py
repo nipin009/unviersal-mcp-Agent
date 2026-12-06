@@ -76,13 +76,16 @@ class RunManager:
         self.hub = hub
         self.policy = policy
         self._active: dict[str, asyncio.Task[None]] = {}
+        # Per thread: work done after a reply (summary, prompt prewarm), cancelled by the next
+        # message.
+        self._after: dict[str, asyncio.Task[None]] = {}
 
     def is_running(self, thread_id: str) -> bool:
         task = self._active.get(thread_id)
         return task is not None and not task.done()
 
     async def shutdown(self) -> None:
-        tasks = [t for t in self._active.values() if not t.done()]
+        tasks = [t for t in [*self._active.values(), *self._after.values()] if not t.done()]
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -94,8 +97,11 @@ class RunManager:
         if self.is_running(thread_id):
             raise RunConflictError(f"thread {thread_id} already has a run in progress")
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        after = self._after.pop(thread_id, None)
+        if after is not None and not after.done():
+            after.cancel()  # the user is faster: the run waits for it to stop (see _execute)
         task = asyncio.create_task(
-            self._execute(thread_id, user_id, inp, queue, model), name=f"run:{thread_id}"
+            self._execute(thread_id, user_id, inp, queue, model, after), name=f"run:{thread_id}"
         )
         self._active[thread_id] = task
         task.add_done_callback(lambda t: self._forget(thread_id, t))
@@ -120,7 +126,10 @@ class RunManager:
         inp: Any,
         queue: asyncio.Queue[dict[str, Any] | None],
         model: str | None = None,
+        after: asyncio.Task[None] | None = None,
     ) -> None:
+        if after is not None:
+            await asyncio.gather(after, return_exceptions=True)
         run_id = str(uuid.uuid4())
         kind = "approval" if isinstance(inp, Command) else "message"
         counts: dict[str, Any] = {"tool_calls": 0, "tool_errors": 0, "output": None}
@@ -180,6 +189,28 @@ class RunManager:
                 queue.put_nowait(None)
                 if status == "completed" and self.on_complete is not None:
                     self.on_complete(user_id, thread_id)
+                if status == "completed":
+                    self._schedule_after_turn(thread_id, user_id, model)
+
+    def _schedule_after_turn(self, thread_id: str, user_id: str, model: str | None) -> None:
+        work = getattr(self.agent, "nexus_after_turn", None)
+        if work is None:
+            return
+        config = {"configurable": {"thread_id": thread_id, "user_id": user_id, "model": model}}
+
+        async def run() -> None:
+            try:
+                await work(config)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # an optimization: never surfaces to the user
+                log.warning("after_turn_failed", thread_id=thread_id, error=str(exc)[:200])
+
+        task = asyncio.create_task(run(), name=f"after:{thread_id}")
+        self._after[thread_id] = task
+        task.add_done_callback(
+            lambda t: self._after.pop(thread_id, None) if self._after.get(thread_id) is t else None
+        )
 
     async def _stream(
         self,

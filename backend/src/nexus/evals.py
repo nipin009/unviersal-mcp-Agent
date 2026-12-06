@@ -76,7 +76,9 @@ def _num(text: str) -> str:
 
 def _has(answer: str, *needles: str) -> list[str]:
     a = _num(answer).lower()
-    return [f"answer lacks {n!r}" for n in needles if n.lower() not in a]
+    # thousands separators are dropped on both sides ("1,199,030" ~ "1199030"; a commit subject
+    # "a, b" ~ "a b")
+    return [f"answer lacks {n!r}" for n in needles if _num(n).lower() not in a]
 
 
 async def _check_sql_revenue(o: Outcome, t: Truth) -> list[str]:
@@ -119,6 +121,21 @@ async def _check_note(o: Outcome, t: Truth) -> list[str]:
 
 async def _check_pdf(o: Outcome, t: Truth) -> list[str]:
     errs = _has(o.answer, "60")
+    if not any(x.startswith("documents__") for x in o.tools):
+        errs.append("did not use the documents tools")
+    return errs
+
+
+async def _check_picture_text(o: Outcome, t: Truth) -> list[str]:
+    errs = _has(o.answer, "400.5")
+    if not any(x.startswith("documents__") for x in o.tools):
+        errs.append("did not use the documents tools")
+    return errs
+
+
+async def _check_picture_vision(o: Outcome, t: Truth) -> list[str]:
+    a = o.answer.lower()
+    errs = [] if re.search(r"\b(3|three)\b", a) else ["answer lacks 3 red circles"]
     if not any(x.startswith("documents__") for x in o.tools):
         errs.append("did not use the documents tools")
     return errs
@@ -300,6 +317,18 @@ TASKS = [
         "in North America?",
         _check_pdf,
         ["documents"],
+    ),
+    Task(
+        "picture_text",
+        "In my uploaded picture eval-cafe-receipt.png, what was the total amount paid?",
+        _check_picture_text,
+        ["documents", "pictures"],
+    ),
+    Task(
+        "picture_vision",
+        "In my uploaded picture eval-shapes.png, how many red circles are there?",
+        _check_picture_vision,
+        ["documents", "pictures", "vision"],
     ),
     Task(
         "web_lookup",
@@ -504,13 +533,49 @@ EVAL_PDF = Path(__file__).resolve().parents[3] / "frontend/e2e/fixtures/orion-ha
 
 
 async def _load_eval_documents(documents: DocumentLibrary) -> None:
-    """The local operator's (user_id NULL) copy of the handbook, not attached to a thread."""
+    """The local operator's (user_id NULL) copies of the eval files, not attached to a thread:
+    the handbook PDF and two generated pictures (a receipt to read, shapes to count)."""
     await _drop_eval_documents(documents.pool)
-    doc = await documents.create(None, None, "eval-orion-handbook.pdf", EVAL_PDF.read_bytes())
+    files = {"eval-orion-handbook.pdf": EVAL_PDF.read_bytes(), **_eval_pictures()}
+    docs = [await documents.create(None, None, name, data) for name, data in files.items()]
     await documents.drain()
-    ready = await documents.get(None, doc.id)
-    if ready is None or ready.status != "ready":
-        raise RuntimeError(f"eval document failed: {ready and ready.error}")
+    for doc in docs:
+        ready = await documents.get(None, doc.id)
+        if ready is None or ready.status != "ready":
+            raise RuntimeError(f"eval document {doc.filename} failed: {ready and ready.error}")
+
+
+def _eval_pictures() -> dict[str, bytes]:
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    def png(img: Image.Image) -> bytes:
+        out = io.BytesIO()
+        img.save(out, "PNG")
+        return out.getvalue()
+
+    receipt = Image.new("RGB", (900, 460), "white")
+    d = ImageDraw.Draw(receipt)
+    big, small = ImageFont.load_default(size=36), ImageFont.load_default(size=26)
+    d.text((40, 30), "CAFE AURORA - RECEIPT", font=big, fill="black")
+    for i, (item, price) in enumerate(
+        [("Masala chai x2", "120.00"), ("Paneer sandwich", "185.50"), ("Brownie", "95.00")]
+    ):
+        d.text((40, 120 + i * 50), item, font=small, fill="black")
+        d.text((650, 120 + i * 50), price, font=small, fill="black")
+    d.text((40, 300), "TOTAL INR", font=big, fill="black")
+    d.text((620, 300), "400.50", font=big, fill="black")
+    d.text((40, 390), "Paid by UPI", font=small, fill="gray")
+
+    shapes = Image.new("RGB", (800, 500), "white")
+    d = ImageDraw.Draw(shapes)
+    for x, y in [(60, 60), (420, 90), (250, 300)]:  # 3 red circles
+        d.ellipse((x, y, x + 120, y + 120), fill="red")
+    for x, y in [(600, 280), (80, 330)]:  # 2 blue squares
+        d.rectangle((x, y, x + 110, y + 110), fill="blue")
+    d.polygon([(600, 60), (720, 60), (660, 170)], fill="green")  # 1 green triangle
+    return {"eval-cafe-receipt.png": png(receipt), "eval-shapes.png": png(shapes)}
 
 
 async def _drop_eval_documents(pool: Any) -> None:
