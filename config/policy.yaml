@@ -23,6 +23,14 @@ rules:
     risk: destructive
     reason: "moves/renames files"
 
+  # Charts, spreadsheets and documents: each call only adds a new file under
+  # workspace/reports (taken names get a numbered suffix), so nothing can be lost.
+  - server: reports
+    tool: "*"
+    risk: write
+    approval: auto
+    reason: "creates a new file in workspace/reports; never overwrites"
+
   # ---------------------------------------------------------------- documents (built in)
   # Search/read the calling user's own uploaded PDFs; scoped per user in the tool itself.
   - server: documents

@@ -75,6 +75,9 @@ class ServerConfig(BaseModel):
     # withhold data from clients that don't).
     elicitation: bool = False
     identity: IdentityConfig | None = None
+    # tool glob -> seconds to reuse a result for the same arguments (read-only tools over
+    # public data only; see mcp/cache.py). Empty = no caching.
+    cache: dict[str, float] = Field(default_factory=dict)
 
     # filled by the loader
     missing_env: list[str] = Field(default_factory=list)

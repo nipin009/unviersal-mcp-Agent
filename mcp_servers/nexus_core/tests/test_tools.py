@@ -478,6 +478,8 @@ async def test_query_times_out(workspace: Path, monkeypatch: pytest.MonkeyPatch)
 # --------------------------------------------------------------------------- servers
 async def test_new_servers_list_read_only_tools() -> None:
     from nexus_core.analysis_server import mcp as analysis
+    from nexus_core.maps_server import mcp as maps_server
+    from nexus_core.reports_server import mcp as reports_server
     from nexus_core.research_server import mcp as research
     from nexus_core.server import mcp as core
 
@@ -485,7 +487,12 @@ async def test_new_servers_list_read_only_tools() -> None:
         core: {"calculate", "convert_units", "convert_currency", "weather"},
         research: {"wikipedia_search", "wikipedia_article", "paper_search", "youtube_transcript"},
         analysis: {"run_python", "describe_data_file", "query_data_files"},
+        maps_server: {"place_search", "nearby_places", "directions"},
     }
+    async with Client(reports_server) as c:  # adds files: not read-only, never destructive
+        tools = {t.name: t for t in (await c.list_tools()).tools}
+        assert {"make_chart", "write_spreadsheet", "write_document"} <= set(tools)
+        assert all(t.annotations.destructive_hint is False for t in tools.values())
     for server, names in expected.items():
         async with Client(server) as c:
             tools = {t.name: t for t in (await c.list_tools()).tools}

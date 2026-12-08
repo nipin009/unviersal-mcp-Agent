@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # Uploaded files (PDF, pictures, Word, PowerPoint, Excel, text). Needs the embedding model
     # (Ollama nomic-embed-text).
     documents_enabled: bool = True
+    # Scheduled tasks: the agent runs saved requests at set times (checked every interval)
+    scheduler_enabled: bool = True
+    scheduler_interval_s: float = 30.0
     documents_max_mb: int = 25
     documents_max_pages: int = 500
     # Text recognition (OCR) in pictures and scanned PDF pages: RapidOCR, runs locally.

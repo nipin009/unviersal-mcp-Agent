@@ -1,4 +1,4 @@
-import { Activity, LogOut, MessageSquare, Network, Pencil, Plus, Trash2 } from "lucide-react";
+import { Activity, CalendarClock, LogOut, MessageSquare, Network, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { Thread, User } from "../api/types";
 import { Button } from "./ui";
@@ -13,6 +13,7 @@ export function Sidebar({
   onDelete,
   onLogout,
   onOpenActivity,
+  onOpenSchedules,
 }: {
   threads: Thread[];
   activeId: string | null;
@@ -23,6 +24,7 @@ export function Sidebar({
   onDelete: (id: string) => void;
   onLogout: () => void;
   onOpenActivity: () => void;
+  onOpenSchedules: () => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -96,6 +98,9 @@ export function Sidebar({
       </nav>
       <div className="flex items-center gap-2 border-t border-zinc-200 px-3 py-2.5 text-sm dark:border-zinc-800">
         <div className="min-w-0 flex-1 truncate text-zinc-600 dark:text-zinc-400">{user.email}</div>
+        <IconButton label="Scheduled tasks" onClick={onOpenSchedules}>
+          <CalendarClock size={14} />
+        </IconButton>
         <IconButton label="Activity" onClick={onOpenActivity}>
           <Activity size={14} />
         </IconButton>

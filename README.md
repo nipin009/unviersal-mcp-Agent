@@ -4,8 +4,9 @@ Nexus is a self-hosted AI assistant that does real work through
 [Model Context Protocol](https://modelcontextprotocol.io) servers: it queries databases, browses
 the web, reads and writes files, runs Python in a sandbox, analyzes CSV and Excel files,
 looks things up on Wikipedia, in research papers and in YouTube videos, checks the weather,
-reads git history, searches documentation, answers questions about the files and photos you
-upload and, once you connect your accounts, uses Gmail, Calendar, Drive, Notion and GitHub. It runs on a local model
+reads git history, searches documentation, finds places and routes on the map, makes charts,
+spreadsheets and Word or PDF reports, runs tasks for you on a schedule, answers questions about
+the files and photos you upload and, once you connect your accounts, uses Gmail, Calendar, Drive, Notion and GitHub. It runs on a local model
 by default (Ollama), so your data stays on your machine.
 
 - **Any LLM:** Ollama (default `qwen3:8b`), Anthropic, OpenAI, Google, or any OpenAI-compatible
@@ -21,6 +22,8 @@ by default (Ollama), so your data stays on your machine.
   Word, PowerPoint, Excel and text files. Text in pictures and scans is read with OCR, and a
   local vision model describes each picture and answers questions about it. Answers cite the
   file and page, slide or sheet.
+- **Scheduled tasks:** "every weekday at 8, give me the top tech news" runs by itself; each
+  answer opens as a new conversation (Scheduled tasks panel, or just ask in the chat).
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
   viewer), and an end-to-end evaluation suite.
 
@@ -134,6 +137,9 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 | nexus-core (notes, tasks, time, calculator, unit and currency conversion, weather; our own MCP server) | works out of the box | — |
 | research (Wikipedia, research papers, YouTube transcripts; ours) | works out of the box | optional `OPENALEX_API_KEY` |
 | analysis (Python sandbox, SQL over CSV/Excel/Parquet/JSON files in `workspace/`; ours) | works out of the box | — |
+| maps (places, nearby search, directions by car, bike or foot; OpenStreetMap; ours) | works out of the box | — |
+| reports (charts, Excel spreadsheets, Word and PDF documents in `workspace/reports`; ours) | works out of the box | — |
+| Scheduled tasks (built in) | works out of the box | — |
 | Git (official reference server; this repository by default) | works out of the box | optional `NEXUS_GIT_REPOSITORY` |
 | Filesystem (sandboxed `workspace/` folder) | works out of the box | — |
 | Web search (self-hosted SearXNG) | works out of the box | — |
@@ -146,11 +152,27 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 | Gmail, Calendar, Drive | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 
 The free tools use public APIs that need no key: exchange rates from the European Central Bank
-(frankfurter.dev), weather from Open-Meteo, Wikipedia, arXiv (with OpenAlex as a fallback when
+(frankfurter.dev), weather from Open-Meteo, maps from OpenStreetMap (Nominatim for places,
+FOSSGIS OSRM for
+routes; driving times assume no traffic), Wikipedia, arXiv (with OpenAlex as a fallback when
 arXiv is rate-limiting, which happens often since 2026) and YouTube captions. Python runs in
 [Monty](https://github.com/pydantic/monty), Pydantic's sandboxed interpreter: no network, no
 environment, read-only access to `workspace/`, 10 s and 256 MB per run, standard library only
 (no numpy or pandas). Data files are queried with DuckDB locked to reading inside `workspace/`.
+
+Charts appear in the chat under the tool call, and spreadsheets and documents get a download
+button. The reports tools only ever add files (a taken name gets a numbered suffix), so they
+run without asking.
+
+Scheduled tasks are set up in the Scheduled tasks panel (calendar icon in the sidebar) or by
+asking in a chat; creating one from the chat asks for your approval. Each run is a new
+conversation titled with the task and time, and works like a message you sent: a step that
+needs approval waits there for you. Times use `NEXUS_AGENT_TIMEZONE`; a run missed while
+Nexus was stopped happens once when it starts again.
+
+Read-only lookups of public data (web search, page reads, Wikipedia, papers, maps, weather,
+exchange rates, Context7) are cached for a while (`cache:` per server in the YAML), so asking
+again is faster and the free APIs' rate limits are spared. Account data is never cached.
 
 Servers are configured in [`config/mcp_servers.yaml`](config/mcp_servers.yaml), and their risk
 rules in [`config/policy.yaml`](config/policy.yaml). OAuth tokens are stored encrypted (Fernet)
@@ -276,6 +298,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_AGENT_MAX_STEPS` | `15` | model calls per message |
 | `NEXUS_MEMORY_ENABLED` | `true` | long-term memory |
 | `NEXUS_DOCUMENTS_MAX_MB` | `25` | largest upload |
+| `NEXUS_SCHEDULER_ENABLED` | `true` | scheduled tasks (checked every `NEXUS_SCHEDULER_INTERVAL_S`, 30 s) |
 | `NEXUS_AGENT_PLANNER`, `NEXUS_AGENT_REFLECT` | `off`, `false` | planning and self-check steps |
 | `NEXUS_OTEL_ENDPOINT` | — | send traces to Phoenix or another OpenTelemetry collector |
 
@@ -348,7 +371,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 
 ```
 backend/src/nexus/    API (FastAPI), agent (LangGraph), MCP hub, memory, documents, security
-mcp_servers/nexus_core/  our MCP servers: nexus-core, research, analysis
+mcp_servers/nexus_core/  our MCP servers: nexus-core, research, analysis, maps, reports
 frontend/             React + TypeScript UI
 config/               MCP servers and tool policy
 infra/                Docker images, nginx, Postgres init, SearXNG

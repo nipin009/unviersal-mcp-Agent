@@ -74,6 +74,7 @@ from nexus.mcp.hub import (
 from nexus.mcp.local import ToolContext, tool_context
 from nexus.memory.store import MemoryStore
 from nexus.observability.logging import get_logger
+from nexus.schedules import tools as schedule_tools
 from nexus.security.policy import Approval, Decision, PolicyEngine, Risk
 
 log = get_logger(__name__)
@@ -263,6 +264,25 @@ def attached_file_tools(state: Any) -> set[str]:
     return names
 
 
+# A request for a Markdown or plain-text file. The reports server makes only PNG charts and
+# Word, PDF or Excel files, yet qwen3:8b chose it for "write a short markdown report ... to
+# eval/products.md" (write_document with format "md"; hiding that, write_spreadsheet to
+# "products.md.xlsx"; report_file eval 0/3, 3/3 without the reports server), so its tools are not
+# offered then, unless the request also asks for a chart or one of its formats.
+_TEXT_FILE = re.compile(r"\.(?:md|markdown|txt)\b|\bmarkdown\b|\bplain[- ]text\b", re.IGNORECASE)
+_REPORTS_OUTPUT = re.compile(
+    r"\b(?:pdf|docx?|word|xlsx|excel|spreadsheet|chart|graph|plot|png)\b", re.IGNORECASE
+)
+REPORTS_SERVER = "reports"
+
+
+def unwanted_servers(request: str) -> set[str]:
+    """Servers whose tools would mislead the model for this request (see _TEXT_FILE)."""
+    if _TEXT_FILE.search(request) and not _REPORTS_OUTPUT.search(request):
+        return {REPORTS_SERVER}
+    return set()
+
+
 def gave_up_on_picture(state: Any) -> bool:
     """The reply says the picture's description doesn't cover the question, though a picture
     is attached and the model hasn't looked at it this turn."""
@@ -353,6 +373,11 @@ def build_agent(
         turn = current_turn(state["messages"])
         used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
         keep = used | set(state.get("discovered_tools", [])) | attached_file_tools(state)
+        request = str(turn[0].content) if turn else ""
+        if schedule_tools.wants_schedule(request):
+            keep.add(schedule_tools.CREATE)
+        drop = unwanted_servers(request)
+        specs = [s for s in specs if s.server not in drop or s.qualified_name in used]
         chosen = await selector.select(
             specs,
             _turn_query(turn),

@@ -12,6 +12,7 @@ database at run time, so the evals stay correct if the seed changes.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import os
 import random
@@ -48,6 +49,7 @@ class Outcome:
     steps: int
     seconds: float
     trace: list[str] = field(default_factory=list)
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)  # (tool, arguments)
 
 
 @dataclass
@@ -228,6 +230,57 @@ async def _check_youtube(o: Outcome, t: Truth) -> list[str]:
     return _used(o, "research__youtube_transcript") + _has(o.answer, "give you up")
 
 
+async def _check_directions(o: Outcome, t: Truth) -> list[str]:
+    from nexus_core.maps import route as find_route  # the source the maps server uses
+
+    route = await find_route(
+        "Gateway of India, Mumbai", "Chhatrapati Shivaji Terminus, Mumbai", "foot"
+    )
+    km, minutes = route["distance_km"], _numbers(route["duration"])[0]
+    errs = _used(o, "maps__directions")
+    if not _near(o.answer, km, 0.1):
+        errs.append(f"answer lacks the walking distance of about {km} km")
+    if not _near(o.answer, minutes, 0.15):
+        errs.append(f"answer lacks the walking time of about {route['duration']}")
+    return errs
+
+
+async def _check_chart(o: Outcome, t: Truth) -> list[str]:
+    totals: dict[str, float] = t.db["sales_totals"]
+    charts = [a for name, a in o.calls if name == "reports__make_chart"]
+    if not charts:
+        return ["used none of reports__make_chart"]
+    args = charts[-1]
+    labels = [str(x).lower() for x in args.get("labels") or []]
+    values: list[Any] = next(iter((args.get("series") or {"": []}).values()), [])
+    drawn = dict(zip(labels, values, strict=False))
+    errs = [
+        f"chart value for {region} is {drawn.get(region)}, expected {total:.2f}"
+        for region, total in totals.items()
+        if drawn.get(region) is None or abs(float(drawn[region]) - total) > abs(total) * 0.001
+    ]
+    if args.get("kind") != "bar":
+        errs.append(f"asked for a bar chart, got {args.get('kind')!r}")
+    return errs + _has(o.answer, "reports/")
+
+
+async def _check_schedule(o: Outcome, t: Truth) -> list[str]:
+    with psycopg.connect(t.settings.database_url, autocommit=True) as conn:
+        rows = conn.execute(  # the eval's own schedules, removed again right away
+            "DELETE FROM schedules WHERE user_id = %s AND created_at >= %s "
+            "RETURNING at_time, days, prompt",
+            (t.db["eval_user"], t.db["started"]),
+        ).fetchall()
+    if not rows:
+        return ["no schedule was created", *_used(o, "schedules__create")]
+    at_time, days, prompt = rows[-1]
+    errs = [] if at_time == "07:30" else [f"time is {at_time}, expected 07:30"]
+    errs += [] if days == "weekdays" else [f"days are {days!r}, expected 'weekdays'"]
+    if "weather" not in prompt.lower():
+        errs.append(f"the task lost its subject: {prompt!r}")
+    return errs
+
+
 SALES_REGIONS = ["north", "south", "east", "west", "central"]
 
 
@@ -251,6 +304,7 @@ def _write_sales(t: Truth) -> None:
     for _, region, _, amount in rows:
         totals[region] = totals.get(region, 0.0) + amount
     t.db["sales_top"] = max(totals.items(), key=lambda kv: kv[1])
+    t.db["sales_totals"] = totals
 
 
 async def _check_sales(o: Outcome, t: Truth) -> list[str]:
@@ -390,12 +444,32 @@ TASKS = [
         ["research", "network"],
     ),
     Task(
+        "directions",
+        "How far is it to walk from the Gateway of India to Chhatrapati Shivaji Terminus in "
+        "Mumbai, and how long does the walk take?",
+        _check_directions,
+        ["maps", "network"],
+    ),
+    Task(
         "data_file",
         "The file eval/sales.csv in my workspace has sales records. Which region had the "
         "highest total sales amount, and what was that total?",
         _check_sales,
         ["analysis"],
         setup=_write_sales,
+    ),
+    Task(
+        "sales_chart",
+        "Make a bar chart of the total sales amount per region in eval/sales.csv.",
+        _check_chart,
+        ["analysis", "reports"],
+        setup=_write_sales,
+    ),
+    Task(
+        "schedule",
+        "Every weekday at 7:30 am, tell me the weather forecast for Pune.",
+        _check_schedule,
+        ["schedules"],
     ),
     Task(
         "python_primes",
@@ -446,9 +520,9 @@ def _reset_side_effects(settings: Settings) -> None:
         conn.execute("DELETE FROM nexus_core.notes WHERE title ILIKE '%order status%'")
 
 
-async def run_task(rt: Runtime, task: Task) -> Outcome:
+async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outcome:
     thread: RunnableConfig = {
-        "configurable": {"thread_id": str(uuid.uuid4())},
+        "configurable": {"thread_id": str(uuid.uuid4()), "user_id": user_id},
         "recursion_limit": 200,
     }
     started = time.perf_counter()
@@ -471,6 +545,12 @@ async def run_task(rt: Runtime, task: Task) -> Outcome:
         steps=state.values.get("steps", 0),
         seconds=time.perf_counter() - started,
         trace=_trace(messages),
+        calls=[
+            (c["name"], c["args"])
+            for m in messages
+            if isinstance(m, AIMessage)
+            for c in m.tool_calls
+        ],
     )
 
 
@@ -497,14 +577,23 @@ async def run_evals(
     documents = open_document_library(pool, settings)
     if documents is not None and any("documents" in t.tags for t in tasks):
         await _load_eval_documents(documents)
-    async with open_runtime(settings, checkpointer=InMemorySaver(), documents=documents) as rt:
+    async with pool.connection() as conn:  # scheduled tasks belong to a user: the admin
+        admin = await (
+            await conn.execute("SELECT id FROM users WHERE is_admin ORDER BY created_at LIMIT 1")
+        ).fetchone()
+    truth.db["eval_user"] = str(admin["id"]) if admin else None
+    async with open_runtime(
+        settings, checkpointer=InMemorySaver(), documents=documents, pool=pool
+    ) as rt:
         for task in tasks:
             for i in range(repeat):
                 _reset_side_effects(settings)
                 if task.setup is not None:
                     task.setup(truth)
+                user = truth.db["eval_user"] if "schedules" in task.tags else None
+                truth.db["started"] = dt.datetime.now(dt.UTC)
                 try:
-                    outcome = await run_task(rt, task)
+                    outcome = await run_task(rt, task, user)
                     failures = await task.check(outcome, truth)
                 except Exception as exc:
                     outcome = Outcome(f"{type(exc).__name__}: {exc}", [], 0, 0, 0.0)

@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
+import type { ApprovalDecision, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -129,6 +129,12 @@ export const api = {
     if (!res.ok) throw await errorFrom(res);
     return URL.createObjectURL(await res.blob());
   },
+  /** A file the agent made (reports server), e.g. "reports/sales.png", as an object URL. */
+  reportFile: async (path: string): Promise<string> => {
+    const res = await fetch(BASE + `/files/reports?path=${encodeURIComponent(path)}`, { headers: headers(false) });
+    if (!res.ok) throw await errorFrom(res);
+    return URL.createObjectURL(await res.blob());
+  },
   conversations: (days: number, mine: boolean, q: string) =>
     request<{ scope: "all" | "mine"; conversations: ConversationActivity[] }>(
       "GET",
@@ -136,6 +142,12 @@ export const api = {
     ),
   metrics: (days: number, mine: boolean) =>
     request<MetricsOverview>("GET", `/metrics/overview?days=${days}${mine ? "&mine=true" : ""}`),
+  schedules: () => request<Schedule[]>("GET", "/schedules"),
+  createSchedule: (body: { title: string; prompt: string; at_time: string; days: string }) =>
+    request<Schedule>("POST", "/schedules", body),
+  setScheduleEnabled: (id: string, enabled: boolean) => request<Schedule>("PATCH", `/schedules/${id}`, { enabled }),
+  runSchedule: (id: string) => request<{ thread_id: string }>("POST", `/schedules/${id}/run`),
+  deleteSchedule: (id: string) => request<void>("DELETE", `/schedules/${id}`),
   memories: () => request<MemoryItem[]>("GET", "/memories"),
   addMemory: (text: string) => request<MemoryItem>("POST", "/memories", { text, kind: "fact" }),
   editMemory: (id: string, text: string) => request<MemoryItem>("PATCH", `/memories/${id}`, { text }),

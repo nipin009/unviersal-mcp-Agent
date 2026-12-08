@@ -258,3 +258,19 @@ export type RunEvent =
   | { type: "approval_required"; requests: ApprovalRequestItem[] }
   | { type: "error"; message: string }
   | { type: "done"; status: "completed" | "awaiting_approval" | "error" | "cancelled" };
+
+export interface Schedule {
+  id: string;
+  title: string;
+  prompt: string;
+  at_time: string;
+  days: string;
+  timezone: string;
+  enabled: boolean;
+  when: string;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_thread_id: string | null;
+  last_status: string | null;
+  created_at: string;
+}

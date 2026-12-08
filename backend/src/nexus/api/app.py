@@ -16,11 +16,13 @@ from nexus.agent.runs import RunManager
 from nexus.api import (
     auth_routes,
     document_routes,
+    file_routes,
     health,
     memory_routes,
     metrics_routes,
     model_routes,
     oauth_routes,
+    schedule_routes,
     server_routes,
     thread_routes,
 )
@@ -33,6 +35,7 @@ from nexus.mcp.oauth import OAuthManager, PostgresTokenStore
 from nexus.observability.logging import configure_logging, get_logger
 from nexus.observability.tracing import configure_tracing, shutdown_tracing
 from nexus.runtime import Runtime, open_document_library, open_memory_store, open_runtime
+from nexus.schedules.runner import Scheduler
 from nexus.security.auth import ensure_admin
 from nexus.security.hardening import LoginThrottle, production_problems, security_headers
 
@@ -104,6 +107,7 @@ def create_app(
                 token_store=tokens,
                 store=await open_memory_store(pool, settings),
                 documents=documents,
+                pool=pool if settings.scheduler_enabled else None,
             )
         )
         run_store = PostgresRunStore(pool)
@@ -116,6 +120,13 @@ def create_app(
         rt.is_busy = runs.busy
         warmup = asyncio.create_task(rt.warm_up(), name="model-warmup")
         stack.push_async_callback(_cancel, warmup)
+        app.state.scheduler = None
+        if settings.scheduler_enabled:
+            scheduler = Scheduler(pool, runs, rt.new_turn, settings.scheduler_interval_s)
+            app.state.scheduler = scheduler
+            stack.push_async_callback(scheduler.shutdown)
+            loop = asyncio.create_task(scheduler.run_forever(), name="scheduler")
+            stack.push_async_callback(_cancel, loop)
 
     if problems := production_problems(settings):
         raise RuntimeError("unsafe production settings:\n- " + "\n- ".join(problems))
@@ -138,6 +149,8 @@ def create_app(
     app.include_router(memory_routes.router)
     app.include_router(metrics_routes.router)
     app.include_router(document_routes.router)
+    app.include_router(file_routes.router)
+    app.include_router(schedule_routes.router)
     return app
 
 

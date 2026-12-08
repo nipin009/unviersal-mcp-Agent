@@ -37,8 +37,11 @@ Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
   `vision.py` vision model, `library.py` storage and hybrid search).
 - `db/migrations.py`: numbered migrations, applied at startup. Add a new number; never edit
   an applied one.
+- `schedules/`: scheduled tasks (`timing.py` next-run rules, `store.py`, `runner.py` loop
+  started in the API lifespan, `tools.py` chat tools). `mcp/cache.py`: per-server tool result
+  cache (`cache:` in the YAML; public read-only data only).
 - `evals.py`: the eval suite. `mcp_servers/nexus_core/`: our MCP servers (nexus-core,
-  research, analysis).
+  research, analysis, maps, reports).
 - Tests: `backend/tests` (fakes in `fakes.py`: `ScriptedModel`, `FakeHub`), integration tests
   marked `@pytest.mark.integration`.
 

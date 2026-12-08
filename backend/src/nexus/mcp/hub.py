@@ -38,6 +38,7 @@ from mcp.types import (
 from opentelemetry.trace import Status, StatusCode
 
 from nexus import __version__
+from nexus.mcp.cache import ResultCache, cache_key, ttl_for
 from nexus.mcp.config import ServerConfig
 from nexus.mcp.local import LocalToolset
 from nexus.mcp.oauth import AuthorizationRequired, Grant, StoredGrantAuth, TokenStore
@@ -450,6 +451,7 @@ class MCPHub:
             c.name: ServerConnection(c, log_dir, token_store=token_store) for c in configs
         }
         self._local: dict[str, LocalToolset] = {}
+        self.cache = ResultCache()
 
     def add_local(self, toolset: LocalToolset) -> None:
         """Register an in-process tool set (see mcp/local.py)."""
@@ -606,9 +608,10 @@ class MCPHub:
                         local.call(spec.name, arguments), timeout or 120
                     )
                 else:
-                    result = await self._call(
+                    result, cached = await self._cached_call(
                         spec, arguments, timeout, input_responses, request_state
                     )
+                    span.set_attribute("nexus.cached", cached)
             except ToolInputRequired:
                 span.set_attribute("nexus.input_required", True)
                 raise
@@ -622,6 +625,30 @@ class MCPHub:
             if out is not None:
                 span.set_attribute("output.value", out)
             return result
+
+    async def _cached_call(
+        self,
+        spec: ToolSpec,
+        arguments: dict[str, Any],
+        timeout: float | None,
+        input_responses: dict[str, Any] | None,
+        request_state: str | None,
+    ) -> tuple[CallToolResult, bool]:
+        """Call through the result cache when the server declares one; also says if it hit."""
+        conn = self._servers.get(spec.server)
+        ttl = ttl_for(conn.config.cache, spec.name) if conn and not input_responses else 0.0
+        if ttl <= 0:
+            return (
+                await self._call(spec, arguments, timeout, input_responses, request_state),
+                False,
+            )
+        key = cache_key(spec.qualified_name, arguments)
+        if (hit := self.cache.get(key)) is not None:
+            log.info("mcp_call", tool=spec.qualified_name, is_error=False, ms=0, cached=True)
+            return hit, True
+        result = await self._call(spec, arguments, timeout, input_responses, request_state)
+        self.cache.put(key, result, ttl)
+        return result, False
 
     async def _call(
         self,

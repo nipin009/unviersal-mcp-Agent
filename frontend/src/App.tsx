@@ -6,6 +6,7 @@ import { preferredModel } from "./components/ModelPicker";
 import { LoginPage } from "./components/LoginPage";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { SchedulesPanel } from "./components/SchedulesPanel";
 import { ServersPanel } from "./components/ServersPanel";
 import { Sidebar } from "./components/Sidebar";
 import { Spinner } from "./components/ui";
@@ -30,6 +31,7 @@ function Workspace() {
   const [showServers, setShowServers] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
+  const [showSchedules, setShowSchedules] = useState(false);
 
   const loadThreads = useCallback(() => api.threads().then(setThreads), []);
   const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
@@ -79,6 +81,7 @@ function Workspace() {
         }}
         onLogout={logout}
         onOpenActivity={() => setShowActivity(true)}
+        onOpenSchedules={() => setShowSchedules(true)}
       />
       {active ? (
         <ChatView
@@ -112,6 +115,18 @@ function Workspace() {
           onOpenThread={(id) => {
             setActiveId(id);
             setShowActivity(false);
+          }}
+        />
+      )}
+      {showSchedules && (
+        <SchedulesPanel
+          onClose={() => setShowSchedules(false)}
+          onOpenThread={(id) => {
+            // a scheduled run's conversation may be newer than the loaded list
+            void loadThreads().then(() => {
+              setActiveId(id);
+              setShowSchedules(false);
+            });
           }}
         />
       )}

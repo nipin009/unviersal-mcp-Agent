@@ -4,6 +4,8 @@
 #
 # transport: stdio | http        auth: none | bearer | oauth
 # include_tools / exclude_tools: glob patterns on the server's own tool names.
+# cache: {tool glob: seconds}: reuse a result for identical arguments (read-only tools over
+#   public data only; never for account data or tools that change anything).
 
 servers:
   nexus-core:
@@ -16,6 +18,7 @@ servers:
     env:
       NEXUS_CORE_DATABASE_URL: ${NEXUS_DATABASE_URL:-postgresql://nexus:nexus@localhost:5433/nexus}
       NEXUS_CORE_TIMEZONE: ${NEXUS_AGENT_TIMEZONE:-UTC}
+    cache: {fetch_url: 600, weather: 900, convert_currency: 3600}
 
   filesystem:
     description: >-
@@ -37,6 +40,7 @@ servers:
     args: ["-m", "nexus_core.research_server"]
     env:
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}   # optional: larger OpenAlex daily budget
+    cache: {"*": 21600}   # public reference data; also spares arXiv/OpenAlex rate limits
 
   analysis:
     description: >-
@@ -51,6 +55,29 @@ servers:
       NEXUS_ANALYSIS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
     call_timeout_s: 60
     core_tools: [run_python, describe_data_file, query_data_files]
+
+  maps:
+    description: >-
+      Maps and directions (OpenStreetMap): find a place or address, nearby places of a kind
+      (cafes, restaurants, pharmacies, ATMs, hotels, hospitals), and routes between two places
+      with road distance and travel time by car, bike or foot.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.maps_server"]
+    cache: {"*": 21600}   # also keeps within Nominatim's one-request-per-second policy
+    core_tools: [place_search]
+
+  reports:
+    description: >-
+      Make files for the user: charts (bar, line, pie, scatter; PNG shown in the chat), Excel
+      spreadsheets, and Word or PDF documents such as reports and summaries, saved in
+      ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}/reports .
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.reports_server"]
+    env:
+      NEXUS_REPORTS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
+    call_timeout_s: 60
 
   git:
     description: >-
@@ -83,6 +110,7 @@ servers:
     args: ["-y", "mcp-searxng@2.12.0"]
     env:
       SEARXNG_URL: ${SEARXNG_URL:-http://localhost:8888}
+    cache: {"*": 600}
 
   playwright:
     description: >-
@@ -146,6 +174,7 @@ servers:
     url: https://mcp.context7.com/mcp
     headers:
       CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:-}   # optional: higher rate limits
+    cache: {"*": 3600}
 
   # --------------------------------------------------------------- needs a free token
   github:

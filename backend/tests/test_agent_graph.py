@@ -306,3 +306,46 @@ async def test_user_messages_reach_the_model_line_ended() -> None:
     assert _line_ended([asked])[0].content == "Which categories sold most?"
     state = await agent.aget_state(cfg)
     assert state.values["messages"][0].content == "issues in my repo jevjarvis"  # stored as typed
+
+
+def test_reports_not_offered_for_text_files() -> None:
+    from nexus.agent.graph import unwanted_servers
+
+    assert unwanted_servers("write a short report to the file eval/products.md") == {"reports"}
+    assert unwanted_servers("Save it as a Markdown summary") == {"reports"}
+    assert unwanted_servers("Chart the totals per region from eval/sales.csv") == set()
+    assert unwanted_servers("Turn notes.md into a PDF report") == set()
+    assert unwanted_servers("Plot sales.csv and describe it in summary.md") == set()
+    assert unwanted_servers("make a Word document summarising the meeting") == set()
+
+
+async def test_document_writer_not_offered_for_a_markdown_file() -> None:
+    from fakes import _spec
+    from mcp.types import ToolAnnotations
+    from nexus.agent.tool_selection import ToolSelector
+
+    hub = FakeHub()
+    ann = ToolAnnotations(read_only_hint=False, destructive_hint=False)
+    extra = [_spec("reports", "write_document", ann), _spec("filesystem", "write_file", ann)]
+    extra += [_spec("filler", f"tool_{i}", ann) for i in range(10)]
+    hub._tools.update({s.qualified_name: s for s in extra})
+    model = ScriptedModel(script=[AIMessage("ok"), AIMessage("ok")], seen=[])
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+        selector=ToolSelector(embeddings=None, top_k=4, threshold=5),
+    )
+    await agent.ainvoke(
+        turn("write document report to the file notes/report.md"),
+        {"configurable": {"thread_id": str(uuid.uuid4())}},
+    )
+    assert "reports__write_document" not in model.bound[-1]
+    assert "filesystem__write_file" in model.bound[-1]
+
+    await agent.ainvoke(
+        turn("write document report as a PDF"), {"configurable": {"thread_id": str(uuid.uuid4())}}
+    )
+    assert "reports__write_document" in model.bound[-1]
