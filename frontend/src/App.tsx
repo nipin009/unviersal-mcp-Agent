@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { ModelOption, Thread, ToolInfo } from "./api/types";
 import { ChatView } from "./components/ChatView";
@@ -33,7 +33,15 @@ function Workspace() {
   const [showActivity, setShowActivity] = useState(false);
   const [showSchedules, setShowSchedules] = useState(false);
 
-  const loadThreads = useCallback(() => api.threads().then(setThreads), []);
+  // A list requested before a local change (a new chat) must not overwrite it when it arrives
+  // later: that dropped the new chat and switched to another conversation.
+  const listSeq = useRef(0);
+  const loadThreads = useCallback(() => {
+    const seq = ++listSeq.current;
+    return api.threads().then((ts) => {
+      if (seq === listSeq.current) setThreads(ts);
+    });
+  }, []);
   const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
   const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
 
@@ -65,7 +73,8 @@ function Workspace() {
 
   async function newThread() {
     const t = await api.createThread(preferredModel(models.options, models.default));
-    setThreads((ts) => [t, ...ts]);
+    listSeq.current++; // lists already on their way predate this chat
+    setThreads((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
     setActiveId(t.id);
   }
 
