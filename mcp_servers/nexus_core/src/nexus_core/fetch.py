@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from urllib.parse import urljoin, urlparse
+from urllib.parse import ParseResult, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -39,22 +39,49 @@ def _is_public_ip(ip: str) -> bool:
     return addr.is_global and not addr.is_multicast
 
 
-async def assert_public_url(url: str) -> None:
-    """Reject non-http(s) schemes and hosts that resolve to private/internal addresses."""
+async def _lookup(host: str) -> list[str]:
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise FetchError(f"cannot resolve host {host!r}") from exc
+    return [str(info[4][0]) for info in infos]
+
+
+async def resolve_public(url: str) -> tuple[ParseResult, str]:
+    """Reject non-http(s) schemes and hosts with any private/internal address; return the
+    parsed URL and the checked address to connect to."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise FetchError(f"only http/https URLs are allowed, got {parsed.scheme!r}")
     host = parsed.hostname
     if not host:
         raise FetchError("URL has no host")
-    try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise FetchError(f"cannot resolve host {host!r}") from exc
-    for info in infos:
-        ip = str(info[4][0])
+    ips = await _lookup(host)
+    if not ips:
+        raise FetchError(f"cannot resolve host {host!r}")
+    for ip in ips:
         if not _is_public_ip(ip):
             raise FetchError(f"refusing to fetch non-public address {ip} for host {host!r}")
+    return parsed, ips[0]
+
+
+async def assert_public_url(url: str) -> None:
+    await resolve_public(url)
+
+
+def pinned_request(parsed: ParseResult, ip: str) -> tuple[str, dict[str, str], dict[str, str]]:
+    """(URL with the checked IP as host, Host header, httpx extensions). Connecting to the
+    address that was checked closes the DNS-rebinding gap (a second lookup by the HTTP client
+    could answer with an internal address); TLS still verifies the certificate for the real
+    host name (SNI)."""
+    host = parsed.hostname or ""
+    netloc = f"[{ip}]" if ":" in ip else ip
+    if parsed.port:
+        netloc += f":{parsed.port}"
+    target = parsed._replace(netloc=netloc).geturl()
+    host_header = host if not parsed.port else f"{host}:{parsed.port}"
+    ext = {"sni_hostname": host} if parsed.scheme == "https" else {}
+    return target, {"Host": host_header}, ext
 
 
 def html_to_markdown(html: str, base_url: str | None = None) -> tuple[str, str]:
@@ -114,11 +141,15 @@ def pdf_to_text(data: bytes) -> tuple[str, str]:
 async def fetch_markdown(url: str, max_chars: int = 20_000, start: int = 0) -> dict[str, object]:
     current = url
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(20.0), follow_redirects=False, headers={"User-Agent": USER_AGENT}
+        timeout=httpx.Timeout(20.0),
+        follow_redirects=False,
+        headers={"User-Agent": USER_AGENT},
+        trust_env=False,  # a proxy would resolve the host again, unchecked
     ) as client:
         for _ in range(MAX_REDIRECTS + 1):
-            await assert_public_url(current)  # re-checked on every hop
-            async with client.stream("GET", current) as resp:
+            parsed, ip = await resolve_public(current)  # re-checked on every hop
+            target, host_header, ext = pinned_request(parsed, ip)
+            async with client.stream("GET", target, headers=host_header, extensions=ext) as resp:
                 if resp.is_redirect:
                     location = resp.headers.get("location")
                     if not location:
