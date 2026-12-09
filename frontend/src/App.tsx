@@ -43,9 +43,22 @@ function Workspace() {
     api.models().then(setModels).catch(() => undefined);
   }, [loadThreads, loadTools]);
 
+  // Scheduled tasks start conversations by themselves: look for them now and then.
+  useEffect(() => {
+    const timer = setInterval(() => void loadThreads().catch(() => undefined), 30_000);
+    return () => clearInterval(timer);
+  }, [loadThreads]);
+
   useEffect(() => {
     if (activeId) history.replaceState(null, "", `#${activeId}`);
+    // Opening a conversation marks it read on the server; mirror that right away.
+    setThreads((ts) => (ts.some((t) => t.id === activeId && t.unread) ? ts.map((t) => (t.id === activeId ? { ...t, unread: false } : t)) : ts));
   }, [activeId]);
+
+  const unread = threads.filter((t) => t.unread && t.id !== activeId).length;
+  useEffect(() => {
+    document.title = unread ? `(${unread}) Nexus` : "Nexus";
+  }, [unread]);
 
   const toolMap = useMemo(() => new Map(tools.map((t) => [t.name, t])), [tools]);
   const active = threads.find((t) => t.id === activeId);

@@ -7,7 +7,7 @@ from typing import Any
 
 from nexus.db.pool import Pool
 
-COLS = "id, title, model, created_at, updated_at"
+COLS = "id, title, model, unread, created_at, updated_at"
 _KEEP = object()  # update_thread: leave the model as it is
 
 
@@ -57,6 +57,17 @@ async def update_thread(
         )
         row = await cur.fetchone()
     return dict(row) if row else None
+
+
+async def set_unread(pool: Pool, thread_id: uuid.UUID | str, unread: bool) -> None:
+    """Unread: something happened the user hasn't seen (a scheduled task finished); it moves
+    the conversation to the top. Read again once the user opens it."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE threads SET unread = %s, "
+            "updated_at = CASE WHEN %s THEN now() ELSE updated_at END WHERE id = %s",
+            (unread, unread, thread_id),
+        )
 
 
 async def delete_thread(pool: Pool, thread_id: uuid.UUID) -> None:

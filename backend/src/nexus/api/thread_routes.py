@@ -58,6 +58,9 @@ async def get_thread(thread_id: uuid.UUID, user: CurrentUser, request: Request) 
     thread = await owned_thread(request, user, thread_id)
     rt = runtime(request)
     tid = str(thread_id)
+    if thread.get("unread"):  # opened: seen
+        await store.set_unread(pool(request), thread_id, False)
+        thread["unread"] = False
     return {
         **thread,
         "messages": serialize_messages(await thread_messages(rt.agent, tid)),

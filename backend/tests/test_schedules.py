@@ -289,7 +289,16 @@ async def test_schedule_routes(test_settings: Settings) -> None:
                 break
             await asyncio.sleep(0.1)
         assert now["last_status"] == "completed" and now["last_thread_id"] == tid
+        for _ in range(50):  # the result waits, unread, at the top of the list
+            listed = (await client.get("/threads", headers=h)).json()
+            if listed[0]["id"] == tid and listed[0]["unread"]:
+                break
+            await asyncio.sleep(0.1)
+        assert listed[0]["id"] == tid and listed[0]["unread"] is True
         thread = (await client.get(f"/threads/{tid}", headers=h)).json()
+        assert thread["unread"] is False  # opened: read
+        listed = (await client.get("/threads", headers=h)).json()
+        assert not next(t for t in listed if t["id"] == tid)["unread"]
         assert thread["title"].startswith("News · ")
         assert "Here are today's stories." in str(thread["messages"][-1]["content"])
 

@@ -12,7 +12,7 @@ from typing import Any
 
 from nexus.agent.runs import RunManager
 from nexus.db.pool import Pool
-from nexus.db.threads import create_thread
+from nexus.db.threads import create_thread, set_unread
 from nexus.observability.logging import get_logger
 from nexus.schedules import store
 from nexus.schedules.timing import zone
@@ -104,6 +104,10 @@ class Scheduler:
                     status = str(event.get("status", "error"))
         finally:
             await store.record(self.pool, s["id"], tid, status)
+            try:  # the result (or a question awaiting approval) waits for the user
+                await set_unread(self.pool, tid, True)
+            except Exception:
+                log.exception("schedule_mark_unread_failed", thread_id=tid)
             log.info("schedule_finished", schedule=str(s["id"]), thread_id=tid, status=status)
 
     async def shutdown(self) -> None:

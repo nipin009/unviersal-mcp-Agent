@@ -14,6 +14,7 @@ export interface Thread {
   id: string;
   title: string;
   model: string | null; // "provider:model"; null = the default model
+  unread: boolean; // a scheduled task finished here and the user hasn't opened it yet
   created_at: string;
   updated_at: string;
 }

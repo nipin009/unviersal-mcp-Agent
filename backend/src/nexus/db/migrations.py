@@ -206,6 +206,11 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX schedules_due_idx ON schedules (next_run_at) WHERE enabled;
         """,
     ),
+    (
+        10,
+        "unread conversations: a scheduled task's result the user hasn't opened yet",
+        "ALTER TABLE threads ADD COLUMN unread BOOLEAN NOT NULL DEFAULT false;",
+    ),
 ]
 
 

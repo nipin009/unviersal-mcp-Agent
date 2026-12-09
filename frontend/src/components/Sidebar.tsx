@@ -53,7 +53,11 @@ export function Sidebar({
                 : "text-zinc-700 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-800/50"
             }`}
           >
-            <MessageSquare size={14} className="shrink-0 text-zinc-400" />
+            {t.unread && t.id !== activeId ? (
+              <span className="mx-[3px] h-2 w-2 shrink-0 rounded-full bg-blue-500" role="img" aria-label="New result" title="New result" />
+            ) : (
+              <MessageSquare size={14} className="shrink-0 text-zinc-400" />
+            )}
             {editing === t.id ? (
               <input
                 className="min-w-0 flex-1 rounded border border-zinc-300 bg-white px-1 text-sm dark:border-zinc-700 dark:bg-zinc-950"
@@ -70,7 +74,11 @@ export function Sidebar({
                 }}
               />
             ) : (
-              <button type="button" className="min-w-0 flex-1 truncate text-left" onClick={() => onSelect(t.id)}>
+              <button
+                type="button"
+                className={`min-w-0 flex-1 truncate text-left ${t.unread && t.id !== activeId ? "font-semibold text-zinc-900 dark:text-zinc-100" : ""}`}
+                onClick={() => onSelect(t.id)}
+              >
                 {t.title}
               </button>
             )}
