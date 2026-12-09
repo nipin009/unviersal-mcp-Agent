@@ -144,6 +144,15 @@ async def answer_approvals(
     return _start(request, tid, str(user.id), Command(resume=decisions), thread.get("model"))
 
 
+@router.post("/{thread_id}/stop")
+async def stop_run(thread_id: uuid.UUID, user: CurrentUser, request: Request) -> dict[str, Any]:
+    """Stop the conversation's run (the Stop button); its stream ends with status cancelled."""
+    await owned_thread(request, user, thread_id)
+    if not runs(request).stop(str(thread_id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "no run is in progress")
+    return {"stopped": True}
+
+
 KEEPALIVE_S = 15.0
 
 

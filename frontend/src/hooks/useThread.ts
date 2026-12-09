@@ -142,8 +142,20 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
     [run, apply],
   );
 
+  // The run ends on the server; its stream closes with status "cancelled" and the reload
+  // shows the stopped answer. A run that already ended answers 409: just reload.
+  const stop = useCallback(async () => {
+    const id = idRef.current;
+    if (!id) return;
+    try {
+      await api.stopRun(id);
+    } catch {
+      await load(id);
+    }
+  }, [load]);
+
   // Leaving the view stops listening; the run itself continues on the server.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  return { view, send, answer, reload: () => threadId && load(threadId) };
+  return { view, send, answer, stop, reload: () => threadId && load(threadId) };
 }

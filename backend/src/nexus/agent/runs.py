@@ -17,7 +17,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Protocol
 
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage, ToolMessage
 from langgraph.types import Command
 from opentelemetry.trace import Status, StatusCode
 
@@ -79,10 +79,21 @@ class RunManager:
         # Per thread: work done after a reply (summary, prompt prewarm), cancelled by the next
         # message.
         self._after: dict[str, asyncio.Task[None]] = {}
+        self._stopping: set[str] = set()  # threads whose run the user asked to stop
 
     def is_running(self, thread_id: str) -> bool:
         task = self._active.get(thread_id)
         return task is not None and not task.done()
+
+    def stop(self, thread_id: str) -> bool:
+        """Stop the thread's run at once (the user's Stop button). False if none is running.
+        The conversation keeps what was said so far and is left ready for the next message."""
+        task = self._active.get(thread_id)
+        if task is None or task.done():
+            return False
+        self._stopping.add(thread_id)
+        task.cancel()
+        return True
 
     async def shutdown(self) -> None:
         tasks = [t for t in [*self._active.values(), *self._after.values()] if not t.done()]
@@ -120,6 +131,7 @@ class RunManager:
     def _forget(self, thread_id: str, task: asyncio.Task[None]) -> None:
         if self._active.get(thread_id) is task:
             del self._active[thread_id]
+            self._stopping.discard(thread_id)  # a stop that came too late
 
     @staticmethod
     async def _drain(queue: asyncio.Queue[dict[str, Any] | None]) -> AsyncIterator[dict[str, Any]]:
@@ -140,7 +152,12 @@ class RunManager:
             await asyncio.gather(after, return_exceptions=True)
         run_id = str(uuid.uuid4())
         kind = "approval" if isinstance(inp, Command) else "message"
-        counts: dict[str, Any] = {"tool_calls": 0, "tool_errors": 0, "output": None}
+        counts: dict[str, Any] = {
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "output": None,
+            "partial": "",  # the answer being streamed, kept if the user stops it
+        }
         error: str | None = None
         status = "completed"
         emit = queue.put_nowait
@@ -173,7 +190,14 @@ class RunManager:
                 status = await self._stream(inp, config, emit, counts)
             except asyncio.CancelledError:
                 status = "cancelled"
-                raise
+                if thread_id not in self._stopping:
+                    raise  # shutting down
+                self._stopping.discard(thread_id)
+                try:
+                    stopped = await self._close_stopped(thread_id, counts.pop("partial"))
+                    emit({"type": "message", "message": serialize_message(stopped)})
+                except Exception:
+                    log.exception("run_stop_cleanup_failed", thread_id=thread_id)
             except Exception as exc:
                 status, error = "error", f"{type(exc).__name__}: {exc}"
                 log.exception("run_failed", thread_id=thread_id)
@@ -183,6 +207,7 @@ class RunManager:
                 span.set_attribute("nexus.status", status)
                 if status == "error":
                     span.set_status(Status(StatusCode.ERROR, error or ""))
+                counts.pop("partial", None)
                 trace_id = format(span.get_span_context().trace_id, "032x")
                 try:  # bookkeeping must never leave the client's stream open
                     if self.run_store is not None:
@@ -199,6 +224,31 @@ class RunManager:
                     self.on_complete(user_id, thread_id)
                 if status == "completed" and after_turn:
                     self._schedule_after_turn(thread_id, user_id, model)
+
+    async def _close_stopped(self, thread_id: str, partial: str) -> AIMessage:
+        """Leave a stopped conversation finished and well-formed: tool calls that never ran get
+        a result (models reject unanswered calls), and the answer so far is kept."""
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await self.agent.aget_state(config)
+        messages: list[AnyMessage] = list((snapshot.values or {}).get("messages", []))
+        updates: list[AnyMessage] = []
+        last = messages[-1] if messages else None
+        if isinstance(last, AIMessage) and last.tool_calls:
+            updates += [
+                ToolMessage(
+                    "Not run: the user stopped the request.",
+                    tool_call_id=c["id"] or "",
+                    name=c["name"],
+                    status="error",
+                )
+                for c in last.tool_calls
+            ]
+        text = partial.strip()
+        stopped = AIMessage(f"{text}\n\n_(stopped)_" if text else "_(stopped)_")
+        updates.append(stopped)
+        # As the `compact` node, whose only edge leads to the end: the run is over.
+        await self.agent.aupdate_state(config, {"messages": updates}, as_node="compact")
+        return stopped
 
     def _schedule_after_turn(self, thread_id: str, user_id: str, model: str | None) -> None:
         work = getattr(self.agent, "nexus_after_turn", None)
@@ -239,12 +289,15 @@ class RunManager:
                     and (text := message_text(msg.content))
                 ):
                     emit({"type": "token", "text": text, "message_id": msg.id})
+                    counts["partial"] += text
                 continue
             for node, update in chunk.items():
                 if node == "__interrupt__":
                     status = "awaiting_approval"
                     emit({"type": "approval_required", "requests": update[0].value["requests"]})
                 elif isinstance(update, dict):
+                    if node == "agent":
+                        counts["partial"] = ""  # that answer is saved now
                     for event in self._translate(update.get("messages", [])):
                         if event["type"] == "message" and event["message"].get("content"):
                             counts["output"] = str(event["message"]["content"])[:4000]

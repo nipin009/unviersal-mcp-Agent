@@ -99,6 +99,7 @@ export const api = {
   thread: (id: string) => request<ThreadDetail>("GET", `/threads/${id}`),
   renameThread: (id: string, title: string) => request<Thread>("PATCH", `/threads/${id}`, { title }),
   deleteThread: (id: string) => request<void>("DELETE", `/threads/${id}`),
+  stopRun: (id: string) => request<{ stopped: boolean }>("POST", `/threads/${id}/stop`),
 
   sendMessage: (id: string, content: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
     stream(`/threads/${id}/messages`, { content }, onEvent, signal),

@@ -1,4 +1,4 @@
-import { ArrowUp, Brain, Paperclip, Server } from "lucide-react";
+import { ArrowUp, Brain, Paperclip, Server, Square } from "lucide-react";
 import { type KeyboardEvent, useRef, useState } from "react";
 import type { ModelOption, ToolInfo } from "../api/types";
 import { useThread } from "../hooks/useThread";
@@ -38,7 +38,7 @@ export function ChatView({
   onOpenMemory: () => void;
   onRunFinished: () => void;
 }) {
-  const { view, send, answer } = useThread(threadId, onRunFinished);
+  const { view, send, answer, stop } = useThread(threadId, onRunFinished);
   const [text, setText] = useState("");
   const [dragging, setDragging] = useState(false);
   const files = useRef<HTMLInputElement>(null);
@@ -182,9 +182,15 @@ export function ChatView({
             disabled={view.pending !== null}
             aria-label="Message"
           />
-          <Button variant="primary" className="h-9 w-9 rounded-xl p-0" onClick={() => submit()} disabled={blocked || !text.trim()} aria-label="Send">
-            {view.running ? <Spinner /> : <ArrowUp size={17} />}
-          </Button>
+          {view.running ? (
+            <Button variant="primary" className="h-9 w-9 rounded-xl p-0" onClick={() => void stop()} aria-label="Stop" title="Stop">
+              <Square size={13} className="fill-current" />
+            </Button>
+          ) : (
+            <Button variant="primary" className="h-9 w-9 rounded-xl p-0" onClick={() => submit()} disabled={blocked || !text.trim()} aria-label="Send">
+              <ArrowUp size={17} />
+            </Button>
+          )}
         </div>
       </div>
     </div>
