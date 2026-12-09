@@ -38,7 +38,7 @@ export function ChatView({
   onOpenMemory: () => void;
   onRunFinished: () => void;
 }) {
-  const { view, send, answer, stop } = useThread(threadId, onRunFinished);
+  const { view, send, answer, stop, retry } = useThread(threadId, onRunFinished);
   const [text, setText] = useState("");
   const [dragging, setDragging] = useState(false);
   const files = useRef<HTMLInputElement>(null);
@@ -125,6 +125,7 @@ export function ChatView({
             running={view.running}
             pending={view.pending}
             tools={tools}
+            onRetry={(content) => void retry(content)}
           />
         )}
       </div>

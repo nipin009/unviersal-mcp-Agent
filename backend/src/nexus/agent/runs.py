@@ -17,10 +17,17 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Protocol
 
-from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    AnyMessage,
+    RemoveMessage,
+    ToolMessage,
+)
 from langgraph.types import Command
 from opentelemetry.trace import Status, StatusCode
 
+from nexus.agent.context import is_user_message, text_of
 from nexus.agent.graph import AgentState
 from nexus.api.serialize import message_text, serialize_message
 from nexus.mcp.hub import MCPHub, ToolNotFoundError
@@ -348,6 +355,30 @@ async def pending_approval(agent: Any, thread_id: str) -> dict[str, Any] | None:
         if isinstance(value, dict) and value.get("type") == "approval_request":
             return value
     return None
+
+
+async def rewind_last_turn(agent: Any, thread_id: str) -> str | None:
+    """Remove the last user message and everything after it (to regenerate the answer, or
+    send an edited message instead); returns that message's text, None if there is none.
+    A pending approval of that turn is dropped too."""
+    config = {"configurable": {"thread_id": thread_id}}
+    snapshot = await agent.aget_state(config)
+    values = snapshot.values or {}
+    messages: list[AnyMessage] = list(values.get("messages", []))
+    start = next(
+        (i for i in range(len(messages) - 1, -1, -1) if is_user_message(messages[i])), None
+    )
+    if start is None:
+        return None
+    text = text_of(messages[start])
+    updates: dict[str, Any] = {
+        "messages": [RemoveMessage(id=m.id) for m in messages[start:] if m.id]
+    }
+    if values.get("summary_upto", 0) > start:
+        updates["summary_upto"] = start
+    # As the `compact` node, whose only edge leads to the end: the conversation is finished.
+    await agent.aupdate_state(config, updates, as_node="compact")
+    return text
 
 
 async def thread_messages(agent: Any, thread_id: str) -> list[Any]:

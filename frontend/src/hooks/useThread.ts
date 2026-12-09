@@ -132,6 +132,29 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
     [run, apply],
   );
 
+  // Replace the last exchange: the same message again (null) or an edited one.
+  const retry = useCallback(
+    (content: string | null) => {
+      const id = idRef.current;
+      if (!id) return;
+      setView((v) => {
+        const last = v.messages.map((m) => m.role).lastIndexOf("user");
+        if (last < 0) return v;
+        const text = content ?? String(v.messages[last]!.content);
+        return {
+          ...v,
+          messages: [...v.messages.slice(0, last), { id: null, role: "user", content: text }],
+          pending: null,
+          running: true,
+          error: null,
+          draft: "",
+        };
+      });
+      return run((signal) => api.retry(id, content, apply, signal));
+    },
+    [run, apply],
+  );
+
   const answer = useCallback(
     (decisions: Record<string, ApprovalDecision>) => {
       const id = idRef.current;
@@ -157,5 +180,5 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
   // Leaving the view stops listening; the run itself continues on the server.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  return { view, send, answer, stop, reload: () => threadId && load(threadId) };
+  return { view, send, answer, stop, retry, reload: () => threadId && load(threadId) };
 }

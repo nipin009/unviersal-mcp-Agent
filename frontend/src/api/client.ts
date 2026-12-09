@@ -103,6 +103,8 @@ export const api = {
 
   sendMessage: (id: string, content: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
     stream(`/threads/${id}/messages`, { content }, onEvent, signal),
+  retry: (id: string, content: string | null, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
+    stream(`/threads/${id}/retry`, content ? { content } : {}, onEvent, signal),
   answerApprovals: (
     id: string,
     decisions: Record<string, ApprovalDecision>,

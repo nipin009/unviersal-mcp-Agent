@@ -13,7 +13,12 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from nexus.agent.graph import ApprovalResponse
-from nexus.agent.runs import RunConflictError, pending_approval, thread_messages
+from nexus.agent.runs import (
+    RunConflictError,
+    pending_approval,
+    rewind_last_turn,
+    thread_messages,
+)
 from nexus.api.deps import owned_thread, pool, runs, runtime
 from nexus.api.serialize import serialize_messages
 from nexus.db import threads as store
@@ -36,6 +41,11 @@ class ThreadPatch(BaseModel):
 
 class MessageIn(BaseModel):
     content: str = Field(min_length=1, max_length=50_000)
+
+
+class RetryIn(BaseModel):
+    # The edited message; leave out to send the same message again (regenerate the answer).
+    content: str | None = Field(default=None, min_length=1, max_length=50_000)
 
 
 class ApprovalsIn(BaseModel):
@@ -148,6 +158,28 @@ async def answer_approvals(
         )
     decisions = dict(body.decisions)  # unanswered requests are treated as rejected by the agent
     return _start(request, tid, str(user.id), Command(resume=decisions), thread.get("model"))
+
+
+@router.post(
+    "/{thread_id}/retry",
+    responses={200: {"content": {"text/event-stream": {}}, "description": "Run events (SSE)"}},
+)
+async def retry_last(
+    thread_id: uuid.UUID, user: CurrentUser, request: Request, body: RetryIn | None = None
+) -> EventSourceResponse:
+    """Replace the last exchange: the last message is sent again (or `content` instead), and
+    the old answer, its tool calls and any pending approval are removed."""
+    thread = await owned_thread(request, user, thread_id)
+    rt: Runtime = runtime(request)
+    tid = str(thread_id)
+    if runs(request).is_running(tid):
+        raise HTTPException(status.HTTP_409_CONFLICT, "a run is in progress")
+    model = _checked_model(request, thread.get("model")) if thread.get("model") else None
+    text = await rewind_last_turn(rt.agent, tid)
+    if text is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "there is no message to send again")
+    content = body.content if body and body.content else text
+    return _start(request, tid, str(user.id), rt.new_turn(content), model)
 
 
 @router.post("/{thread_id}/stop")
