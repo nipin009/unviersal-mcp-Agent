@@ -121,8 +121,9 @@ async def fetch_url(
     max_chars: Annotated[int, Field(gt=500, le=100_000)] = 20_000,
     start: Annotated[int, Field(ge=0, description="Offset for paging long pages")] = 0,
 ) -> dict[str, object]:
-    """Read a public web page as clean markdown. Long pages are paged: call again with
-    start=next_start to continue. Internal/private network addresses are refused."""
+    """Read a public web page as clean markdown (online PDFs too, as text). Long pages are
+    paged: call again with start=next_start to continue. Internal/private network addresses
+    are refused."""
     try:
         return await fetch_markdown(url, max_chars=max_chars, start=start)
     except FetchError as exc:

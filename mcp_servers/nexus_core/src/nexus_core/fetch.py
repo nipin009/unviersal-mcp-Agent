@@ -1,4 +1,4 @@
-"""Fetch a public web page and return readable markdown, with SSRF protection."""
+"""Fetch a public web page (or an online PDF) and return readable text, with SSRF protection."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from bs4 import BeautifulSoup
 from markdownify import markdownify
 
 MAX_BYTES = 3_000_000
+MAX_PDF_BYTES = 25_000_000  # a truncated PDF can't be read, so PDFs get a larger allowance
+MAX_PDF_PAGES = 200
 MAX_REDIRECTS = 5
 USER_AGENT = "NexusAgent/0.1 (+https://github.com/; MCP fetch tool)"
 _STRIP = [
@@ -73,6 +75,42 @@ def html_to_markdown(html: str, base_url: str | None = None) -> tuple[str, str]:
     return title, text.strip()
 
 
+def _is_pdf(ctype: str, head: bytes) -> bool:
+    return "application/pdf" in ctype or head.lstrip()[:5] == b"%PDF-"
+
+
+def pdf_to_text(data: bytes) -> tuple[str, str]:
+    """Return (title, text) of a PDF's text layer, with a heading per page."""
+    import pypdfium2 as pdfium
+
+    try:
+        pdf = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError as exc:
+        raise FetchError(f"could not read the PDF ({exc})") from exc
+    try:
+        title = str(pdf.get_metadata_dict().get("Title") or "").strip()
+        total = len(pdf)
+        pages = []
+        for i in range(min(total, MAX_PDF_PAGES)):
+            page = pdf[i]
+            try:
+                text = page.get_textpage().get_text_range().replace("\r\n", "\n").strip()
+            finally:
+                page.close()
+            if text:
+                pages.append(f"## Page {i + 1}\n\n{text}")
+    finally:
+        pdf.close()
+    if not pages:
+        raise FetchError(
+            "this PDF has no text layer (probably scanned); ask the user to download it and "
+            "attach it in the chat, where it is read with OCR"
+        )
+    if total > MAX_PDF_PAGES:
+        pages.append(f"(Only the first {MAX_PDF_PAGES} of {total} pages were read.)")
+    return title, "\n\n".join(pages)
+
+
 async def fetch_markdown(url: str, max_chars: int = 20_000, start: int = 0) -> dict[str, object]:
     current = url
     async with httpx.AsyncClient(
@@ -89,28 +127,43 @@ async def fetch_markdown(url: str, max_chars: int = 20_000, start: int = 0) -> d
                     continue
                 if resp.status_code >= 400:
                     raise FetchError(f"HTTP {resp.status_code} for {current}")
-                ctype = resp.headers.get("content-type", "")
+                ctype = resp.headers.get("content-type", "").lower()
                 body = bytearray()
                 async for chunk in resp.aiter_bytes():
                     body.extend(chunk)
-                    if len(body) > MAX_BYTES:
-                        break
-                text = body.decode(resp.encoding or "utf-8", errors="replace")
+                    if len(body) <= MAX_BYTES:
+                        continue
+                    if not _is_pdf(ctype, bytes(body[:1024])):
+                        break  # a page: the first MAX_BYTES are plenty
+                    if len(body) > MAX_PDF_BYTES:  # a cut-off PDF can't be read
+                        raise FetchError(f"the PDF is larger than {MAX_PDF_BYTES // 1_000_000} MB")
+                encoding = resp.encoding or "utf-8"
             break
         else:
             raise FetchError("too many redirects")
 
+    if _is_pdf(ctype, bytes(body[:1024])):
+        title, content = pdf_to_text(bytes(body))
+        return _page(current, title, content, max_chars, start)
+    text = body.decode(encoding, errors="replace")
     if "html" in ctype or text.lstrip().lower().startswith(("<!doctype html", "<html")):
         title, content = html_to_markdown(text, current)
     elif ctype.startswith(("text/", "application/json", "application/xml")):
         title, content = "", text
     else:
-        raise FetchError(f"unsupported content type {ctype!r}; use extract_document for files")
+        raise FetchError(
+            f"cannot read content type {ctype!r}: this tool reads web pages, text and PDFs. "
+            "For other files, ask the user to download the file and attach it in the chat"
+        )
+    return _page(current, title, content, max_chars, start)
+
+
+def _page(url: str, title: str, content: str, max_chars: int, start: int) -> dict[str, object]:
 
     page = content[start : start + max_chars]
     next_start = start + max_chars if start + max_chars < len(content) else None
     return {
-        "url": current,
+        "url": url,
         "title": title,
         "content": page,
         "total_chars": len(content),

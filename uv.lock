@@ -1369,6 +1369,7 @@ dependencies = [
     { name = "pint" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-monty" },
+    { name = "pypdfium2" },
     { name = "python-docx" },
     { name = "youtube-transcript-api" },
 ]
@@ -1392,6 +1393,7 @@ requires-dist = [
     { name = "pint", specifier = ">=0.26.2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pydantic-monty", specifier = ">=1.7.0" },
+    { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "python-docx", specifier = ">=1.2.0" },
     { name = "youtube-transcript-api", specifier = ">=1.2.6" },
 ]
