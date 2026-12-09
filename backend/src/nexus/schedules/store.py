@@ -145,6 +145,15 @@ async def claim_due(pool: Pool, now: dt.datetime, limit: int = 5) -> list[dict[s
     return [as_dict(r) for r in rows]
 
 
+async def reset_stale(pool: Pool) -> int:
+    """At startup: runs still marked running were cut off by the restart."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "UPDATE schedules SET last_status = 'interrupted' WHERE last_status = 'running'"
+        )
+    return cur.rowcount
+
+
 async def record(pool: Pool, schedule_id: Any, thread_id: str | None, status: str) -> None:
     async with pool.connection() as conn:
         await conn.execute(

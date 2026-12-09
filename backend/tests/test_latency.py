@@ -239,3 +239,28 @@ async def test_new_message_cancels_the_after_turn_work() -> None:
     events = [e async for e in runs.start("t1", "u1", {"messages": [HumanMessage("again")]})]
     assert cancelled.is_set() and events[-1]["status"] == "completed"
     await runs.shutdown()
+
+
+async def test_runs_nobody_replies_to_skip_the_after_turn_work() -> None:
+    from nexus.agent.runs import RunManager
+
+    calls: list[Any] = []
+
+    async def work(config: Any) -> None:
+        calls.append(config)
+
+    agent = build_agent(
+        ScriptedModel(script=[AIMessage("one")]),
+        FakeHub(),  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+    )
+    agent.nexus_after_turn = work
+    runs = RunManager(agent, FakeHub(), PolicyEngine())  # type: ignore[arg-type]
+    inp = {"messages": [HumanMessage("hi")]}
+    events = [e async for e in runs.start("t1", "u1", inp, after_turn=False)]
+    assert events[-1] == {"type": "done", "status": "completed"}
+    await asyncio.sleep(0.05)
+    assert calls == [] and not runs._after
+    await runs.shutdown()

@@ -103,11 +103,19 @@ async def _pool_and_user(settings: Settings) -> tuple[Any, str]:
 class _Runs:
     """Stands in for the run manager: records starts and ends each run at once."""
 
-    def __init__(self) -> None:
+    def __init__(self, fail_first: bool = False) -> None:
         self.started: list[tuple[str, str, str]] = []
+        self.after_turn: list[bool] = []
+        self.fail_first = fail_first
 
-    def start(self, thread_id: str, user_id: str, inp: Any) -> AsyncIterator[dict[str, Any]]:
+    def start(
+        self, thread_id: str, user_id: str, inp: Any, after_turn: bool = True
+    ) -> AsyncIterator[dict[str, Any]]:
+        if self.fail_first:
+            self.fail_first = False
+            raise RuntimeError("model unavailable")
         self.started.append((thread_id, user_id, inp["messages"][0]["content"]))
+        self.after_turn.append(after_turn)
 
         async def events() -> AsyncIterator[dict[str, Any]]:
             yield {"type": "run_started"}
@@ -150,6 +158,7 @@ async def test_due_schedules_run_once_and_move_on(test_settings: Settings) -> No
 
         ((tid, user, request),) = runs.started
         assert user == uid and request.startswith("Top 5 tech stories.")
+        assert runs.after_turn == [False]  # no prompt prewarm for a run nobody replies to
         assert 'Scheduled task "Tech news"' in request and "Monday 07 December 2026" in request
         after = await store.get(pool, uid, str(s["id"]))
         assert after is not None
@@ -159,6 +168,53 @@ async def test_due_schedules_run_once_and_move_on(test_settings: Settings) -> No
         paused = await store.set_enabled(pool, uid, str(s["id"]), False)
         assert paused is not None and paused["next_run_at"] is None
         assert await sched.tick(dt.datetime(2027, 1, 1, tzinfo=UTC)) == 0
+    finally:
+        await pool.close()
+
+
+@pytest.mark.integration
+async def test_a_failing_schedule_does_not_skip_the_others(test_settings: Settings) -> None:
+    import asyncio
+
+    from nexus.runtime import Runtime
+    from nexus.schedules import store
+    from nexus.schedules.runner import Scheduler
+
+    pool, uid = await _pool_and_user(test_settings)
+    try:
+        created_at = dt.datetime(2026, 12, 7, 2, 0, tzinfo=UTC)
+        a, b = [
+            await store.create(pool, uid, t, "Do it.", "8:00", "daily", "UTC", now=created_at)
+            for t in ("First", "Second")
+        ]
+        runs = _Runs(fail_first=True)
+        sched = Scheduler(pool, runs, Runtime.new_turn)  # type: ignore[arg-type]
+        assert await sched.tick(dt.datetime(2026, 12, 7, 8, 1, tzinfo=UTC)) == 2
+        await asyncio.gather(*sched._tasks)
+        statuses = {
+            s["title"]: s["last_status"]
+            for s in [await store.get(pool, uid, str(x["id"])) for x in (a, b)]
+            if s is not None
+        }
+        assert sorted(statuses.values()) == ["completed", "error"]
+        assert len(runs.started) == 1
+    finally:
+        async with pool.connection() as conn:  # past due: keep them from other tests' schedulers
+            await conn.execute("DELETE FROM schedules WHERE user_id = %s", (uid,))
+        await pool.close()
+
+
+@pytest.mark.integration
+async def test_runs_cut_off_by_a_restart_are_marked_interrupted(test_settings: Settings) -> None:
+    from nexus.schedules import store
+
+    pool, uid = await _pool_and_user(test_settings)
+    try:
+        s = await store.create(pool, uid, "News", "News.", "8:00", "daily", "UTC")
+        await store.record(pool, s["id"], None, "running")
+        assert await store.reset_stale(pool) >= 1
+        after = await store.get(pool, uid, str(s["id"]))
+        assert after is not None and after["last_status"] == "interrupted"
     finally:
         await pool.close()
 

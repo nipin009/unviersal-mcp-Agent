@@ -45,6 +45,12 @@ class Scheduler:
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def run_forever(self) -> None:
+        try:
+            stale = await store.reset_stale(self.pool)
+            if stale:
+                log.warning("schedule_runs_interrupted", count=stale)
+        except Exception as exc:
+            log.warning("schedule_reset_failed", error=f"{type(exc).__name__}: {exc}"[:300])
         while True:
             try:
                 await self.tick()
@@ -58,7 +64,16 @@ class Scheduler:
         now = now or dt.datetime.now(dt.UTC)
         due = await store.claim_due(self.pool, now)
         for s in due:
-            await self.start(s, now)
+            # Each is already moved on to its next run: one failing must not skip the others.
+            try:
+                await self.start(s, now)
+            except Exception as exc:
+                log.warning(
+                    "schedule_start_failed",
+                    schedule=str(s["id"]),
+                    error=f"{type(exc).__name__}: {exc}"[:300],
+                )
+                await store.record(self.pool, s["id"], None, "error")
         return len(due)
 
     async def start(self, s: dict[str, Any], now: dt.datetime | None = None) -> str:
@@ -70,7 +85,11 @@ class Scheduler:
         )
         tid, uid = str(thread["id"]), str(s["user_id"])
         await store.record(self.pool, s["id"], tid, "running")
-        stream = self.runs.start(tid, uid, self.new_turn(scheduled_request(s, now)))
+        # No prompt prewarm afterwards: nobody is waiting to reply here, and it would push the
+        # conversation the user is in out of Ollama's prompt cache.
+        stream = self.runs.start(
+            tid, uid, self.new_turn(scheduled_request(s, now)), after_turn=False
+        )
         task = asyncio.create_task(self._follow(s, tid, stream), name=f"schedule:{s['id']}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
