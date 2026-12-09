@@ -71,6 +71,9 @@ class Task:
     check: Check
     tags: list[str] = field(default_factory=list)
     setup: Callable[[Truth], None] | None = None  # runs after side effects are reset
+    # Servers whose tools the first model call must be shown (`nexus eval --selection`);
+    # None = the task's tags that are servers.
+    first: list[str] | None = None
 
 
 def _num(text: str) -> str:
@@ -431,6 +434,7 @@ TASKS = [
         "have after 7 years? Give the amount to the cent.",
         _check_interest,
         ["nexus-core", "analysis"],
+        first=["nexus-core"],  # calculate is enough; run_python is an alternative
     ),
     Task(
         "currency",
@@ -544,6 +548,51 @@ def _reset_side_effects(settings: Settings) -> None:
     shutil.rmtree(settings.workspace_dir / "eval", ignore_errors=True)
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
         conn.execute("DELETE FROM nexus_core.notes WHERE title ILIKE '%order status%'")
+
+
+async def check_selection(
+    settings: Settings, only: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Tool selection alone, in seconds: for each task's request, the tools its first model
+    call would be shown, and which of the servers it needs are missing. Catches selection
+    regressions before the full eval (which runs the model)."""
+    from langchain_core.messages import HumanMessage
+
+    tasks = [t for t in TASKS if not only or t.name in only]
+    pool = create_pool(settings.database_url)
+    await pool.open()
+    try:
+        async with pool.connection() as conn:
+            admin = await (
+                await conn.execute(
+                    "SELECT id FROM users WHERE is_admin ORDER BY created_at LIMIT 1"
+                )
+            ).fetchone()
+        eval_user = str(admin["id"]) if admin else None
+        async with open_runtime(settings, checkpointer=InMemorySaver(), pool=pool) as rt:
+            servers = set(rt.hub.server_descriptions())
+            results = []
+            for task in tasks:
+                user = eval_user if "schedules" in task.tags else None
+                config: RunnableConfig = {"configurable": {"thread_id": "x", "user_id": user}}
+                state = {"messages": [HumanMessage(task.request)]}
+                visible = rt.agent.nexus_visible_tools  # type: ignore[attr-defined]
+                shown, _ = await visible(state, config)
+                seen = {s.server for s in shown}
+                need = (
+                    task.first if task.first is not None else [t for t in task.tags if t in servers]
+                )
+                results.append(
+                    {
+                        "task": task.name,
+                        "passed": all(s in seen for s in need),
+                        "missing": [s for s in need if s not in seen],
+                        "shown": [s.qualified_name for s in shown],
+                    }
+                )
+    finally:
+        await pool.close()
+    return results
 
 
 async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outcome:

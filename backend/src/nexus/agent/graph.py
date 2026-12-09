@@ -961,4 +961,6 @@ def build_agent(
     graph.add_edge("compact", END)
     compiled = graph.compile(checkpointer=checkpointer, name="nexus")
     compiled.nexus_after_turn = after_turn  # type: ignore[attr-defined]
+    # For `nexus eval --selection`: the tools a state's next model call would be shown.
+    compiled.nexus_visible_tools = visible_tools  # type: ignore[attr-defined]
     return compiled

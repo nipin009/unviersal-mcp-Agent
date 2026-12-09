@@ -44,6 +44,11 @@ def main() -> None:
     ev.add_argument(
         "--model", help="'provider:model' to evaluate, e.g. google_genai:gemini-3.1-flash-lite"
     )
+    ev.add_argument(
+        "--selection",
+        action="store_true",
+        help="check tool selection only (seconds; no model calls): is each task's server shown",
+    )
 
     args = parser.parse_args()
     if args.command == "serve":
@@ -277,6 +282,28 @@ if __name__ == "__main__":
     main()
 
 
+async def _eval_selection(settings: Any, only: list[str] | None) -> None:
+    from nexus.evals import check_selection
+
+    results = await check_selection(settings, only)
+    table = Table(title="tool selection · first model call")
+    for col in ("task", "pass", "tools", "missing servers", "shown (failures only)"):
+        table.add_column(col, overflow="fold")
+    for r in results:
+        table.add_row(
+            r["task"],
+            "✅" if r["passed"] else "❌",
+            str(len(r["shown"])),
+            ", ".join(r["missing"]),
+            "" if r["passed"] else ", ".join(r["shown"]),
+        )
+    console.print(table)
+    passed = sum(r["passed"] for r in results)
+    console.print(f"[bold]{passed}/{len(results)} selections include the needed servers[/]")
+    if passed < len(results):
+        raise SystemExit(1)
+
+
 async def _eval(args: argparse.Namespace) -> None:
     from nexus.evals import run_evals
 
@@ -292,6 +319,9 @@ async def _eval(args: argparse.Namespace) -> None:
         overrides["llm_provider"], overrides["llm_model"] = parse_model_id(args.model)
     settings = settings.model_copy(update=overrides)
     only = args.only.split(",") if args.only else None
+    if args.selection:
+        await _eval_selection(settings, only)
+        return
     results = await run_evals(settings, only=only, repeat=args.repeat)
     table = Table(
         title=f"evals · planner={settings.agent_planner} reflect={settings.agent_reflect} "
