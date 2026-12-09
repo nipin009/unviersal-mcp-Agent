@@ -25,11 +25,26 @@ async def create_thread(
     return dict(row)
 
 
-async def list_threads(pool: Pool, user_id: uuid.UUID, limit: int = 50) -> list[dict[str, Any]]:
+async def list_threads(
+    pool: Pool, user_id: uuid.UUID, limit: int = 50, q: str | None = None
+) -> list[dict[str, Any]]:
+    """The user's latest conversations; with `q`, those whose title, messages or answers
+    contain it (case-insensitive), from all time."""
+    q = " ".join((q or "").split())
+    if not q:
+        async with pool.connection() as conn:
+            cur = await conn.execute(
+                f"SELECT {COLS} FROM threads WHERE user_id = %s ORDER BY updated_at DESC LIMIT %s",
+                (user_id, limit),
+            )
+            return [dict(r) for r in await cur.fetchall()]
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     async with pool.connection() as conn:
         cur = await conn.execute(
-            f"SELECT {COLS} FROM threads WHERE user_id = %s ORDER BY updated_at DESC LIMIT %s",
-            (user_id, limit),
+            f"SELECT {COLS} FROM threads t WHERE user_id = %s AND (title ILIKE %s OR EXISTS ("
+            "SELECT 1 FROM runs r WHERE r.thread_id = t.id AND (r.input ILIKE %s "
+            "OR r.output ILIKE %s))) ORDER BY updated_at DESC LIMIT %s",
+            (user_id, like, like, like, limit),
         )
         return [dict(r) for r in await cur.fetchall()]
 

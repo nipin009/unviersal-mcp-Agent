@@ -1,5 +1,6 @@
-import { Activity, CalendarClock, LogOut, MessageSquare, Network, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Activity, CalendarClock, LogOut, MessageSquare, Network, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api } from "../api/client";
 import type { Thread, User } from "../api/types";
 import { Button } from "./ui";
 
@@ -28,6 +29,29 @@ export function Sidebar({
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<Thread[] | null>(null);
+
+  // Searches titles, messages and answers on the server (older conversations too).
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setFound(null);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      api
+        .threads(q)
+        .then((ts) => live && setFound(ts))
+        .catch(() => live && setFound([]));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query, threads]);
+  const shown = found ?? threads;
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
@@ -42,9 +66,26 @@ export function Sidebar({
           <Plus size={15} /> New chat
         </Button>
       </div>
+      <div className="relative px-3 pb-1">
+        <Search size={13} className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 text-zinc-400" />
+        <input
+          className="w-full rounded-lg border border-zinc-200 bg-transparent py-1 pl-7 pr-7 text-sm placeholder:text-zinc-400 dark:border-zinc-700"
+          placeholder="Search conversations"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+          aria-label="Search conversations"
+        />
+        {query && (
+          <button type="button" className="absolute right-5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600" onClick={() => setQuery("")} aria-label="Clear search">
+            <X size={13} />
+          </button>
+        )}
+      </div>
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-1" aria-label="Conversations">
-        {threads.length === 0 && <p className="px-2 py-4 text-sm text-zinc-500">No conversations yet.</p>}
-        {threads.map((t) => (
+        {threads.length === 0 && !query && <p className="px-2 py-4 text-sm text-zinc-500">No conversations yet.</p>}
+        {found?.length === 0 && <p className="px-2 py-4 text-sm text-zinc-500">No conversations match.</p>}
+        {shown.map((t) => (
           <div
             key={t.id}
             className={`group flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${

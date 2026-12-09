@@ -92,7 +92,7 @@ export const api = {
     request<{ access_token: string; user: User }>("POST", "/auth/login", { email, password }),
   me: () => request<User>("GET", "/auth/me"),
 
-  threads: () => request<Thread[]>("GET", "/threads"),
+  threads: (q?: string) => request<Thread[]>("GET", q ? `/threads?q=${encodeURIComponent(q)}` : "/threads"),
   createThread: (model: string | null = null) => request<Thread>("POST", "/threads", model ? { model } : {}),
   setThreadModel: (id: string, model: string | null) => request<Thread>("PATCH", `/threads/${id}`, { model }),
   models: () => request<{ default: string | null; options: ModelOption[] }>("GET", "/models"),

@@ -43,8 +43,11 @@ class ApprovalsIn(BaseModel):
 
 
 @router.get("")
-async def list_threads(user: CurrentUser, request: Request) -> list[dict[str, Any]]:
-    return await store.list_threads(pool(request), user.id)
+async def list_threads(
+    user: CurrentUser, request: Request, q: str | None = None
+) -> list[dict[str, Any]]:
+    """Latest conversations; `q` searches titles, messages and answers."""
+    return await store.list_threads(pool(request), user.id, q=(q or "")[:200])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
