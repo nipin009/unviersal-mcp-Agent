@@ -442,3 +442,40 @@ START → load_context (memories, user profile, selected tools)
 - `schedule` eval was 0/3 (deterministic): `schedules__create` ranked 6th of 134 for "Every weekday at 7:30 am, tell me the weather forecast for Pune." (kw 0.44, sem 0.624 vs cut 0.647) and `relevant()` kept only weather/time_now/find_common_slots. Rewording the description didn't generalise ("Each Monday at 9 am ... GitHub issues" stayed at rank 45). Fix: `schedules.tools.wants_schedule()` (every/each + day/weekday/morning/..., daily/weekly at, on weekdays) keeps the create tool in view. 3/3, 6-9 s (was 40-50 s answering the weather instead).
 - `report_file` eval was 0/3 since the reports server: "write a short markdown report ... to eval/products.md" went to `reports__write_document` with format "md" (validation error, model gave up). Hiding only that tool sent it to `write_spreadsheet` ("products.md.xlsx"); hiding both writers changed its SQL path (two statements in one call, the postgres server returns only the last, file said 7 products). With the reports server disabled it was 3/3, so `graph.unwanted_servers()` hides the reports server when the request asks for a Markdown/text file (.md/.txt/"markdown") and names no chart/office format. 3/3; sales_chart (names eval/sales.csv, so .csv is deliberately not a trigger) 3/3. write_document now answers "md"/"txt" with a pointer to filesystem__write_file instead of a bare validation error.
 - Full eval: 23/23 (1017 s; the same tasks ran faster in isolation right before, e.g. sales_chart 21 s vs 85 s, this run followed a Docker Desktop restart). Tests: 250 unit + 22 integration.
+
+**Fixes and chat controls (2026-12-09):** from a review of the code; each its own commit.
+- Scheduler: a failing start no longer skips the rest of the claimed batch (they were
+  already moved on to their next run); runs cut off by a restart are marked `interrupted`
+  instead of `running` forever; scheduled runs skip the after-reply prewarm (nobody replies,
+  and it pushed the user's live chat out of Ollama's prompt cache).
+- Stop button: `RunManager.stop()` + `POST /threads/{id}/stop`. A stopped conversation stays
+  well-formed: unanswered tool calls get a "stopped" result (models reject unanswered calls),
+  the streamed text is kept with "(stopped)", state finished via the `compact` node.
+- Regenerate / edit the last message: `POST /threads/{id}/retry` removes the last user
+  message and everything after it (RemoveMessage, as `compact`), then runs again.
+- Search: `GET /threads?q=` over titles and `runs.input` / `runs.output`.
+- Unread results: migration 10 `threads.unread`; a finished scheduled run marks its
+  conversation unread (sidebar dot, tab title count, list refreshed every 30 s).
+- Reminders: migration 11 `schedules.on_date`, `days = 'once'`; dates 'today' / 'tomorrow' /
+  weekday / ISO, or "in 20 minutes"; switched off once claimed. "remind me" / "reminder"
+  keeps the create tool in view. New eval task `reminder`: 3/3.
+- fetch_url: reads online PDFs (pypdfium2, 25 MB, 200 pages). Its error for other files
+  pointed at `extract_document`, a tool that doesn't exist. DNS rebinding closed: each hop
+  resolves once and connects to the checked IP (Host header + SNI; a wrong-host certificate
+  is still refused); environment proxies ignored.
+- Expired Google sign-in (Testing mode, 7 days): already handled (server -> needs_auth, the
+  model sees "sign-in required (connect the account again)"); no change.
+- `nexus eval --selection`: the agent's own `visible_tools` for each task's request, checked
+  for the servers it needs (`Task.first`, default its server tags): 24/24 in ~13 s, no model
+  calls. calc_interest only needs nexus-core (run_python is an alternative).
+- E2E (`controls.spec.ts`): stop, continue, regenerate, edit, search. It found a stale
+  conversation-list race in App (a list requested before "New chat" arriving after it
+  switched conversations and dropped the typed text); fixed with a request sequence.
+- Evals: qwen3:8b 24/24 in 580 s (one earlier full run: 22/23, pdf_lookup gave up after a
+  document-name mismatch; 3/3 on rerun: it normally recovers via documents__list).
+  Gemini 3.1 Flash Lite (first live run): 24/24, 282 s total, median 6.3 s per task vs
+  19.5 s, 68 steps vs 73; the free tier's per-minute quota failed 12 tasks of the back-to-back
+  run with 429, all 12 passed when rerun in groups of 3 a minute apart.
+- Tests: 277 unit + 28 integration; e2e 4/4.
+- Open: pdf_lookup's first call passes a document name that `documents__search` doesn't
+  match ("Orion Labs handbook" vs the file name); matching names loosely would save a step.

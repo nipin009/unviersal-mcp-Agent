@@ -22,8 +22,11 @@ by default (Ollama), so your data stays on your machine.
   Word, PowerPoint, Excel and text files. Text in pictures and scans is read with OCR, and a
   local vision model describes each picture and answers questions about it. Answers cite the
   file and page, slide or sheet.
-- **Scheduled tasks:** "every weekday at 8, give me the top tech news" runs by itself; each
-  answer opens as a new conversation (Scheduled tasks panel, or just ask in the chat).
+- **Scheduled tasks and reminders:** "every weekday at 8, give me the top tech news" runs by
+  itself, and so does "remind me tomorrow at 9 to call the bank"; each answer opens as a new,
+  unread conversation (Scheduled tasks panel, or just ask in the chat).
+- **Chat controls:** stop a reply, regenerate the last answer, edit your last message, and
+  search past conversations (titles, messages and answers).
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
   viewer), and an end-to-end evaluation suite.
 
@@ -165,8 +168,11 @@ button. The reports tools only ever add files (a taken name gets a numbered suff
 run without asking.
 
 Scheduled tasks are set up in the Scheduled tasks panel (calendar icon in the sidebar) or by
-asking in a chat; creating one from the chat asks for your approval. Each run is a new
-conversation titled with the task and time, and works like a message you sent: a step that
+asking in a chat; creating one from the chat asks for your approval. They repeat (daily,
+weekdays, weekends or chosen days) or run once: "remind me tomorrow at 9 to ...", "in 20
+minutes", "on Friday at 5 pm" (one-time tasks switch themselves off after running). Each run is
+a new conversation titled with the task and time, marked unread (a dot in the sidebar, the
+count in the tab title) until you open it, and works like a message you sent: a step that
 needs approval waits there for you. Times use `NEXUS_AGENT_TIMEZONE`; a run missed while
 Nexus was stopped happens once when it starts again.
 
@@ -213,10 +219,13 @@ start with the model you picked last.
 | Privacy | everything stays on your machine | messages, tool results, email/Drive content and PDF passages go to Google |
 | Speed | 2-15 s per reply on a recent laptop (M5, 24 GB); longer for multi-step tasks | a few seconds |
 | Works offline | yes | no |
+| Evaluation suite (24 tasks) | 24/24, 580 s (median 19.5 s per task) | 24/24, 282 s (median 6.3 s per task) |
 
 To enable Gemini, put an API key from [Google AI Studio](https://aistudio.google.com/apikey)
 in `.env` as `GOOGLE_API_KEY` and restart. Until then it shows in the picker as unavailable,
-with the reason.
+with the reason. On the free tier, Google limits requests per minute: a burst of messages (or
+the full evaluation suite at once) can fail with "429 RESOURCE_EXHAUSTED" until the minute
+is over.
 
 ```bash
 NEXUS_LLM_PROVIDER=ollama          # the default: ollama | anthropic | openai | google_genai | openai_compatible
@@ -324,6 +333,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 | `make e2e` | browser end-to-end tests against the real stack |
 | `make fmt` | format and auto-fix the Python code |
 | `uv run nexus eval` | the evaluation suite (`--model`, `--only`, `--repeat`, `--json`) |
+| `uv run nexus eval --selection` | tool selection only, in seconds: is each task's server shown to the model |
 
 ## Security model
 
@@ -333,6 +343,9 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   ask, destructive actions and external communication always ask, and `deny` rules block a tool
   outright. Approvals survive restarts.
 - Tool output and document text are treated as untrusted data in the prompt.
+- `fetch_url` refuses private and internal addresses, checked on every redirect, and connects
+  to the address it checked (no second DNS lookup, so DNS rebinding can't reach the network
+  inside).
 - Model-written Python runs in a separate sandboxed worker (Monty) with memory and time limits
   and no network; SQL over files can only read inside `workspace/`.
 - Every tool call is written to an audit log, with secrets redacted from its arguments.
@@ -344,10 +357,13 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
 - **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
   tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
-- **Evaluations:** `uv run nexus eval` runs 20 real tasks (SQL, multi-step SQL to file and to
+- **Evaluations:** `uv run nexus eval` runs 24 real tasks (SQL, multi-step SQL to file and to
   note, time zones, browser, PDF, a receipt picture (OCR), counting shapes in a picture (vision
   model), web search, library docs, interest calculation, currency, weather, Wikipedia, paper
-  lookup, YouTube, a CSV file, Python, git history) and checks each against ground truth.
+  lookup, YouTube, directions, a CSV file, a chart, a schedule, a reminder, Python, git
+  history) and checks each against ground truth. `uv run nexus eval --selection` checks only
+  which tools each task's first model call would be shown (about 15 s, no model calls): run it
+  after changing tool descriptions or selection, before the full suite.
 
 ## Troubleshooting
 

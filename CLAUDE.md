@@ -15,7 +15,8 @@ make serve         # API on :8000 with reload        make web   # UI on :5173
 make check         # ruff + mypy (strict) + unit tests: run after every change
 make test-int      # integration tests against Postgres
 make e2e           # Playwright against the real stack
-uv run nexus eval  # 20 real tasks on the real model, ~7.5 min; --only a,b  --model provider:model
+uv run nexus eval  # 24 real tasks on the real model, ~13 min; --only a,b  --model provider:model
+uv run nexus eval --selection   # tool selection only (~15 s, no model calls): run it first
 ```
 
 Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
@@ -53,7 +54,8 @@ Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
 - Settings live in `config.py` (`NEXUS_` env prefix); document new ones in `.env.example`
   and, if user-facing, in the README configuration table.
 - Behaviour changes need a unit test; model-facing changes need `uv run nexus eval` to stay
-  at 20/20 before they are done. qwen3:8b failures are often deterministic: run a failing
+  at 24/24 before they are done (check `--selection` first: it catches a tool that drops out
+  of the list in seconds). qwen3:8b failures are often deterministic: run a failing
   task 2-3 times (`--only task --repeat 3`) before concluding anything.
 
 ## Things that bit us (keep them true)
