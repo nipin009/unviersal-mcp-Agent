@@ -211,6 +211,11 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         "unread conversations: a scheduled task's result the user hasn't opened yet",
         "ALTER TABLE threads ADD COLUMN unread BOOLEAN NOT NULL DEFAULT false;",
     ),
+    (
+        11,
+        "one-time scheduled tasks (reminders): days = 'once' on a local date",
+        "ALTER TABLE schedules ADD COLUMN on_date DATE;",
+    ),
 ]
 
 

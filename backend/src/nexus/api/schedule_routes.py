@@ -23,6 +23,9 @@ class ScheduleIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     at_time: str = Field(min_length=1, max_length=20, description="'08:00', '6:30 pm'")
     days: str = Field(default="daily", max_length=60)
+    date: str | None = Field(
+        default=None, max_length=30, description="one-time: 'tomorrow', 'fri', 'YYYY-MM-DD'"
+    )
     timezone: str | None = Field(default=None, max_length=60)
 
 
@@ -49,7 +52,14 @@ async def create_schedule(body: ScheduleIn, user: CurrentUser, request: Request)
     tz = body.timezone or runtime(request).settings.agent_timezone
     try:
         return await store.create(
-            pool(request), str(user.id), body.title, body.prompt, body.at_time, body.days, tz
+            pool(request),
+            str(user.id),
+            body.title,
+            body.prompt,
+            body.at_time,
+            body.days,
+            tz,
+            date=body.date,
         )
     except ScheduleError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
@@ -60,7 +70,10 @@ async def update_schedule(
     schedule_id: uuid.UUID, body: SchedulePatch, user: CurrentUser, request: Request
 ) -> dict[str, Any]:
     _scheduler(request)
-    s = await store.set_enabled(pool(request), str(user.id), str(schedule_id), body.enabled)
+    try:
+        s = await store.set_enabled(pool(request), str(user.id), str(schedule_id), body.enabled)
+    except ScheduleError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     if s is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "schedule not found")
     return s

@@ -1,5 +1,6 @@
-"""When a schedule runs next. A schedule is a time of day ("08:00") on a set of weekdays, in
-the user's time zone; daylight-saving changes keep the local time."""
+"""When a schedule runs next. A schedule is a time of day ("08:00") on a set of weekdays, or
+once on a date (days = "once"), in the user's time zone; daylight-saving changes keep the
+local time."""
 
 from __future__ import annotations
 
@@ -14,7 +15,10 @@ NAMED = {
     "weekdays": WEEKDAYS[:5],
     "weekends": WEEKDAYS[5:],
 }
+ONCE = "once"
 _TIME = re.compile(r"^\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*$", re.I)
+_IN = re.compile(r"^\s*in\s+(\d+|an?|one)\s*(minutes?|mins?|m|hours?|hrs?|h)\s*$", re.I)
+_DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
 class ScheduleError(ValueError):
@@ -62,6 +66,50 @@ def parse_days(text: str) -> str:
     return ",".join(found)
 
 
+def relative_time(text: str, now: dt.datetime) -> dt.datetime | None:
+    """'in 20 minutes' / 'in 2 hours' / 'in an hour' -> that moment (aware); else None."""
+    m = _IN.match(text)
+    if not m:
+        return None
+    n = 1 if m.group(1).lower() in ("a", "an", "one") else int(m.group(1))
+    unit = m.group(2).lower()
+    delta = dt.timedelta(hours=n) if unit.startswith("h") else dt.timedelta(minutes=n)
+    if not dt.timedelta(minutes=1) <= delta <= dt.timedelta(days=7):
+        raise ScheduleError(f"{text!r}: use between 1 minute and 7 days")
+    return now + delta
+
+
+def parse_date(text: str, at_time: str, timezone: str, now: dt.datetime) -> dt.date:
+    """'today' | 'tomorrow' | a weekday name (the next one; today if the time is still ahead)
+    | 'YYYY-MM-DD' -> the local date of a one-time run."""
+    tz = zone(timezone)
+    local = now.astimezone(tz)
+    key = " ".join(text.lower().replace("next ", "").replace("this ", "").split())
+    hour, minute = map(int, at_time.split(":"))
+
+    def ahead(day: dt.date) -> bool:
+        return dt.datetime.combine(day, dt.time(hour, minute), tzinfo=tz) > local
+
+    if key in ("", "today"):
+        return local.date()
+    if key == "tomorrow":
+        return local.date() + dt.timedelta(days=1)
+    if key in ("day after tomorrow", "the day after tomorrow"):
+        return local.date() + dt.timedelta(days=2)
+    day_name = next((i for i, d in enumerate(_DAY_NAMES) if d.startswith(key[:3])), None)
+    if len(key) >= 3 and day_name is not None and _DAY_NAMES[day_name].startswith(key):
+        for offset in range(8):
+            day = local.date() + dt.timedelta(days=offset)
+            if day.weekday() == day_name and ahead(day):
+                return day
+    try:
+        return dt.date.fromisoformat(key)
+    except ValueError:
+        raise ScheduleError(
+            f"date {text!r}: use 'today', 'tomorrow', a weekday name or YYYY-MM-DD"
+        ) from None
+
+
 def zone(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name)
@@ -74,8 +122,24 @@ def day_set(days: str) -> set[int]:
     return {WEEKDAYS.index(d) for d in names}
 
 
-def next_run(at_time: str, days: str, timezone: str, after: dt.datetime) -> dt.datetime:
-    """The first run strictly after `after` (aware), as an aware UTC datetime."""
+def at_local(day: dt.date, at_time: str, timezone: str) -> dt.datetime:
+    """`at_time` on `day` in the zone, as aware UTC (a time skipped by DST moves forward)."""
+    tz = zone(timezone)
+    hour, minute = map(int, at_time.split(":"))
+    local = dt.datetime.combine(day, dt.time(hour, minute), tzinfo=tz)
+    return local.astimezone(dt.UTC)
+
+
+def next_run(
+    at_time: str, days: str, timezone: str, after: dt.datetime, on_date: dt.date | None = None
+) -> dt.datetime | None:
+    """The first run strictly after `after` (aware), as an aware UTC datetime; None for a
+    one-time schedule whose moment has passed."""
+    if days == ONCE:
+        if on_date is None:
+            return None
+        when = at_local(on_date, at_time, timezone)
+        return when if when > after else None
     tz = zone(timezone)
     hour, minute = map(int, at_time.split(":"))
     allowed = day_set(days)
@@ -92,7 +156,9 @@ def next_run(at_time: str, days: str, timezone: str, after: dt.datetime) -> dt.d
     raise AssertionError("unreachable: every week has an allowed day")
 
 
-def describe(at_time: str, days: str) -> str:
+def describe(at_time: str, days: str, on_date: dt.date | None = None) -> str:
+    if days == ONCE:
+        return f"once on {on_date:%a %d %b %Y} at {at_time}" if on_date else f"once at {at_time}"
     label = {"daily": "every day", "weekdays": "every weekday", "weekends": "every weekend day"}
     when = label.get(days) or "every " + ", ".join(d.capitalize() for d in days.split(","))
     return f"{when} at {at_time}"

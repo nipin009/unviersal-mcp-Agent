@@ -29,18 +29,23 @@ _RECURRING = re.compile(
     r"|\bon\s+weekdays\b",
     re.IGNORECASE,
 )
+# A request for something later, once: "remind me tomorrow at 9", "set a reminder".
+_REMINDER = re.compile(r"\bremind\s+(?:me|us)\b|\breminder\b", re.IGNORECASE)
 
 
 def wants_schedule(request: str) -> bool:
-    """Whether the request asks for something to happen repeatedly at set times."""
-    return bool(_RECURRING.search(request))
+    """Whether the request asks for something to happen at set times: repeatedly, or once
+    later (a reminder)."""
+    return bool(_RECURRING.search(request) or _REMINDER.search(request))
 
 
 _TOOLS: dict[str, tuple[str, dict[str, Any], ToolAnnotations]] = {
     "create": (
         "Schedule a task that Nexus runs by itself at a set time, repeating (e.g. every "
-        "weekday at 08:00); each run's answer appears as a new conversation. Use it when the "
-        "user asks for something regularly: 'every morning', 'each Monday', 'daily at 6 pm'.",
+        "weekday at 08:00) or once later (a reminder); each run's answer appears as a new "
+        "conversation. Use it when the user asks for something regularly ('every morning', "
+        "'each Monday', 'daily at 6 pm') or to be reminded ('remind me tomorrow at 9 to ...', "
+        "'in 20 minutes').",
         {
             "type": "object",
             "properties": {
@@ -49,9 +54,18 @@ _TOOLS: dict[str, tuple[str, dict[str, Any], ToolAnnotations]] = {
                     "type": "string",
                     "description": "What to do at each run, as a complete request without the "
                     "timing, e.g. 'Give me the 5 most important tech news stories of today "
-                    "with links.'",
+                    "with links.' For a reminder: 'Remind me to call the bank.'",
                 },
-                "time": {"type": "string", "description": "Time of day, e.g. '08:00' or '6 pm'"},
+                "time": {
+                    "type": "string",
+                    "description": "Time of day, e.g. '08:00' or '6 pm'; or 'in 20 minutes', "
+                    "'in 2 hours' for a one-time task",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "Only for a one-time task: 'today', 'tomorrow', a weekday "
+                    "name or YYYY-MM-DD. Leave out for repeating tasks.",
+                },
                 "days": {
                     "type": "string",
                     "description": "'daily', 'weekdays', 'weekends', or days like 'mon,thu'",
@@ -97,8 +111,8 @@ def _brief(s: dict[str, Any]) -> dict[str, Any]:
 class ScheduleTools:
     name = NAME
     description = (
-        "Scheduled tasks: requests Nexus runs by itself at set times (daily, on weekdays, on "
-        "chosen days), each answer in a new conversation."
+        "Scheduled tasks and reminders: requests Nexus runs by itself at set times (daily, on "
+        "weekdays, on chosen days, or once later), each answer in a new conversation."
     )
     instructions = ""
     core_tools: list[str]
@@ -136,6 +150,7 @@ class ScheduleTools:
                     str(arguments.get("time", "")),
                     str(arguments.get("days") or "daily"),
                     self.timezone,
+                    date=str(arguments["date"]) if arguments.get("date") else None,
                 )
                 return _json({"created": _brief(s)})
             if tool == "list":

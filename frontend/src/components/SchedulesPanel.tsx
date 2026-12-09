@@ -10,7 +10,10 @@ const DAY_OPTIONS = [
   { value: "weekends", label: "Weekends" },
   { value: "mon", label: "Mondays" },
   { value: "fri", label: "Fridays" },
+  { value: "once", label: "Once, on…" },
 ];
+
+const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, local
 
 const STATUS_TONE: Record<string, string> = {
   completed: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950 dark:text-emerald-300",
@@ -23,7 +26,7 @@ const STATUS_TONE: Record<string, string> = {
 export function SchedulesPanel({ onClose, onOpenThread }: { onClose: () => void; onOpenThread: (id: string) => void }) {
   const [items, setItems] = useState<Schedule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState({ title: "", prompt: "", at_time: "08:00", days: "daily" });
+  const [draft, setDraft] = useState({ title: "", prompt: "", at_time: "08:00", days: "daily", date: today() });
 
   const load = () =>
     api
@@ -52,7 +55,8 @@ export function SchedulesPanel({ onClose, onOpenThread }: { onClose: () => void;
   }
 
   const input = "w-full rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 text-sm dark:border-zinc-700";
-  const ready = draft.title.trim() && draft.prompt.trim() && draft.at_time;
+  const once = draft.days === "once";
+  const ready = draft.title.trim() && draft.prompt.trim() && draft.at_time && (!once || draft.date);
 
   return (
     <div className="fixed inset-0 z-20 flex justify-end bg-black/20" onClick={onClose}>
@@ -77,9 +81,9 @@ export function SchedulesPanel({ onClose, onOpenThread }: { onClose: () => void;
           onSubmit={(e) => {
             e.preventDefault();
             if (!ready) return;
-            void act(() => api.createSchedule({ ...draft, title: draft.title.trim(), prompt: draft.prompt.trim() })).then(
-              (ok) => ok && setDraft({ title: "", prompt: "", at_time: draft.at_time, days: draft.days }),
-            );
+            const { date, ...rest } = draft;
+            const body = { ...rest, title: draft.title.trim(), prompt: draft.prompt.trim(), ...(once ? { date } : {}) };
+            void act(() => api.createSchedule(body)).then((ok) => ok && setDraft({ ...draft, title: "", prompt: "" }));
           }}
         >
           <input className={input} placeholder="Title, e.g. Morning tech news" maxLength={80} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
@@ -100,11 +104,16 @@ export function SchedulesPanel({ onClose, onOpenThread }: { onClose: () => void;
                 </option>
               ))}
             </select>
+            {once && (
+              <input type="date" className={`${input} w-36`} min={today()} value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} aria-label="Date" />
+            )}
             <Button type="submit" variant="primary" disabled={!ready} aria-label="Add schedule">
               <Plus size={14} />
             </Button>
           </div>
-          <p className="text-[11px] text-zinc-500">Or just ask in a chat: "every weekday at 8, summarize the top tech news".</p>
+          <p className="text-[11px] text-zinc-500">
+            Or just ask in a chat: "every weekday at 8, summarize the top tech news" or "remind me tomorrow at 9 to call the bank".
+          </p>
         </form>
         <div className="flex-1 overflow-y-auto p-3">
           {error && <p className="mb-2 rounded-md bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>}
@@ -126,15 +135,17 @@ export function SchedulesPanel({ onClose, onOpenThread }: { onClose: () => void;
                     <Button variant="ghost" className="px-1.5" title="Run now" aria-label="Run now" onClick={() => void act(() => api.runSchedule(s.id))}>
                       <Zap size={13} />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      className="px-1.5"
-                      title={s.enabled ? "Pause" : "Resume"}
-                      aria-label={s.enabled ? "Pause" : "Resume"}
-                      onClick={() => void act(() => api.setScheduleEnabled(s.id, !s.enabled))}
-                    >
-                      {s.enabled ? <Pause size={13} /> : <Play size={13} />}
-                    </Button>
+                    {!(s.days === "once" && !s.enabled && s.last_run_at) && (
+                      <Button
+                        variant="ghost"
+                        className="px-1.5"
+                        title={s.enabled ? "Pause" : "Resume"}
+                        aria-label={s.enabled ? "Pause" : "Resume"}
+                        onClick={() => void act(() => api.setScheduleEnabled(s.id, !s.enabled))}
+                      >
+                        {s.enabled ? <Pause size={13} /> : <Play size={13} />}
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       className="px-1.5"

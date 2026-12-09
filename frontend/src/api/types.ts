@@ -265,7 +265,8 @@ export interface Schedule {
   title: string;
   prompt: string;
   at_time: string;
-  days: string;
+  days: string; // "once" for a one-time task (on_date)
+  on_date: string | null;
   timezone: string;
   enabled: boolean;
   when: string;

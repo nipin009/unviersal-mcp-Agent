@@ -146,7 +146,7 @@ export const api = {
   metrics: (days: number, mine: boolean) =>
     request<MetricsOverview>("GET", `/metrics/overview?days=${days}${mine ? "&mine=true" : ""}`),
   schedules: () => request<Schedule[]>("GET", "/schedules"),
-  createSchedule: (body: { title: string; prompt: string; at_time: string; days: string }) =>
+  createSchedule: (body: { title: string; prompt: string; at_time: string; days: string; date?: string }) =>
     request<Schedule>("POST", "/schedules", body),
   setScheduleEnabled: (id: string, enabled: boolean) => request<Schedule>("PATCH", `/schedules/${id}`, { enabled }),
   runSchedule: (id: string) => request<{ thread_id: string }>("POST", `/schedules/${id}/run`),

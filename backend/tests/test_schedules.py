@@ -11,11 +11,14 @@ from typing import Any
 import pytest
 from nexus.config import Settings
 from nexus.schedules.timing import (
+    ONCE,
     ScheduleError,
     describe,
     next_run,
+    parse_date,
     parse_days,
     parse_time,
+    relative_time,
 )
 from nexus.schedules.tools import wants_schedule
 
@@ -80,6 +83,50 @@ def test_next_run_keeps_local_time_across_dst() -> None:
     # 02:30 does not exist on the switch day: it runs at the real 03:30 instead.
     gap = next_run("02:30", "daily", "America/New_York", first)
     assert gap == dt.datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
+
+
+# Tuesday 8 December 2026, 10:00 in Kolkata.
+NOW = dt.datetime(2026, 12, 8, 4, 30, tzinfo=UTC)
+KOL = "Asia/Kolkata"
+
+
+@pytest.mark.parametrize(
+    ("text", "at", "expected"),
+    [
+        ("today", "18:00", dt.date(2026, 12, 8)),
+        ("Tomorrow", "09:00", dt.date(2026, 12, 9)),
+        ("day after tomorrow", "09:00", dt.date(2026, 12, 10)),
+        ("friday", "09:00", dt.date(2026, 12, 11)),
+        ("next Fri", "09:00", dt.date(2026, 12, 11)),
+        ("tue", "18:00", dt.date(2026, 12, 8)),  # today, still ahead
+        ("tuesday", "08:00", dt.date(2026, 12, 15)),  # today's has passed: next week
+        ("2027-01-05", "09:00", dt.date(2027, 1, 5)),
+    ],
+)
+def test_parse_date(text: str, at: str, expected: dt.date) -> None:
+    assert parse_date(text, at, KOL, NOW) == expected
+
+
+def test_parse_date_rejects() -> None:
+    with pytest.raises(ScheduleError):
+        parse_date("someday", "09:00", KOL, NOW)
+
+
+def test_relative_time() -> None:
+    assert relative_time("in 20 minutes", NOW) == NOW + dt.timedelta(minutes=20)
+    assert relative_time("in an hour", NOW) == NOW + dt.timedelta(hours=1)
+    assert relative_time("In 2 hrs", NOW) == NOW + dt.timedelta(hours=2)
+    assert relative_time("8 pm", NOW) is None
+    with pytest.raises(ScheduleError):
+        relative_time("in 900 hours", NOW)
+
+
+def test_one_time_schedule_runs_once() -> None:
+    day = dt.date(2026, 12, 9)
+    first = next_run("09:00", ONCE, KOL, NOW, day)
+    assert first == dt.datetime(2026, 12, 9, 3, 30, tzinfo=UTC)
+    assert next_run("09:00", ONCE, KOL, first, day) is None  # after it ran: never again
+    assert describe("09:00", ONCE, day) == "once on Wed 09 Dec 2026 at 09:00"
 
 
 def test_describe() -> None:
@@ -200,6 +247,38 @@ async def test_a_failing_schedule_does_not_skip_the_others(test_settings: Settin
         assert len(runs.started) == 1
     finally:
         async with pool.connection() as conn:  # past due: keep them from other tests' schedulers
+            await conn.execute("DELETE FROM schedules WHERE user_id = %s", (uid,))
+        await pool.close()
+
+
+@pytest.mark.integration
+async def test_one_time_schedules(test_settings: Settings) -> None:
+    from nexus.schedules import store
+
+    pool, uid = await _pool_and_user(test_settings)
+    try:
+        s = await store.create(
+            pool, uid, "Bank", "Remind me to call the bank.", "9 am", "daily", KOL, NOW, "tomorrow"
+        )
+        assert s["days"] == ONCE and s["on_date"] == dt.date(2026, 12, 9)
+        assert s["next_run_at"] == dt.datetime(2026, 12, 9, 3, 30, tzinfo=UTC)
+        assert s["when"] == "once on Wed 09 Dec 2026 at 09:00"
+
+        soon = await store.create(pool, uid, "Stretch", "Stretch.", "in 20 minutes", "", KOL, NOW)
+        assert soon["next_run_at"] == NOW + dt.timedelta(minutes=20)
+        assert soon["at_time"] == "10:20" and soon["on_date"] == dt.date(2026, 12, 8)
+
+        with pytest.raises(ScheduleError, match="already passed"):
+            await store.create(pool, uid, "Late", "x", "8 am", "", KOL, NOW, "today")
+
+        (claimed,) = await store.claim_due(pool, NOW + dt.timedelta(minutes=21))
+        assert claimed["title"] == "Stretch"
+        after = await store.get(pool, uid, str(soon["id"]))
+        assert after is not None and not after["enabled"] and after["next_run_at"] is None
+        with pytest.raises(ScheduleError, match="has passed"):
+            await store.set_enabled(pool, uid, str(soon["id"]), True)
+    finally:
+        async with pool.connection() as conn:
             await conn.execute("DELETE FROM schedules WHERE user_id = %s", (uid,))
         await pool.close()
 
@@ -326,6 +405,8 @@ async def test_schedule_routes(test_settings: Settings) -> None:
         "Remind me daily at 6 pm to check the sales numbers.",
         "Send me the USD to INR rate every day at 10.",
         "On weekdays at 8, list my unread mail.",
+        "Remind me tomorrow at 9 am to call the bank.",
+        "Set a reminder for Friday at 5 pm: submit the timesheet.",
     ],
 )
 def test_wants_schedule(text: str) -> None:

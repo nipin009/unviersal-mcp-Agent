@@ -25,6 +25,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
@@ -281,6 +282,25 @@ async def _check_schedule(o: Outcome, t: Truth) -> list[str]:
     return errs
 
 
+async def _check_reminder(o: Outcome, t: Truth) -> list[str]:
+    with psycopg.connect(t.settings.database_url, autocommit=True) as conn:
+        rows = conn.execute(  # the eval's own schedules, removed again right away
+            "DELETE FROM schedules WHERE user_id = %s AND created_at >= %s "
+            "RETURNING at_time, days, on_date, prompt",
+            (t.db["eval_user"], t.db["started"]),
+        ).fetchall()
+    if not rows:
+        return ["no reminder was created", *_used(o, "schedules__create")]
+    at_time, days, on_date, prompt = rows[-1]
+    tomorrow = dt.datetime.now(ZoneInfo(t.settings.agent_timezone)).date() + dt.timedelta(days=1)
+    errs = [] if days == "once" else [f"days are {days!r}, expected a one-time task"]
+    errs += [] if at_time == "09:00" else [f"time is {at_time}, expected 09:00"]
+    errs += [] if on_date == tomorrow else [f"date is {on_date}, expected {tomorrow}"]
+    if "bank" not in prompt.lower():
+        errs.append(f"the task lost its subject: {prompt!r}")
+    return errs
+
+
 SALES_REGIONS = ["north", "south", "east", "west", "central"]
 
 
@@ -469,6 +489,12 @@ TASKS = [
         "schedule",
         "Every weekday at 7:30 am, tell me the weather forecast for Pune.",
         _check_schedule,
+        ["schedules"],
+    ),
+    Task(
+        "reminder",
+        "Remind me tomorrow at 9 am to call the bank.",
+        _check_reminder,
         ["schedules"],
     ),
     Task(
