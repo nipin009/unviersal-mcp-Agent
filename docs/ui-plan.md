@@ -375,7 +375,9 @@ checks use Playwright screenshots.
 
 ### Optional backend additions (small, additive, need a unit test each)
 
-They are not needed for the plan; each makes one part better:
+They are not needed for the plan; each makes one part better. All three are done
+(2026-12-12): phase events from LangGraph's `tasks` stream, durations from the existing
+`GET /threads/{id}/audit` (now the latest 200 calls), and an `at` time on each message.
 1. **`phase` events** (`preparing` / `selecting_tools` / `calling_model` / `compacting`) from
    the graph nodes: a truer status line during the 1–5 s before the first token.
 2. **Tool durations in `GET /threads/{id}`** (from the audit log): timings for past turns,

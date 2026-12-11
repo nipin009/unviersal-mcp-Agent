@@ -93,8 +93,10 @@ async def delete_thread(pool: Pool, thread_id: uuid.UUID) -> None:
 async def thread_audit(pool: Pool, thread_id: uuid.UUID, limit: int = 200) -> list[dict[str, Any]]:
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT at, tool_call_id, server, tool, risk, decision, status, duration_ms, args, "
-            "error FROM audit_log WHERE thread_id = %s ORDER BY at LIMIT %s",
+            # the latest `limit` calls, oldest first
+            "SELECT * FROM (SELECT at, tool_call_id, server, tool, risk, decision, status, "
+            "duration_ms, args, error FROM audit_log WHERE thread_id = %s "
+            "ORDER BY at DESC LIMIT %s) recent ORDER BY at",
             (thread_id, limit),
         )
         return [dict(r) for r in await cur.fetchall()]

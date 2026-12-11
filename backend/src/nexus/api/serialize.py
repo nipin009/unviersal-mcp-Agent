@@ -6,7 +6,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
-from nexus.agent.context import is_note
+from nexus.agent.context import AT_KEY, is_note
 
 TOOL_CONTENT_PREVIEW = 4000
 
@@ -27,6 +27,13 @@ def message_text(content: Any) -> str:
 
 
 def serialize_message(m: BaseMessage) -> dict[str, Any] | None:
+    out = _serialize(m)
+    if out is not None and (at := m.response_metadata.get(AT_KEY)):
+        out["at"] = at  # when it joined the conversation; older messages have none
+    return out
+
+
+def _serialize(m: BaseMessage) -> dict[str, Any] | None:
     if isinstance(m, HumanMessage):
         text = message_text(m.content)
         if is_note(m):  # internal notes to the model are not shown

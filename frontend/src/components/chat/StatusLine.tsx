@@ -4,10 +4,17 @@ import { serverName } from "../../lib/serverMeta";
 import type { ToolInfo } from "../../api/types";
 import { ServerTile } from "../ui";
 
+const STAGE_LABEL = {
+  preparing: "Getting ready…", // recalling memories and documents, choosing tools
+  thinking: "Thinking…",
+  checking: "Checking the answer…",
+  compacting: "Summarizing earlier messages…",
+} as const;
+
 /** One line about what the agent is doing, from run events only (no reasoning is shown). */
 export function StatusLine({ phase, tools }: { phase: Phase; tools: Map<string, ToolInfo> }) {
   let content: React.ReactNode = null;
-  if (phase.kind === "thinking") content = <span className="text-shimmer font-medium">Thinking…</span>;
+  if (phase.kind === "thinking") content = <span className="text-shimmer font-medium">{STAGE_LABEL[phase.stage]}</span>;
   else if (phase.kind === "tools") {
     const first = phase.calls[0]!;
     const { server, tool } = splitToolName(first.name);

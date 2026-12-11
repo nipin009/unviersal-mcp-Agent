@@ -28,6 +28,9 @@ from nexus.observability.logging import get_logger
 log = get_logger(__name__)
 
 NOTE_KEY = "nexus_note"
+# When a message joined the conversation (ISO 8601, UTC), kept in response_metadata: shown in
+# the UI, never sent to the model (no provider puts response_metadata in the prompt).
+AT_KEY = "nexus_at"
 # Keeps helper LLM calls (summary, plan, reflection, memory) out of the UI token stream.
 NOSTREAM: RunnableConfig = {"tags": ["nostream"]}
 CHARS_PER_TOKEN = 3.5

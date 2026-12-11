@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { ApprovalDecision, ApprovalRequest, Message, RunEvent } from "../api/types";
+import type { ApprovalDecision, ApprovalRequest, AuditEntry, Message, RunEvent, RunPhase } from "../api/types";
 
-/** When a tool call started and finished in this tab (ms since epoch); live runs only. */
+/** When a tool call started and finished (ms since epoch): live in this tab, or from the audit log. */
 export interface StepTiming {
   start: number;
   end?: number;
@@ -11,7 +11,7 @@ export interface StepTiming {
 /** What the agent is doing right now, from the run's events (never its reasoning). */
 export type Phase =
   | { kind: "idle" }
-  | { kind: "thinking" }
+  | { kind: "thinking"; stage: "preparing" | "thinking" | "checking" | "compacting" }
   | { kind: "tools"; calls: { id: string; name: string; server: string | null }[] }
   | { kind: "writing" }
   | { kind: "approval" };
@@ -21,6 +21,7 @@ export interface ThreadView {
   timings: Record<string, StepTiming>;
   activeCalls: { id: string; name: string; server: string | null }[];
   runStartedAt: number | null;
+  serverPhase: RunPhase | null; // the latest phase event of the live run
   draft: string; // assistant text streaming in right now
   pending: ApprovalRequest | null;
   running: boolean;
@@ -33,6 +34,7 @@ const EMPTY: ThreadView = {
   timings: {},
   activeCalls: [],
   runStartedAt: null,
+  serverPhase: null,
   draft: "",
   pending: null,
   running: false,
@@ -52,10 +54,12 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
 
   const load = useCallback(async (id: string) => {
     try {
-      const t = await api.thread(id);
+      // Durations of earlier tool calls come from the audit log; it's optional.
+      const [t, audit] = await Promise.all([api.thread(id), api.threadAudit(id).catch(() => [] as AuditEntry[])]);
       if (idRef.current !== id) return;
       setView((v) => ({
         ...v,
+        timings: { ...auditTimings(audit), ...v.timings }, // this tab's live timings win
         messages: t.messages,
         pending: t.pending_approval,
         running: t.running,
@@ -106,6 +110,8 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           return { ...v, messages: [...v.messages, e.message], draft: "" };
         case "run_started":
           return { ...v, runStartedAt: Date.now() };
+        case "phase":
+          return { ...v, serverPhase: e.phase };
         case "tool_call":
           return {
             ...v,
@@ -139,7 +145,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
         case "error":
           return { ...v, error: e.message };
         case "done":
-          return { ...v, running: false, activeCalls: [] };
+          return { ...v, running: false, activeCalls: [], serverPhase: null };
         default:
           return v;
       }
@@ -178,6 +184,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
         error: null,
         draft: "",
         activeCalls: [],
+        serverPhase: null,
         runStartedAt: Date.now(),
       }));
       return run((signal) => api.sendMessage(id, text, apply, signal));
@@ -202,6 +209,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           error: null,
           draft: "",
           activeCalls: [],
+          serverPhase: null,
           runStartedAt: Date.now(),
         };
       });
@@ -222,6 +230,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           pending: null,
           running: true,
           error: null,
+          serverPhase: null,
           timings: { ...v.timings, ...Object.fromEntries(approved.map((r) => [r.tool_call_id, { start: now }])) },
           activeCalls: approved.map((r) => ({ id: r.tool_call_id, name: r.tool, server: r.server })),
         };
@@ -254,9 +263,25 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
         ? { kind: "writing" }
         : view.activeCalls.length
           ? { kind: "tools", calls: view.activeCalls }
-          : { kind: "thinking" };
+          : { kind: "thinking", stage: thinkingStage(view.serverPhase) };
 
   const dismissError = useCallback(() => setView((v) => ({ ...v, error: null })), []);
 
   return { view, phase, send, answer, stop, retry, dismissError, reload: () => threadId && load(threadId) };
+}
+
+function thinkingStage(p: RunPhase | null): "preparing" | "thinking" | "checking" | "compacting" {
+  return p === "preparing" || p === "checking" || p === "compacting" ? p : "thinking";
+}
+
+/** Timings of finished tool calls from the audit log (it records when each one ended). */
+export function auditTimings(audit: AuditEntry[]): Record<string, StepTiming> {
+  const out: Record<string, StepTiming> = {};
+  for (const a of audit) {
+    if (!a.tool_call_id || a.duration_ms == null) continue;
+    const end = Date.parse(a.at);
+    if (Number.isNaN(end)) continue;
+    out[a.tool_call_id] = { start: end - a.duration_ms, end };
+  }
+  return out;
 }

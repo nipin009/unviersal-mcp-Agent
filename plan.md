@@ -506,5 +506,18 @@ done in 7 phases, each its own commit. Frontend only; no API changes, no mock da
   at 1440 / 1024 / 390 px in both themes; two 390 px fixes (Activity header, composer
   placeholder). e2e 4/4 after every phase (selectors updated: row menu "Conversation
   options", `run-status` instead of the "Working…" text).
-- Open: the main chunk is still over Vite's 500 kB warning (React + markdown stack);
-  splitting it further would only help caching.
+- Follow-ups (2026-12-12), the plan's optional backend items:
+  - `phase` run events (preparing / thinking / tools / checking / compacting) from LangGraph's
+    `tasks` stream mode, sent on change: the status line says "Getting ready…" etc. before
+    the first token. Live: preparing and thinking arrive within 10 ms of `run_started`.
+  - Message times: `add_stamped_messages` (the state reducer) stamps messages new to the
+    conversation with `response_metadata["nexus_at"]`; the API returns it as `at` (older
+    messages have none). Providers don't send response_metadata to the model, so prompts and
+    the Ollama prompt cache are unchanged.
+  - Tool durations for earlier turns from `GET /threads/{id}/audit` (now the latest 200
+    calls, oldest first, instead of the first 200).
+  - Vendor chunks (react, markdown, ui): app chunk 99 kB, no size warning.
+  - Evals: selection 24/24, full run 24/24 in 460 s.
+  - Seen while testing: "What is 17 times 23?" gets three empty replies from qwen3:8b and
+    ends in the give-up message, 2/2 with these changes and 2/2 with the backend before
+    them (A/B on the live API), so it predates them. Open: look at why (no tool chosen?).

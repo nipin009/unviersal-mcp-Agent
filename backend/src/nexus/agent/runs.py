@@ -8,6 +8,8 @@ Event types (each a dict with "type"):
   run_started · token{text, message_id} · tool_call{id, name, args, server, risk}
   tool_result{tool_call_id, name, status, content} · message{message}
   approval_required{requests} · error{message} · done{status}
+  phase{phase}: what the agent is doing (preparing · thinking · tools · checking ·
+  compacting), sent when it changes; a truer status before the first token
 """
 
 from __future__ import annotations
@@ -38,6 +40,16 @@ from nexus.security.policy import PolicyEngine
 log = get_logger(__name__)
 
 TOOL_RESULT_PREVIEW = 2000
+
+
+# Graph node -> phase shown to the user (other nodes are too quick to mention).
+PHASES = {
+    "prepare": "preparing",
+    "agent": "thinking",
+    "tools": "tools",
+    "reflect": "checking",
+    "compact": "compacting",
+}
 
 
 class RunConflictError(RuntimeError):
@@ -285,9 +297,16 @@ class RunManager:
         counts: dict[str, Any],
     ) -> str:
         status = "completed"
+        phase = None
         async for mode, chunk in self.agent.astream(
-            inp, config, stream_mode=["messages", "updates"]
+            inp, config, stream_mode=["messages", "updates", "tasks"]
         ):
+            if mode == "tasks":
+                # A task's start carries "input", its end "result": only starts change the phase.
+                if "input" in chunk and (p := PHASES.get(chunk.get("name", ""))) and p != phase:
+                    phase = p
+                    emit({"type": "phase", "phase": p})
+                continue
             if mode == "messages":
                 msg, meta = chunk
                 if (

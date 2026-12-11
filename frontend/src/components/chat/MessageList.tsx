@@ -1,3 +1,4 @@
+import { fmtMessageTime } from "../../lib/format";
 import { Pencil, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApprovalDecision, ApprovalRequest, Message, ToolCall, ToolInfo, ToolMessage } from "../../api/types";
@@ -76,6 +77,7 @@ export function MessageList({
       {turns.map((turn, ti) => {
         const last = ti === turns.length - 1;
         const answerText = turn.replies.map((r) => r.m.content).filter(Boolean).join("\n\n");
+        const answeredAt = turn.replies[turn.replies.length - 1]?.m.at;
         const live = running && last;
         return (
           <section key={turn.userIndex >= 0 ? turn.userIndex : `t${ti}`} className="mb-8 last:mb-0">
@@ -90,7 +92,7 @@ export function MessageList({
                   }}
                 />
               ) : (
-                <UserMessage text={turn.user.content} canEdit={last && idle} onEdit={() => setEditing(turn.user!.content)} />
+                <UserMessage text={turn.user.content} at={turn.user.at} canEdit={last && idle} onEdit={() => setEditing(turn.user!.content)} />
               ))}
 
             {(turn.replies.length > 0 || (live && (draft || status)) || (last && pending)) && (
@@ -123,6 +125,7 @@ export function MessageList({
                   {!live && answerText && (
                     <div className="-ml-1.5 flex items-center gap-0.5 pt-0.5 opacity-70 transition-opacity hover:opacity-100">
                       <CopyButton text={answerText} label="Copy answer" />
+                      {answeredAt && <MessageTime at={answeredAt} />}
                       {last && idle && editing === null && (
                         <Button variant="ghost" size="sm" className="text-fg-subtle" onClick={() => onRetry?.(null)} aria-label="Regenerate">
                           <RotateCcw size={13} /> Regenerate
@@ -156,10 +159,21 @@ function segmentsOf(turn: Turn): Segment[] {
   return out;
 }
 
-function UserMessage({ text, canEdit, onEdit }: { text: string; canEdit: boolean; onEdit: () => void }) {
+function MessageTime({ at }: { at: string }) {
+  const label = fmtMessageTime(at);
+  if (!label) return null;
+  return (
+    <time dateTime={at} title={new Date(at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" })} className="px-1.5 text-[12px] text-fg-subtle tabular-nums">
+      {label}
+    </time>
+  );
+}
+
+function UserMessage({ text, at, canEdit, onEdit }: { text: string; at?: string; canEdit: boolean; onEdit: () => void }) {
   return (
     <div className="group flex animate-rise-in items-start justify-end gap-1">
-      <div className="mt-1.5 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <div className="mt-1.5 flex items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        {at && <MessageTime at={at} />}
         <CopyButton text={text} label="Copy message" />
         {canEdit && (
           <IconButton label="Edit message" size="sm" onClick={onEdit}>

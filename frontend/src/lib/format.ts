@@ -4,6 +4,16 @@ export const fmtMs = (ms: number | null | undefined) =>
 
 export const fmtNum = (n: number | null | undefined) => (n == null ? "–" : n.toLocaleString());
 
+/** A message time: "2:14 PM" today, "Dec 9, 2:14 PM" this year, else with the year. */
+export function fmtMessageTime(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const date = d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { dateStyle: "medium" });
+  return `${date}, ${time}`;
+}
+
 export const fmtDateTime = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
 
 /** "github__create_issue" -> { server: "github", tool: "create issue" } */

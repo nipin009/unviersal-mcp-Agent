@@ -30,12 +30,14 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     AnyMessage,
+    BaseMessage,
     HumanMessage,
     RemoveMessage,
     SystemMessage,
@@ -49,6 +51,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, interrupt
 
 from nexus.agent.context import (
+    AT_KEY,
     ContextWindow,
     Prepared,
     current_turn,
@@ -125,8 +128,19 @@ def is_empty_reply(m: AnyMessage) -> bool:
 AuditSink = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+def add_stamped_messages(left: list[AnyMessage], right: Any) -> list[AnyMessage]:
+    """`add_messages` that stamps messages new to the conversation with the current time."""
+    known = {m.id for m in left if isinstance(m, BaseMessage)}
+    merged: list[AnyMessage] = add_messages(left, right)  # type: ignore[arg-type,assignment]
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    for m in merged:
+        if isinstance(m, BaseMessage) and m.id not in known:
+            m.response_metadata.setdefault(AT_KEY, now)
+    return merged
+
+
 class AgentState(TypedDict):
-    messages: Annotated[list[AnyMessage], add_messages]
+    messages: Annotated[list[AnyMessage], add_stamped_messages]
     steps: NotRequired[int]
     session_approvals: NotRequired[list[str]]  # tools the user approved for this thread
     discovered_tools: NotRequired[list[str]]  # found via find_tools during the current turn

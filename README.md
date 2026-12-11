@@ -141,7 +141,8 @@ by date, searchable) and four pages: **Integrations** (every MCP server, its sig
 tools), **Scheduled tasks**, **Activity** and **Memory**.
 
 - **Chat.** Answers stream in; the tools the agent uses appear as steps with their arguments,
-  result and timing, and a line above the message box says what it is doing. Anything that
+  result and timing, and a status line says what it is doing (getting ready, thinking, using
+  a tool, checking the answer). Messages show when they were sent. Anything that
   changes data stops at an approval card in the conversation: approve, edit the arguments,
   allow the tool for the rest of the conversation, or reject with a reason.
 - **Inspector** (the panel button at the top right, or ⌘.): every tool call of the

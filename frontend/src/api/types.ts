@@ -36,11 +36,13 @@ export interface ToolCall {
   args: Record<string, unknown>;
 }
 
+// `at`: when the message joined the conversation (ISO 8601); absent on older messages.
 export type Message =
-  | { id: string | null; role: "user"; content: string }
-  | { id: string | null; role: "assistant"; content: string; tool_calls: ToolCall[] }
+  | { id: string | null; at?: string; role: "user"; content: string }
+  | { id: string | null; at?: string; role: "assistant"; content: string; tool_calls: ToolCall[] }
   | {
       id: string | null;
+      at?: string;
       role: "tool";
       tool_call_id: string;
       name: string;
@@ -250,8 +252,22 @@ export interface ToolInfo {
   reason: string;
 }
 
+export type RunPhase = "preparing" | "thinking" | "tools" | "checking" | "compacting";
+
+/** One tool call from the audit log (GET /threads/{id}/audit). */
+export interface AuditEntry {
+  at: string; // when it finished
+  tool_call_id: string | null;
+  server: string | null;
+  tool: string;
+  decision: string;
+  status: string;
+  duration_ms: number | null;
+}
+
 export type RunEvent =
   | { type: "run_started"; thread_id: string }
+  | { type: "phase"; phase: RunPhase }
   | { type: "token"; text: string; message_id: string | null }
   | { type: "tool_call"; id: string; name: string; args: Record<string, unknown>; server: string | null; risk: Risk | null }
   | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean }

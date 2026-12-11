@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User } from "./types";
+import type { ApprovalDecision, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User, AuditEntry } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -97,6 +97,7 @@ export const api = {
   setThreadModel: (id: string, model: string | null) => request<Thread>("PATCH", `/threads/${id}`, { model }),
   models: () => request<{ default: string | null; options: ModelOption[] }>("GET", "/models"),
   thread: (id: string) => request<ThreadDetail>("GET", `/threads/${id}`),
+  threadAudit: (id: string) => request<AuditEntry[]>("GET", `/threads/${id}/audit`),
   renameThread: (id: string, title: string) => request<Thread>("PATCH", `/threads/${id}`, { title }),
   deleteThread: (id: string) => request<void>("DELETE", `/threads/${id}`),
   stopRun: (id: string) => request<{ stopped: boolean }>("POST", `/threads/${id}/stop`),
