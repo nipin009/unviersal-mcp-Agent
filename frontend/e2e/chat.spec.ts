@@ -82,7 +82,6 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   await expect(conv).toContainText("Save a note titled");
   await expect(conv.getByTestId("tool-call-row").filter({ hasText: "notes save" }).first()).toContainText("approved");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/5b-conversations.png` });
-  await activity.getByRole("button", { name: "Close" }).click();
 
   // Memory panel opens (memory may be empty for this user).
   await page.getByRole("button", { name: "Memory" }).click();

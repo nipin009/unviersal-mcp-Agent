@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { ModelOption, ServerStatus, Thread, ToolInfo } from "./api/types";
-import { ActivityPanel } from "./components/ActivityPanel";
 import { ChatView } from "./components/chat/ChatView";
-import { LoginPage } from "./components/LoginPage";
-import { MemoryPanel } from "./components/MemoryPanel";
 import { preferredModel } from "./components/ModelPicker";
-import { SchedulesPanel } from "./components/SchedulesPanel";
 import { CommandPalette } from "./components/shell/CommandPalette";
 import { Logo } from "./components/shell/Logo";
 import { MobileMenuButton, ShellContext } from "./components/shell/ShellContext";
@@ -15,7 +11,11 @@ import { Button, Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
 import { useRoute } from "./lib/route";
 import { useTheme } from "./lib/theme";
+import { ActivityView } from "./views/ActivityView";
 import { IntegrationsView } from "./views/IntegrationsView";
+import { LoginPage } from "./views/LoginPage";
+import { MemoryView } from "./views/MemoryView";
+import { SchedulesView } from "./views/SchedulesView";
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -38,7 +38,6 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [servers, setServers] = useState<ServerStatus[]>([]);
   const [runningId, setRunningId] = useState<string | null>(null);
-  const [panel, setPanel] = useState<NavKey | null>(null);
   const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
   const activeId = route.view === "chat" ? route.threadId : null;
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("nexus.sidebar") === "collapsed");
@@ -46,7 +45,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const [palette, setPalette] = useState(false);
   useEffect(() => localStorage.setItem("nexus.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
   // Close the drawer whenever the view changes (a conversation or page was picked).
-  useEffect(() => setDrawer(false), [route, panel]);
+  useEffect(() => setDrawer(false), [route]);
 
   // A list requested before a local change (a new chat) must not overwrite it when it arrives
   // later: that dropped the new chat and switched to another conversation.
@@ -130,10 +129,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   }, []);
 
   function nav(k: NavKey) {
-    if (k === "integrations") {
-      setPanel(null);
-      navigate({ view: "integrations", server: null });
-    } else setPanel(k);
+    navigate(k === "integrations" ? { view: "integrations", server: null } : { view: k });
   }
 
   // Land on a conversation: the one in the URL, the latest, or none yet.
@@ -152,12 +148,11 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         activeId={activeId}
         runningId={runningId}
         user={user}
-        current={route.view === "integrations" ? "integrations" : panel}
+        current={route.view === "chat" ? null : route.view}
         integrationsAlert={integrationsAlert}
         theme={theme.pref}
         onTheme={theme.setPref}
         onSelect={(id) => {
-          setPanel(null);
           openThread(id);
         }}
         onNew={newThread}
@@ -203,6 +198,13 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
             onSelect={(server) => navigate({ view: "integrations", server }, true)}
             onChanged={loadTools}
           />
+        ) : route.view === "activity" ? (
+          <ActivityView isAdmin={user.is_admin} onOpenThread={(id) => openThread(id)} />
+        ) : route.view === "schedules" ? (
+          // a scheduled run's conversation may be newer than the loaded list
+          <SchedulesView onOpenThread={(id) => void loadThreads().then(() => openThread(id))} />
+        ) : route.view === "memory" ? (
+          <MemoryView />
         ) : active ? (
           <ChatView
             key={active.id}
@@ -242,29 +244,6 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
           </div>
         )}
       </main>
-      {panel === "activity" && (
-        <ActivityPanel
-          isAdmin={user.is_admin}
-          onClose={() => setPanel(null)}
-          onOpenThread={(id) => {
-            openThread(id);
-            setPanel(null);
-          }}
-        />
-      )}
-      {panel === "schedules" && (
-        <SchedulesPanel
-          onClose={() => setPanel(null)}
-          onOpenThread={(id) => {
-            // a scheduled run's conversation may be newer than the loaded list
-            void loadThreads().then(() => {
-              openThread(id);
-              setPanel(null);
-            });
-          }}
-        />
-      )}
-      {panel === "memory" && <MemoryPanel onClose={() => setPanel(null)} />}
       <CommandPalette
         open={palette}
         onOpenChange={setPalette}
@@ -275,12 +254,10 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         canSwitchModel={!!active && runningId !== active.id}
         onNewChat={() => void newThread()}
         onOpenThread={(id) => {
-          setPanel(null);
           openThread(id);
         }}
         onNav={nav}
         onOpenIntegration={(name) => {
-          setPanel(null);
           navigate({ view: "integrations", server: name });
         }}
         onTheme={theme.setPref}
