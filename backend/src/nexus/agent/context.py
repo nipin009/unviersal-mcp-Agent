@@ -10,6 +10,7 @@ checkpointed (`summary`, `summary_upto`), so each part of the conversation is su
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -136,6 +137,10 @@ class ContextWindow:
         self.model = model
         self.budget = budget_tokens
         self.tool_keep_chars = tool_keep_chars
+        # Summaries already written, by (previous summary, ids of the part summarized). A run
+        # stopped after summarizing loses its state update; the next message (or the after-turn
+        # work) then finds the summary here instead of spending 10-20 s writing it again.
+        self._written: OrderedDict[tuple[str, tuple[str, ...]], str] = OrderedDict()
 
     async def prepare(
         self, state: dict[str, Any], model: BaseChatModel | None = None, *, at: float = 1.0
@@ -179,6 +184,22 @@ class ContextWindow:
         return boundaries[-1] if boundaries else start
 
     async def _summarize(
+        self, model: BaseChatModel, summary: str | None, part: list[AnyMessage]
+    ) -> str:
+        ids = tuple(m.id or "" for m in part)
+        key = (summary or "", ids) if all(ids) else None
+        if key is not None and (known := self._written.get(key)) is not None:
+            self._written.move_to_end(key)
+            log.info("context_summary_reused", messages=len(part))
+            return known
+        text = await self._write_summary(model, summary, part)
+        if key is not None:
+            self._written[key] = text
+            while len(self._written) > 256:
+                self._written.popitem(last=False)
+        return text
+
+    async def _write_summary(
         self, model: BaseChatModel, summary: str | None, part: list[AnyMessage]
     ) -> str:
         prompt = SUMMARY_PROMPT.format(

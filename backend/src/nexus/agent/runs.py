@@ -205,6 +205,7 @@ class RunManager:
                 "recursion_limit": 200,
                 "callbacks": [metrics],
             }
+            stopped_by_user = False
             try:
                 status = await self._stream(inp, config, emit, counts)
             except asyncio.CancelledError:
@@ -212,6 +213,7 @@ class RunManager:
                 if thread_id not in self._stopping:
                     raise  # shutting down
                 self._stopping.discard(thread_id)
+                stopped_by_user = True
                 try:
                     stopped = await self._close_stopped(thread_id, counts.pop("partial"))
                     emit({"type": "message", "message": serialize_message(stopped)})
@@ -241,7 +243,8 @@ class RunManager:
                 queue.put_nowait(None)
                 if status == "completed" and self.on_complete is not None:
                     self.on_complete(user_id, thread_id)
-                if status == "completed" and after_turn:
+                # A stopped run leaves a finished conversation too: prepare the next message.
+                if (status == "completed" or stopped_by_user) and after_turn:
                     self._schedule_after_turn(thread_id, user_id, model)
 
     async def _close_stopped(self, thread_id: str, partial: str) -> AIMessage:

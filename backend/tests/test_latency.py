@@ -264,3 +264,58 @@ async def test_runs_nobody_replies_to_skip_the_after_turn_work() -> None:
     await asyncio.sleep(0.05)
     assert calls == [] and not runs._after
     await runs.shutdown()
+
+
+async def test_a_summary_is_written_once_even_if_its_update_is_lost() -> None:
+    """A run stopped after summarizing loses the state update; the next one reuses the text."""
+    from nexus.agent.context import ContextWindow
+
+    model = ScriptedModel(script=[AIMessage("- earlier: two questions"), AIMessage("other")])
+    window = ContextWindow(model, budget_tokens=300)
+    long = "word " * 200
+    messages: list[Any] = []
+    for i in range(3):
+        messages += [HumanMessage(f"q{i}", id=f"h{i}"), AIMessage(f"a{i} {long}", id=f"a{i}")]
+    state = {"messages": messages}
+
+    first = await window.prepare(state)
+    again = await window.prepare(state)  # as if `first.updates` never reached the checkpoint
+
+    assert first.updates and first.updates == again.updates
+    assert first.summary == "- earlier: two questions"
+    assert len(model.seen) == 1  # written once
+
+
+async def test_a_stopped_run_still_prepares_the_next_message() -> None:
+    from fakes import call
+    from nexus.agent.runs import RunManager
+    from test_stop import HangingHub
+
+    prepared: list[Any] = []
+
+    async def work(config: Any) -> None:
+        prepared.append(config["configurable"]["thread_id"])
+
+    hub = HangingHub()
+    agent = build_agent(
+        ScriptedModel(script=[AIMessage("", tool_calls=[call("demo__lookup", {}, "c1")])]),
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+    )
+    agent.nexus_after_turn = work
+    runs = RunManager(agent, hub, PolicyEngine())  # type: ignore[arg-type]
+    stream = runs.start("t1", "u1", {"messages": [HumanMessage("look it up")]})
+    reader = asyncio.create_task(_drain(stream))
+    await asyncio.wait_for(hub.entered.wait(), 2)
+    runs.stop("t1")
+    events = await asyncio.wait_for(reader, 2)
+    assert events[-1] == {"type": "done", "status": "cancelled"}
+    await asyncio.sleep(0.05)
+    assert prepared == ["t1"]
+    await runs.shutdown()
+
+
+async def _drain(stream: Any) -> list[dict[str, Any]]:
+    return [e async for e in stream]

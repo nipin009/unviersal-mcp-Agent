@@ -521,3 +521,18 @@ done in 7 phases, each its own commit. Frontend only; no API changes, no mock da
   - Seen while testing: "What is 17 times 23?" gets three empty replies from qwen3:8b and
     ends in the give-up message, 2/2 with these changes and 2/2 with the backend before
     them (A/B on the live API), so it predates them. Open: look at why (no tool chosen?).
+
+**Slow reply after a stopped one (2026-12-12):** "ok now tell my today meetings" took 75.7 s
+(calendar call 1.6 s). Run record: 3 model calls, prompt reading 42.9 s, writing 30.5 s.
+Log: 17 s writing a summary of messages 10-14, the same summary the previous run had
+written 30 s before. That run was stopped while answering, so the agent node's state update
+(with the summary) was never saved; and runs that were stopped got no after-turn work.
+The remaining ~45 s was one full prompt re-read: the calendar tools were new to the
+conversation, and qwen3 keeps tool definitions at the start of the prompt.
+- `ContextWindow` remembers summaries it wrote (by previous summary + ids of the part, 256
+  entries): a lost update costs nothing the second time (`context_summary_reused`).
+- A run the user stopped now gets the after-turn work too (summary + Ollama prewarm); not on
+  shutdown. Live: stop during an answer -> prewarm 2.6 s later; the next message took 20 s.
+- Tests: `test_a_summary_is_written_once_even_if_its_update_is_lost`,
+  `test_a_stopped_run_still_prepares_the_next_message`; 282 unit tests. No prompt changes,
+  so no eval run.
