@@ -27,7 +27,7 @@ test("upload a PDF, wait for indexing, chat with it", async ({ page }) => {
   await page.keyboard.press("Enter");
   // Passages are retrieved automatically for each message, so the model may answer without
   // calling a documents tool; what matters is a grounded answer with the page cited.
-  await expect(page.getByText("Working…")).toBeHidden();
+  await expect(page.getByTestId("run-status")).toBeHidden();
   const answer = page.getByTestId("assistant-message").last();
   await expect(answer).toContainText("18");
   await expect(answer).toContainText("p. 3");
@@ -54,7 +54,7 @@ test("attach a picture, see its preview, ask about it", async ({ page }) => {
 
   await page.getByLabel("Message").fill("What is the total amount on this receipt?");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Working…")).toBeHidden({ timeout: 180_000 });
+  await expect(page.getByTestId("run-status")).toBeHidden({ timeout: 180_000 });
   const answer = page.getByTestId("assistant-message").last();
   await expect(answer).toContainText("400.50");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/10-picture-answer.png` });

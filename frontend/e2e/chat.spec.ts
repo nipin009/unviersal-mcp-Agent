@@ -14,9 +14,11 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   // Model picker: the free local model is selected; Gemini is listed (enabled once a key is set).
   const picker = page.getByLabel("Model for this conversation");
   await expect(picker).toBeVisible();
-  await expect(picker.locator("option:checked")).toContainText("Local · qwen3:8b");
-  await expect(picker.locator("option", { hasText: "gemini-3.1-flash-lite" })).toHaveCount(1);
+  await expect(picker).toContainText("Local · qwen3:8b");
+  await picker.click();
+  await expect(page.getByRole("menuitem", { name: /gemini-3.1-flash-lite/ })).toHaveCount(1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/0-model-picker.png` });
+  await page.keyboard.press("Escape");
   await expect(page.getByText("What can I do for you?")).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/1-empty.png` });
 
@@ -40,7 +42,7 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   const card = page.getByTestId("tool-card").filter({ hasText: "notes save" });
   await expect(card).toHaveAttribute("data-status", "success");
   await expect(page.getByTestId("assistant-message").last()).not.toBeEmpty();
-  await expect(page.getByText("Working…")).toBeHidden();
+  await expect(page.getByTestId("run-status")).toBeHidden();
 
   // Expand the card to show arguments/result.
   await card.getByRole("button").first().click();

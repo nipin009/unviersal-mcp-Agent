@@ -60,11 +60,28 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
     return () => clearInterval(timer);
   }, [threadId, view.running, load]);
 
+  // Tokens can arrive hundreds per second: collect them and render once per frame.
+  const pendingText = useRef("");
+  const frame = useRef<number | null>(null);
+  const flush = useCallback(() => {
+    frame.current = null;
+    const text = pendingText.current;
+    pendingText.current = "";
+    if (text) setView((v) => ({ ...v, draft: v.draft + text }));
+  }, []);
+
   const apply = useCallback((e: RunEvent) => {
+    if (e.type === "token") {
+      pendingText.current += e.text;
+      frame.current ??= requestAnimationFrame(flush);
+      return;
+    }
+    if (frame.current !== null) {
+      cancelAnimationFrame(frame.current);
+      flush();
+    }
     setView((v) => {
       switch (e.type) {
-        case "token":
-          return { ...v, draft: v.draft + e.text };
         case "message":
           return { ...v, messages: [...v.messages, e.message], draft: "" };
         case "tool_result":
@@ -93,7 +110,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           return v;
       }
     });
-  }, []);
+  }, [flush]);
 
   const run = useCallback(
     async (start: (signal: AbortSignal) => Promise<void>) => {
@@ -180,5 +197,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
   // Leaving the view stops listening; the run itself continues on the server.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  return { view, send, answer, stop, retry, reload: () => threadId && load(threadId) };
+  const dismissError = useCallback(() => setView((v) => ({ ...v, error: null })), []);
+
+  return { view, send, answer, stop, retry, dismissError, reload: () => threadId && load(threadId) };
 }

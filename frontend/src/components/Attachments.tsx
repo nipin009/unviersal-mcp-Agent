@@ -92,43 +92,43 @@ export function AttachmentBar({
 }) {
   if (!docs.length && !error) return null;
   return (
-    <div className="flex flex-wrap gap-2 px-1" data-testid="attachments">
+    <div className="flex flex-wrap gap-2 px-3 pt-3" data-testid="attachments">
       {docs.map((d) => (
         <div
           key={d.id}
           data-testid="attachment"
           data-status={d.status}
-          title={d.error ?? d.filename}
-          className={`flex max-w-xs items-center gap-2 rounded-lg border px-2 py-1.5 text-xs ${
-            d.status === "error"
-              ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-              : "border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
+          title={d.error ?? d.notes ?? d.filename}
+          className={`group/chip relative flex max-w-[260px] animate-scale-in items-center gap-2.5 rounded-xl border py-1.5 pr-2 pl-1.5 text-xs ${
+            d.status === "error" ? "border-danger/30 bg-danger-soft" : "border-border bg-surface-2"
           }`}
         >
-          {d.status === "processing" ? (
-            <Spinner />
-          ) : d.status === "error" ? (
-            <AlertCircle size={14} aria-hidden />
-          ) : d.kind === "image" ? (
-            <Thumbnail id={d.id} name={d.filename} />
-          ) : (
-            <KindIcon kind={d.kind} />
-          )}
-          <div className="min-w-0">
-            <div className="truncate font-medium">{d.filename}</div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400" title={d.notes ?? undefined}>
-              {d.status === "processing"
-                ? d.kind === "image"
-                  ? "Looking at the picture…"
-                  : "Reading and indexing…"
-                : d.status === "error"
-                  ? (d.error ?? "failed")
-                  : `${sizeLabel(d)} · ready to chat${d.notes ? " · ⓘ" : ""}`}
+          <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-1 ring-1 ring-border">
+            {d.status === "processing" ? (
+              <Spinner className="text-accent-fg" />
+            ) : d.status === "error" ? (
+              <AlertCircle size={15} className="text-danger" aria-hidden />
+            ) : d.kind === "image" ? (
+              <Thumbnail id={d.id} name={d.filename} />
+            ) : (
+              <KindIcon kind={d.kind} />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-medium text-fg">{d.filename}</div>
+            <div className={`truncate text-[11px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
+              {d.status === "processing" ? (
+                <span className="text-shimmer">{d.kind === "image" ? "Looking at the picture…" : "Reading and indexing…"}</span>
+              ) : d.status === "error" ? (
+                (d.error ?? "failed")
+              ) : (
+                `${sizeLabel(d)} · ready to chat${d.notes ? " · ⓘ" : ""}`
+              )}
             </div>
           </div>
           <button
             type="button"
-            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800"
+            className="flex size-5 shrink-0 items-center justify-center rounded-full text-fg-subtle transition-colors hover:bg-surface-3 hover:text-fg"
             onClick={() => onRemove(d.id)}
             aria-label={`Remove ${d.filename}`}
           >
@@ -137,9 +137,13 @@ export function AttachmentBar({
         </div>
       ))}
       {error && (
-        <button type="button" onClick={onDismissError} className="text-left text-xs text-red-700 dark:text-red-400">
-          {error} (dismiss)
-        </button>
+        <div className="flex w-full items-center gap-2 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger" role="alert">
+          <AlertCircle size={13} className="shrink-0" />
+          <span className="min-w-0 flex-1">{error}</span>
+          <button type="button" onClick={onDismissError} className="shrink-0 font-medium hover:underline">
+            Dismiss
+          </button>
+        </div>
       )}
     </div>
   );
@@ -167,10 +171,10 @@ function sizeLabel(d: DocumentInfo): string {
 }
 
 function KindIcon({ kind }: { kind: DocumentInfo["kind"] }) {
-  const cls = "shrink-0 text-indigo-600";
-  if (kind === "xlsx") return <FileSpreadsheet size={14} className={cls} aria-hidden />;
-  if (kind === "pptx") return <Presentation size={14} className={cls} aria-hidden />;
-  return <FileText size={14} className={cls} aria-hidden />;
+  const cls = "shrink-0 text-accent-fg";
+  if (kind === "xlsx") return <FileSpreadsheet size={15} className={cls} aria-hidden />;
+  if (kind === "pptx") return <Presentation size={15} className={cls} aria-hidden />;
+  return <FileText size={15} className={cls} aria-hidden />;
 }
 
 /** A small preview of an uploaded picture (fetched with the session's token). */
@@ -192,10 +196,10 @@ function Thumbnail({ id, name }: { id: string; name: string }) {
       if (made) URL.revokeObjectURL(made);
     };
   }, [id]);
-  if (!url) return <ImageIcon size={14} className="shrink-0 text-indigo-600" aria-hidden />;
+  if (!url) return <ImageIcon size={15} className="shrink-0 text-accent-fg" aria-hidden />;
   return (
-    <a href={url} target="_blank" rel="noopener noreferrer" title={`Open ${name}`}>
-      <img src={url} alt={name} className="h-9 w-9 shrink-0 rounded object-cover" />
+    <a href={url} target="_blank" rel="noopener noreferrer" title={`Open ${name}`} className="size-full">
+      <img src={url} alt={name} className="size-full object-cover" />
     </a>
   );
 }

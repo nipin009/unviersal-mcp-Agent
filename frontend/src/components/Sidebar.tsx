@@ -338,7 +338,7 @@ function ThreadRow({
             <button
               type="button"
               className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 transition-opacity outline-none group-hover:opacity-100 hover:bg-surface-3 hover:text-fg focus-visible:opacity-100 data-[state=open]:opacity-100"
-              aria-label={`Options for ${t.title}`}
+              aria-label="Conversation options"
             >
               <MoreHorizontal size={14} />
             </button>

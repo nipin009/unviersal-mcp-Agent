@@ -20,7 +20,7 @@ test("stop a reply, regenerate, edit the last message, search conversations", as
   await expect(chat).toHaveAttribute("data-state", "running");
   const stop = page.getByRole("button", { name: "Stop" });
   await expect(stop).toBeVisible();
-  await expect(page.getByText("Working…")).toBeHidden(); // the answer has started streaming
+  await expect(page.getByTestId("run-status")).toBeHidden(); // the answer has started streaming
   await page.waitForTimeout(1500);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/c1-running.png` });
   await stop.click();

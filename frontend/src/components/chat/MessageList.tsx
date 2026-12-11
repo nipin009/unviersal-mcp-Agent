@@ -1,0 +1,190 @@
+import { Pencil, RotateCcw } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { ApprovalRequest, Message, ToolInfo, ToolMessage } from "../../api/types";
+import { Logo } from "../shell/Logo";
+import { ToolCallCard } from "../ToolCallCard";
+import { Button, IconButton } from "../ui";
+import { CopyButton } from "./CopyButton";
+import { Markdown } from "./Markdown";
+
+type Assistant = Extract<Message, { role: "assistant" }>;
+type User = Extract<Message, { role: "user" }>;
+
+interface Turn {
+  user: User | null;
+  userIndex: number;
+  replies: { m: Assistant; i: number }[];
+}
+
+/** Messages grouped as turns: a user message and everything the agent did to answer it. */
+function turnsOf(messages: Message[]): Turn[] {
+  const turns: Turn[] = [];
+  messages.forEach((m, i) => {
+    if (m.role === "user") turns.push({ user: m, userIndex: i, replies: [] });
+    else if (m.role === "assistant") {
+      if (!turns.length) turns.push({ user: null, userIndex: -1, replies: [] });
+      turns[turns.length - 1]!.replies.push({ m, i });
+    }
+  });
+  return turns;
+}
+
+export function MessageList({
+  messages,
+  draft,
+  running,
+  pending,
+  tools,
+  status,
+  editSignal,
+  onRetry,
+}: {
+  messages: Message[];
+  draft: string;
+  running: boolean;
+  pending: ApprovalRequest | null;
+  tools: Map<string, ToolInfo>;
+  status: ReactNode; // shown while the agent works and nothing streams yet
+  editSignal: number; // increments to start editing the last message (↑ in the composer)
+  onRetry?: (content: string | null) => void; // null: same message again
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const results = new Map<string, ToolMessage>();
+  for (const m of messages) if (m.role === "tool") results.set(m.tool_call_id, m);
+  const awaiting = new Set(pending?.requests.map((r) => r.tool_call_id) ?? []);
+  const turns = turnsOf(messages);
+  const idle = !running && onRetry !== undefined;
+  const lastTurn = turns[turns.length - 1];
+
+  useEffect(() => {
+    if (editSignal && idle && lastTurn?.user) setEditing(lastTurn.user.content);
+  }, [editSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-6">
+      {turns.map((turn, ti) => {
+        const last = ti === turns.length - 1;
+        const answerText = turn.replies.map((r) => r.m.content).filter(Boolean).join("\n\n");
+        const live = running && last;
+        return (
+          <section key={turn.userIndex >= 0 ? turn.userIndex : `t${ti}`} className="mb-8 last:mb-0">
+            {turn.user &&
+              (last && editing !== null ? (
+                <EditBox
+                  initial={editing}
+                  onCancel={() => setEditing(null)}
+                  onSend={(text) => {
+                    onRetry?.(text === turn.user!.content ? null : text);
+                    setEditing(null);
+                  }}
+                />
+              ) : (
+                <UserMessage text={turn.user.content} canEdit={last && idle} onEdit={() => setEditing(turn.user!.content)} />
+              ))}
+
+            {(turn.replies.length > 0 || (live && (draft || status))) && (
+              <div className="mt-5 flex gap-3.5">
+                <div className="pt-0.5">
+                  <Logo size={24} className={live && !draft ? "animate-pulse" : ""} />
+                </div>
+                <div className="min-w-0 flex-1 space-y-3" data-testid="turn-answer">
+                  {turn.replies.map(({ m, i }) => (
+                    <div key={i} className="space-y-3" data-testid="assistant-message">
+                      {m.content && <Markdown text={m.content} />}
+                      {m.tool_calls.length > 0 && (
+                        <div className="space-y-1.5">
+                          {m.tool_calls.map((c) => (
+                            <ToolCallCard
+                              key={c.id}
+                              call={c}
+                              result={results.get(c.id)}
+                              info={tools.get(c.name)}
+                              awaitingApproval={awaiting.has(c.id)}
+                              live={live}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {live && draft && (
+                    <div className="streaming">
+                      <Markdown text={draft} />
+                    </div>
+                  )}
+                  {live && !draft && status}
+                  {!live && answerText && (
+                    <div className="-ml-1.5 flex items-center gap-0.5 pt-0.5 opacity-70 transition-opacity hover:opacity-100">
+                      <CopyButton text={answerText} label="Copy answer" />
+                      {last && idle && editing === null && (
+                        <Button variant="ghost" size="sm" className="text-fg-subtle" onClick={() => onRetry?.(null)} aria-label="Regenerate">
+                          <RotateCcw size={13} /> Regenerate
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function UserMessage({ text, canEdit, onEdit }: { text: string; canEdit: boolean; onEdit: () => void }) {
+  return (
+    <div className="group flex animate-rise-in items-start justify-end gap-1">
+      <div className="mt-1.5 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        <CopyButton text={text} label="Copy message" />
+        {canEdit && (
+          <IconButton label="Edit message" size="sm" onClick={onEdit}>
+            <Pencil size={13} />
+          </IconButton>
+        )}
+      </div>
+      <div className="max-w-[82%] rounded-[20px] rounded-br-md border border-border bg-surface-2 px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-fg">
+        {text}
+      </div>
+    </div>
+  );
+}
+
+function EditBox({ initial, onSend, onCancel }: { initial: string; onSend: (text: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState(initial);
+  return (
+    <form
+      className="ml-auto flex w-full max-w-[82%] animate-scale-in flex-col gap-2 rounded-[20px] border border-accent/40 bg-surface-1 p-2 shadow-[0_0_0_4px_var(--c-accent-soft)]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) onSend(text.trim());
+      }}
+    >
+      <textarea
+        className="min-h-20 w-full resize-y bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-fg outline-none"
+        value={text}
+        autoFocus
+        onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCancel();
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (text.trim()) onSend(text.trim());
+          }
+        }}
+        aria-label="Edit message"
+      />
+      <div className="flex items-center justify-end gap-2">
+        <span className="mr-auto pl-2 text-[11.5px] text-fg-subtle">Replaces the last message and its answer</span>
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant="primary" size="sm" type="submit" disabled={!text.trim()}>
+          Send
+        </Button>
+      </div>
+    </form>
+  );
+}

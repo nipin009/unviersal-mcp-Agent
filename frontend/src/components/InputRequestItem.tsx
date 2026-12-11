@@ -1,7 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import type { ApprovalDecision, ApprovalRequestItem, InputAnswer, InputField, InputPrompt } from "../api/types";
-import { Markdown } from "./Markdown";
+import { Markdown } from "./chat/Markdown";
 import { Button, splitToolName } from "./ui";
 
 const NEGATIVE = /deny|decline|reject|cancel|don't|do not|\bno\b/i;

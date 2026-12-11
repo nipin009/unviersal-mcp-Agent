@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { ModelOption, ServerStatus, Thread, ToolInfo } from "./api/types";
 import { ActivityPanel } from "./components/ActivityPanel";
-import { ChatView } from "./components/ChatView";
+import { ChatView } from "./components/chat/ChatView";
 import { LoginPage } from "./components/LoginPage";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { preferredModel } from "./components/ModelPicker";
@@ -79,6 +79,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
 
   const toolMap = useMemo(() => new Map(tools.map((t) => [t.name, t])), [tools]);
   const active = threads.find((t) => t.id === activeId);
+  const connected = useMemo(() => servers.filter((s) => s.state === "connected").map((s) => s.name), [servers]);
   const integrationsAlert: Tone | null = servers.some((s) => s.state === "failed")
     ? "danger"
     : servers.some((s) => s.state === "needs_auth")
@@ -154,6 +155,9 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
               setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
             }}
             tools={toolMap}
+            connected={connected}
+            userName={user.display_name || user.email.split("@")[0]!}
+            onOpenIntegrations={() => setPanel("integrations")}
             onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
             onRunFinished={loadThreads}
           />

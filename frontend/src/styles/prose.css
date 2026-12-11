@@ -65,3 +65,28 @@
 .prose-chat img {
   @apply max-h-96 rounded-lg border border-border;
 }
+
+/* Shiki output: colors for both themes are CSS variables on each token. */
+.shiki-wrap pre {
+  background: transparent !important;
+}
+.shiki-wrap span {
+  color: var(--shiki-light);
+}
+[data-theme="dark"] .shiki-wrap span {
+  color: var(--shiki-dark);
+}
+
+/* The caret at the end of an answer that is still being written. */
+.streaming .prose-chat > p:last-child::after,
+.streaming .prose-chat > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 3px;
+  border-radius: 2px;
+  vertical-align: -0.15em;
+  background: var(--c-accent);
+  animation: caret 1s steps(2, start) infinite;
+}

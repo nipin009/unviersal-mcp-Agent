@@ -93,6 +93,12 @@ body {
   outline: 2px solid var(--c-ring);
   outline-offset: 2px;
 }
+/* Text fields show focus with their own border or glow. */
+input:not([type="checkbox"], [type="radio"]):focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}
 
 /* Text that is being worked on: a soft moving highlight. */
 .text-shimmer {
