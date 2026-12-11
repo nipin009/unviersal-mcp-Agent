@@ -1,0 +1,79 @@
+/* Design tokens. Components use the Tailwind names (bg-surface-1, text-fg-muted, ...) mapped in
+   index.css; a theme is only a different set of these values. */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --c-bg: #f9f9fb;
+  --c-surface-1: #ffffff;
+  --c-surface-2: #f3f3f6;
+  --c-surface-3: #e9e9ee;
+  --c-overlay: rgb(15 15 20 / 0.32);
+  --c-border: rgb(15 15 30 / 0.08);
+  --c-border-strong: rgb(15 15 30 / 0.15);
+  --c-ring: #6e6ade;
+  --c-scrollbar: rgb(15 15 30 / 0.18);
+
+  --c-fg: #17171c;
+  --c-fg-muted: #565660;
+  --c-fg-subtle: #8a8a96;
+
+  --c-accent: #5e5ad6;
+  --c-accent-hover: #4f4bc6;
+  --c-accent-soft: rgb(94 90 214 / 0.09);
+  --c-accent-soft-strong: rgb(94 90 214 / 0.2);
+  --c-accent-fg: #4b47c2;
+  --c-on-accent: #ffffff;
+
+  --c-ok: #0f9f6e;
+  --c-ok-soft: rgb(15 159 110 / 0.1);
+  --c-warn: #b7700b;
+  --c-warn-soft: rgb(217 140 20 / 0.12);
+  --c-danger: #d93636;
+  --c-danger-soft: rgb(217 54 54 / 0.09);
+  --c-info: #1f7fc4;
+  --c-info-soft: rgb(31 127 196 / 0.1);
+  --c-violet: #7c4ddb;
+  --c-violet-soft: rgb(124 77 219 / 0.1);
+
+  --shadow-raised: 0 1px 2px rgb(15 15 30 / 0.05), 0 4px 16px -4px rgb(15 15 30 / 0.08);
+  --shadow-pop: 0 2px 4px rgb(15 15 30 / 0.06), 0 16px 40px -8px rgb(15 15 30 / 0.18);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #09090b;
+  --c-surface-1: #0f0f12;
+  --c-surface-2: #16161a;
+  --c-surface-3: #1e1e23;
+  --c-overlay: rgb(0 0 0 / 0.55);
+  --c-border: rgb(255 255 255 / 0.065);
+  --c-border-strong: rgb(255 255 255 / 0.12);
+  --c-ring: #8b88ff;
+  --c-scrollbar: rgb(255 255 255 / 0.14);
+
+  --c-fg: #ececf1;
+  --c-fg-muted: #a3a3ae;
+  --c-fg-subtle: #6e6e7a;
+
+  --c-accent: #7471f5;
+  --c-accent-hover: #8582ff;
+  --c-accent-soft: rgb(116 113 245 / 0.13);
+  --c-accent-soft-strong: rgb(116 113 245 / 0.32);
+  --c-accent-fg: #a5a3ff;
+  --c-on-accent: #ffffff;
+
+  --c-ok: #34d399;
+  --c-ok-soft: rgb(52 211 153 / 0.11);
+  --c-warn: #fbbf24;
+  --c-warn-soft: rgb(251 191 36 / 0.11);
+  --c-danger: #f87171;
+  --c-danger-soft: rgb(248 113 113 / 0.11);
+  --c-info: #60b8f5;
+  --c-info-soft: rgb(96 184 245 / 0.11);
+  --c-violet: #b49cff;
+  --c-violet-soft: rgb(180 156 255 / 0.12);
+
+  --shadow-raised: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 4px 16px -4px rgb(0 0 0 / 0.5);
+  --shadow-pop: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 20px 50px -10px rgb(0 0 0 / 0.7);
+}

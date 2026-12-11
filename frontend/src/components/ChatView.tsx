@@ -1,5 +1,5 @@
-import { ArrowUp, Brain, Paperclip, Server, Square } from "lucide-react";
-import { type KeyboardEvent, useRef, useState } from "react";
+import { ArrowUp, Paperclip, Square } from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { ModelOption, ToolInfo } from "../api/types";
 import { useThread } from "../hooks/useThread";
 import { ApprovalPanel } from "./ApprovalPanel";
@@ -23,8 +23,7 @@ export function ChatView({
   defaultModel,
   onModelChange,
   tools,
-  onOpenServers,
-  onOpenMemory,
+  onRunningChange,
   onRunFinished,
 }: {
   threadId: string;
@@ -34,8 +33,7 @@ export function ChatView({
   defaultModel: string | null;
   onModelChange: (model: string | null) => Promise<void>;
   tools: Map<string, ToolInfo>;
-  onOpenServers: () => void;
-  onOpenMemory: () => void;
+  onRunningChange: (running: boolean) => void;
   onRunFinished: () => void;
 }) {
   const { view, send, answer, stop, retry } = useThread(threadId, onRunFinished);
@@ -44,6 +42,7 @@ export function ChatView({
   const files = useRef<HTMLInputElement>(null);
   const att = useAttachments(threadId);
   const blocked = view.running || view.pending !== null;
+  useEffect(() => onRunningChange(view.running), [view.running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function submit(value = text) {
     const content = value.trim();
@@ -83,12 +82,6 @@ export function ChatView({
         <h1 className="truncate text-sm font-medium">{title}</h1>
         <div className="flex items-center gap-1">
           <ModelPicker models={models} defaultId={defaultModel} value={model} disabled={blocked} onChange={onModelChange} />
-          <Button variant="ghost" onClick={onOpenMemory}>
-            <Brain size={15} /> Memory
-          </Button>
-          <Button variant="ghost" onClick={onOpenServers}>
-            <Server size={15} /> Servers
-          </Button>
         </div>
       </header>
 

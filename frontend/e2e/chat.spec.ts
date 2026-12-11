@@ -48,7 +48,7 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/3-done.png` });
 
   // Server panel lists the connected MCP servers.
-  await page.getByRole("button", { name: "Servers" }).click();
+  await page.getByRole("button", { name: "Integrations" }).click();
   const dialog = page.getByRole("dialog", { name: "MCP servers" });
   await expect(dialog).toContainText("nexus-core");
   await expect(dialog).toContainText("filesystem");

@@ -1,10 +1,71 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/prose.css";
 
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Dark mode follows the resolved theme on <html data-theme>, set by lib/theme.ts. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-@theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+@theme inline {
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-bg: var(--c-bg);
+  --color-surface-1: var(--c-surface-1);
+  --color-surface-2: var(--c-surface-2);
+  --color-surface-3: var(--c-surface-3);
+  --color-overlay: var(--c-overlay);
+  --color-border: var(--c-border);
+  --color-border-strong: var(--c-border-strong);
+  --color-fg: var(--c-fg);
+  --color-fg-muted: var(--c-fg-muted);
+  --color-fg-subtle: var(--c-fg-subtle);
+  --color-accent: var(--c-accent);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-accent-fg: var(--c-accent-fg);
+  --color-on-accent: var(--c-on-accent);
+  --color-ok: var(--c-ok);
+  --color-ok-soft: var(--c-ok-soft);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-violet: var(--c-violet);
+  --color-violet-soft: var(--c-violet-soft);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-fade-in: fade-in 180ms var(--ease-out) both;
+  --animate-rise-in: rise-in 220ms var(--ease-out) both;
+  --animate-scale-in: scale-in 160ms var(--ease-out) both;
+  --animate-slide-in-right: slide-in-right 240ms var(--ease-out) both;
+  --animate-slide-in-left: slide-in-left 240ms var(--ease-out) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-caret: caret 1s steps(2, start) infinite;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes scale-in {
+  from { opacity: 0; transform: scale(0.97); }
+}
+@keyframes slide-in-right {
+  from { transform: translateX(16px); opacity: 0; }
+}
+@keyframes slide-in-left {
+  from { transform: translateX(-100%); }
+}
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes caret {
+  to { visibility: hidden; }
 }
 
 html,
@@ -14,51 +75,48 @@ body,
 }
 
 body {
-  @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+  @apply bg-bg font-sans text-fg antialiased;
+  font-feature-settings: "cv11", "ss01", "ss03";
+  text-rendering: optimizeLegibility;
 }
 
-/* Markdown inside assistant messages */
-.prose-chat {
-  @apply text-[15px] leading-relaxed;
+::selection {
+  background: var(--c-accent-soft-strong);
 }
-.prose-chat p,
-.prose-chat ul,
-.prose-chat ol,
-.prose-chat pre,
-.prose-chat table,
-.prose-chat blockquote {
-  @apply my-2 first:mt-0 last:mb-0;
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-scrollbar) transparent;
 }
-.prose-chat ul {
-  @apply list-disc pl-5;
+
+:focus-visible {
+  outline: 2px solid var(--c-ring);
+  outline-offset: 2px;
 }
-.prose-chat ol {
-  @apply list-decimal pl-5;
+
+/* Text that is being worked on: a soft moving highlight. */
+.text-shimmer {
+  background: linear-gradient(90deg, var(--c-fg-subtle) 0%, var(--c-fg) 45%, var(--c-fg-subtle) 90%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  @apply animate-shimmer;
 }
-.prose-chat a {
-  @apply text-indigo-600 underline underline-offset-2 dark:text-indigo-400;
+
+.skeleton {
+  background: linear-gradient(90deg, var(--c-surface-2) 0%, var(--c-surface-3) 50%, var(--c-surface-2) 100%);
+  background-size: 200% 100%;
+  @apply animate-shimmer rounded-md;
 }
-.prose-chat code {
-  @apply rounded bg-zinc-100 px-1 py-0.5 font-mono text-[13px] dark:bg-zinc-800;
-}
-.prose-chat pre {
-  @apply overflow-x-auto rounded-lg bg-zinc-100 p-3 dark:bg-zinc-900;
-}
-.prose-chat pre code {
-  @apply bg-transparent p-0;
-}
-.prose-chat h1,
-.prose-chat h2,
-.prose-chat h3 {
-  @apply mt-4 mb-2 font-semibold;
-}
-.prose-chat table {
-  @apply w-full border-collapse text-sm;
-}
-.prose-chat th,
-.prose-chat td {
-  @apply border border-zinc-200 px-2 py-1 text-left dark:border-zinc-800;
-}
-.prose-chat blockquote {
-  @apply border-l-2 border-zinc-300 pl-3 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400;
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }

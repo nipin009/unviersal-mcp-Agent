@@ -1,37 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
-import type { ModelOption, Thread, ToolInfo } from "./api/types";
-import { ChatView } from "./components/ChatView";
-import { preferredModel } from "./components/ModelPicker";
-import { LoginPage } from "./components/LoginPage";
+import type { ModelOption, ServerStatus, Thread, ToolInfo } from "./api/types";
 import { ActivityPanel } from "./components/ActivityPanel";
+import { ChatView } from "./components/ChatView";
+import { LoginPage } from "./components/LoginPage";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { preferredModel } from "./components/ModelPicker";
 import { SchedulesPanel } from "./components/SchedulesPanel";
 import { ServersPanel } from "./components/ServersPanel";
-import { Sidebar } from "./components/Sidebar";
-import { Spinner } from "./components/ui";
+import { Logo } from "./components/shell/Logo";
+import { Sidebar, type NavKey } from "./components/Sidebar";
+import { Button, Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
+import { useRoute } from "./lib/route";
+import { useTheme } from "./lib/theme";
 
 export default function App() {
   const { user, loading } = useAuth();
+  const theme = useTheme();
   if (loading)
     return (
-      <div className="flex h-full items-center justify-center">
-        <Spinner />
+      <div className="flex h-full animate-fade-in items-center justify-center">
+        <Spinner className="text-fg-subtle" size={18} />
       </div>
     );
-  return user ? <Workspace /> : <LoginPage />;
+  return user ? <Workspace theme={theme} /> : <LoginPage />;
 }
 
-function Workspace() {
+function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const { user, logout } = useAuth();
+  const toast = useToast();
+  const { route, navigate } = useRoute();
   const [threads, setThreads] = useState<Thread[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(() => location.hash.slice(1) || null);
+  const [loaded, setLoaded] = useState(false);
   const [tools, setTools] = useState<ToolInfo[]>([]);
-  const [showServers, setShowServers] = useState(false);
-  const [showMemory, setShowMemory] = useState(false);
-  const [showActivity, setShowActivity] = useState(false);
-  const [showSchedules, setShowSchedules] = useState(false);
+  const [servers, setServers] = useState<ServerStatus[]>([]);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [panel, setPanel] = useState<NavKey | null>(null);
+  const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
+  const activeId = route.view === "chat" ? route.threadId : null;
 
   // A list requested before a local change (a new chat) must not overwrite it when it arrives
   // later: that dropped the new chat and switched to another conversation.
@@ -40,13 +47,16 @@ function Workspace() {
     const seq = ++listSeq.current;
     return api.threads().then((ts) => {
       if (seq === listSeq.current) setThreads(ts);
+      setLoaded(true);
     });
   }, []);
-  const loadTools = useCallback(() => api.tools().then(setTools).catch(() => setTools([])), []);
-  const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
+  const loadTools = useCallback(() => {
+    void api.servers().then(setServers).catch(() => undefined);
+    return api.tools().then(setTools).catch(() => setTools([]));
+  }, []);
 
   useEffect(() => {
-    void loadThreads();
+    void loadThreads().catch(() => setLoaded(true));
     void loadTools();
     api.models().then(setModels).catch(() => undefined);
   }, [loadThreads, loadTools]);
@@ -57,9 +67,8 @@ function Workspace() {
     return () => clearInterval(timer);
   }, [loadThreads]);
 
+  // Opening a conversation marks it read on the server; mirror that right away.
   useEffect(() => {
-    if (activeId) history.replaceState(null, "", `#${activeId}`);
-    // Opening a conversation marks it read on the server; mirror that right away.
     setThreads((ts) => (ts.some((t) => t.id === activeId && t.unread) ? ts.map((t) => (t.id === activeId ? { ...t, unread: false } : t)) : ts));
   }, [activeId]);
 
@@ -70,91 +79,126 @@ function Workspace() {
 
   const toolMap = useMemo(() => new Map(tools.map((t) => [t.name, t])), [tools]);
   const active = threads.find((t) => t.id === activeId);
+  const integrationsAlert: Tone | null = servers.some((s) => s.state === "failed")
+    ? "danger"
+    : servers.some((s) => s.state === "needs_auth")
+      ? "warn"
+      : null;
+
+  const openThread = useCallback((id: string, replace = false) => navigate({ view: "chat", threadId: id }, replace), [navigate]);
 
   async function newThread() {
-    const t = await api.createThread(preferredModel(models.options, models.default));
-    listSeq.current++; // lists already on their way predate this chat
-    setThreads((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
-    setActiveId(t.id);
+    try {
+      const t = await api.createThread(preferredModel(models.options, models.default));
+      listSeq.current++; // lists already on their way predate this chat
+      setThreads((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
+      openThread(t.id);
+    } catch (e) {
+      toast.show(`Couldn't start a chat: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
+    }
   }
 
-  // Land on a conversation: the one in the URL, the latest, or a fresh one.
+  // Land on a conversation: the one in the URL, the latest, or none yet.
   useEffect(() => {
-    if (threads.length && (!activeId || !threads.some((t) => t.id === activeId))) setActiveId(threads[0]!.id);
-  }, [threads, activeId]);
+    if (route.view !== "chat" || !loaded) return;
+    if (threads.length && (!activeId || !threads.some((t) => t.id === activeId))) openThread(threads[0]!.id, true);
+  }, [route.view, threads, activeId, loaded, openThread]);
 
   if (!user) return null;
   return (
-    <div className="flex h-full">
+    <div className="flex h-full bg-bg">
       <Sidebar
         threads={threads}
+        loaded={loaded}
         activeId={activeId}
+        runningId={runningId}
         user={user}
-        onSelect={setActiveId}
+        current={panel}
+        integrationsAlert={integrationsAlert}
+        theme={theme.pref}
+        onTheme={theme.setPref}
+        onSelect={(id) => openThread(id)}
         onNew={newThread}
         onRename={async (id, title) => {
-          await api.renameThread(id, title);
-          void loadThreads();
+          try {
+            await api.renameThread(id, title);
+            void loadThreads();
+          } catch (e) {
+            toast.show(`Rename failed: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
+          }
         }}
         onDelete={async (id) => {
-          await api.deleteThread(id);
-          if (id === activeId) setActiveId(null);
-          void loadThreads();
+          try {
+            await api.deleteThread(id);
+            if (id === activeId) navigate({ view: "chat", threadId: null }, true);
+            void loadThreads();
+            toast.show("Conversation deleted", { kind: "success" });
+          } catch (e) {
+            toast.show(`Delete failed: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
+          }
         }}
         onLogout={logout}
-        onOpenActivity={() => setShowActivity(true)}
-        onOpenSchedules={() => setShowSchedules(true)}
+        onNav={setPanel}
       />
-      {active ? (
-        <ChatView
-          key={active.id}
-          threadId={active.id}
-          title={active.title}
-          model={active.model}
-          models={models.options}
-          defaultModel={models.default}
-          onModelChange={async (model) => {
-            const t = await api.setThreadModel(active.id, model);
-            setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
-          }}
-          tools={toolMap}
-          onOpenServers={() => setShowServers(true)}
-          onOpenMemory={() => setShowMemory(true)}
-          onRunFinished={loadThreads}
-        />
-      ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-zinc-500">
-          <p>Start a conversation to put your tools to work.</p>
-          <button type="button" className="text-sm text-indigo-600 hover:underline" onClick={newThread}>
-            New chat
-          </button>
-        </div>
-      )}
-      {showActivity && (
+      <main className="flex min-w-0 flex-1 flex-col">
+        {active ? (
+          <ChatView
+            key={active.id}
+            threadId={active.id}
+            title={active.title}
+            model={active.model}
+            models={models.options}
+            defaultModel={models.default}
+            onModelChange={async (model) => {
+              const t = await api.setThreadModel(active.id, model);
+              setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
+            }}
+            tools={toolMap}
+            onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
+            onRunFinished={loadThreads}
+          />
+        ) : loaded ? (
+          <div className="flex flex-1 animate-fade-in flex-col items-center justify-center gap-4 px-6 text-center">
+            <Logo size={40} />
+            <div>
+              <h1 className="text-lg font-semibold">Welcome to Nexus</h1>
+              <p className="mt-1 text-sm text-fg-muted">Start a conversation to put your {tools.length || ""} tools to work.</p>
+            </div>
+            <Button variant="primary" onClick={newThread}>
+              New chat
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <Spinner className="text-fg-subtle" />
+          </div>
+        )}
+      </main>
+      {panel === "activity" && (
         <ActivityPanel
           isAdmin={user.is_admin}
-          onClose={() => setShowActivity(false)}
+          onClose={() => setPanel(null)}
           onOpenThread={(id) => {
-            setActiveId(id);
-            setShowActivity(false);
+            openThread(id);
+            setPanel(null);
           }}
         />
       )}
-      {showSchedules && (
+      {panel === "schedules" && (
         <SchedulesPanel
-          onClose={() => setShowSchedules(false)}
+          onClose={() => setPanel(null)}
           onOpenThread={(id) => {
             // a scheduled run's conversation may be newer than the loaded list
             void loadThreads().then(() => {
-              setActiveId(id);
-              setShowSchedules(false);
+              openThread(id);
+              setPanel(null);
             });
           }}
         />
       )}
-      {showMemory && <MemoryPanel onClose={() => setShowMemory(false)} />}
-      {showServers && (
-        <ServersPanel tools={tools} isAdmin={user.is_admin} onClose={() => setShowServers(false)} onChanged={loadTools} />
+      {panel === "memory" && <MemoryPanel onClose={() => setPanel(null)} />}
+      {panel === "integrations" && (
+        <ServersPanel tools={tools} isAdmin={user.is_admin} onClose={() => setPanel(null)} onChanged={loadTools} />
       )}
     </div>
   );
