@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { ModelOption, ServerStatus, Thread, ToolInfo } from "./api/types";
 import { ChatView } from "./components/chat/ChatView";
 import { preferredModel } from "./components/ModelPicker";
-import { CommandPalette } from "./components/shell/CommandPalette";
 import { Logo } from "./components/shell/Logo";
 import { MobileMenuButton, ShellContext } from "./components/shell/ShellContext";
 import { Sidebar, type NavKey } from "./components/Sidebar";
@@ -11,11 +10,15 @@ import { Button, Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
 import { useRoute } from "./lib/route";
 import { useTheme } from "./lib/theme";
-import { ActivityView } from "./views/ActivityView";
-import { IntegrationsView } from "./views/IntegrationsView";
+import { ConnectionBanner } from "./components/shell/ConnectionBanner";
 import { LoginPage } from "./views/LoginPage";
-import { MemoryView } from "./views/MemoryView";
-import { SchedulesView } from "./views/SchedulesView";
+
+// Pages other than the chat load on first visit, keeping the first load small.
+const ActivityView = lazy(() => import("./views/ActivityView").then((m) => ({ default: m.ActivityView })));
+const IntegrationsView = lazy(() => import("./views/IntegrationsView").then((m) => ({ default: m.IntegrationsView })));
+const MemoryView = lazy(() => import("./views/MemoryView").then((m) => ({ default: m.MemoryView })));
+const SchedulesView = lazy(() => import("./views/SchedulesView").then((m) => ({ default: m.SchedulesView })));
+const CommandPalette = lazy(() => import("./components/shell/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -190,60 +193,72 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         </div>
       )}
       <main className="flex min-w-0 flex-1 flex-col">
-        {route.view === "integrations" ? (
-          <IntegrationsView
-            tools={tools}
-            isAdmin={user.is_admin}
-            selected={route.server}
-            onSelect={(server) => navigate({ view: "integrations", server }, true)}
-            onChanged={loadTools}
-          />
-        ) : route.view === "activity" ? (
-          <ActivityView isAdmin={user.is_admin} onOpenThread={(id) => openThread(id)} />
-        ) : route.view === "schedules" ? (
-          // a scheduled run's conversation may be newer than the loaded list
-          <SchedulesView onOpenThread={(id) => void loadThreads().then(() => openThread(id))} />
-        ) : route.view === "memory" ? (
-          <MemoryView />
-        ) : active ? (
-          <ChatView
-            key={active.id}
-            threadId={active.id}
-            title={active.title}
-            model={active.model}
-            models={models.options}
-            defaultModel={models.default}
-            onModelChange={async (model) => {
-              const t = await api.setThreadModel(active.id, model);
-              setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
-            }}
-            tools={toolMap}
-            connected={connected}
-            userName={user.display_name || user.email.split("@")[0]!}
-            onOpenIntegrations={() => navigate({ view: "integrations", server: null })}
-            onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
-            onRunFinished={loadThreads}
-          />
-        ) : loaded ? (
-          <div className="relative flex flex-1 animate-fade-in flex-col items-center justify-center gap-4 px-6 text-center">
-            <div className="absolute top-3 left-5">
-              <MobileMenuButton />
-            </div>
-            <Logo size={40} />
-            <div>
-              <h1 className="text-lg font-semibold">Welcome to Nexus</h1>
-              <p className="mt-1 text-sm text-fg-muted">Start a conversation to put your {tools.length || ""} tools to work.</p>
-            </div>
-            <Button variant="primary" onClick={newThread}>
-              New chat
-            </Button>
-          </div>
-        ) : (
-          <div className="flex flex-1 items-center justify-center">
-            <Spinner className="text-fg-subtle" />
-          </div>
-        )}
+        <ConnectionBanner />
+        <div className="flex min-h-0 flex-1">
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center">
+                <Spinner className="text-fg-subtle" />
+              </div>
+            }
+          >
+            {route.view === "integrations" ? (
+              <IntegrationsView
+                tools={tools}
+                isAdmin={user.is_admin}
+                selected={route.server}
+                onSelect={(server) => navigate({ view: "integrations", server }, true)}
+                onChanged={loadTools}
+              />
+            ) : route.view === "activity" ? (
+              <ActivityView isAdmin={user.is_admin} onOpenThread={(id) => openThread(id)} />
+            ) : route.view === "schedules" ? (
+              // a scheduled run's conversation may be newer than the loaded list
+              <SchedulesView onOpenThread={(id) => void loadThreads().then(() => openThread(id))} />
+            ) : route.view === "memory" ? (
+              <MemoryView />
+            ) : active ? (
+              <ChatView
+                key={active.id}
+                threadId={active.id}
+                title={active.title}
+                model={active.model}
+                models={models.options}
+                defaultModel={models.default}
+                onModelChange={async (model) => {
+                  const t = await api.setThreadModel(active.id, model);
+                  setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
+                }}
+                tools={toolMap}
+                connected={connected}
+                userName={user.display_name || user.email.split("@")[0]!}
+                onOpenIntegrations={() => navigate({ view: "integrations", server: null })}
+                onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
+                onRunFinished={loadThreads}
+              />
+            ) : loaded ? (
+              <div className="relative flex flex-1 animate-fade-in flex-col items-center justify-center gap-4 px-6 text-center">
+                <div className="absolute top-3 left-5">
+                  <MobileMenuButton />
+                </div>
+                <Logo size={40} />
+                <div>
+                  <h1 className="text-lg font-semibold">Welcome to Nexus</h1>
+                  <p className="mt-1 text-sm text-fg-muted">Start a conversation to put your {tools.length || ""} tools to work.</p>
+                </div>
+                <Button variant="primary" onClick={newThread}>
+                  New chat
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center">
+                <Spinner className="text-fg-subtle" />
+              </div>
+            )}
+          </Suspense>
+        </div>
       </main>
+      <Suspense fallback={null}>
       <CommandPalette
         open={palette}
         onOpenChange={setPalette}
@@ -273,6 +288,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         }}
         onToggleSidebar={() => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setDrawer((d) => !d))}
       />
+      </Suspense>
     </div>
     </ShellContext>
   );

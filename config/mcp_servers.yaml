@@ -198,7 +198,7 @@ servers:
         (search them with query "user:{value}").
 
   # ---------------------------------------------------------------- OAuth servers
-  # Connect them from the UI (Servers panel → Connect). Tokens are stored encrypted in
+  # Connect them from the UI (Integrations page → Connect account). Tokens are stored encrypted in
   # Postgres and act as the admin who connected them; only that user's chats can use them.
 
   notion:

@@ -35,8 +35,8 @@ both the product APIs and their MCP services enabled. For your own account, Goog
    GOOGLE_OAUTH_CLIENT_ID=1234...-abc.apps.googleusercontent.com
    GOOGLE_OAUTH_CLIENT_SECRET=GOCSPX-...
    ```
-7. Restart the API, open **Servers**, and click **Connect** on gmail, then calendar, then
-   drive. Approve the requested access in each popup.
+7. Restart the API, open **Integrations** in the sidebar, and click **Connect account** on
+   gmail, then calendar, then drive. Approve the requested access in each popup.
 
 Several people, or an existing project: enable the Gmail, Calendar and Drive APIs *and* the
 Gmail, Calendar and Drive **MCP** APIs, configure the consent screen (Google Auth Platform →

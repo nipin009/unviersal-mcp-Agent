@@ -1,6 +1,6 @@
 # UI plan: Nexus as a premium AI workspace
 
-Status: proposal (2026-12-11). Frontend only, unless marked *optional backend*; every screen
+Status: implemented (phases 1–7, 2026-12-11; see plan.md progress log). Frontend only, unless marked *optional backend*; every screen
 uses the existing API (`frontend/src/api/client.ts`); no mock data.
 
 ## 1. What exists today

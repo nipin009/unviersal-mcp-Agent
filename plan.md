@@ -479,3 +479,32 @@ START → load_context (memories, user profile, selected tools)
 - Tests: 277 unit + 28 integration; e2e 4/4.
 - Open: pdf_lookup's first call passes a document name that `documents__search` doesn't
   match ("Orion Labs handbook" vs the file name); matching names loosely would save a step.
+
+**UI redesign (2026-12-10/11):** "a premium AI chat platform": plan in `docs/ui-plan.md`,
+done in 7 phases, each its own commit. Frontend only; no API changes, no mock data.
+- Foundation: design tokens (CSS variables, light and dark, indigo-violet accent) mapped into
+  Tailwind 4; Inter / JetBrains Mono (fontsource); Radix (dialog, menu, tooltip), cmdk, shiki;
+  a small component kit (`components/ui/`); theme System / Light / Dark set before first
+  paint; hash routes (`#/c/{id}`, `#/integrations[/{server}]`, `#/activity`, `#/schedules`,
+  `#/memory`; old `#{id}` links still open).
+- Chat: tokens batched per animation frame, scroll follows only near the bottom, shiki code
+  blocks (languages loaded on demand), edit / copy / regenerate, approval card inline in the
+  conversation (Enter approves, Esc rejects), drop and paste uploads.
+- Agent activity: consecutive tool calls grouped ("Used 3 tools", wall-clock time, not the
+  sum of parallel calls), a status line ("Using web search · Web Search"), rejected and
+  interrupted steps shown as such; an inspector panel (⌘.) with per-turn timing bars and
+  full arguments / results. Timings leave out time spent waiting for approval. No model
+  reasoning is shown (qwen3 runs with /no_think anyway).
+- Integrations page replacing the Servers panel: search, status filters, per-server detail
+  with 7-day usage (`/metrics`), OAuth connect / disconnect, scopes, tools with risk.
+- ⌘K palette, ⌘B icon rail, phone layout with a drawer (390 px checked).
+- Activity, Scheduled tasks and Memory as pages (task dialog, confirm dialogs instead of
+  `window.confirm`, forget-with-undo), new login page, a banner while the API is unreachable
+  (probes `/health/live`, 4 s while down, 30 s otherwise).
+- Measurements: main bundle 671 kB -> 602 kB (gzip 206 -> 187 kB) after lazy-loading the
+  pages and palette; shiki grammars are separate chunks fetched on first use. Screens checked
+  at 1440 / 1024 / 390 px in both themes; two 390 px fixes (Activity header, composer
+  placeholder). e2e 4/4 after every phase (selectors updated: row menu "Conversation
+  options", `run-status` instead of the "Working…" text).
+- Open: the main chunk is still over Vite's 500 kB warning (React + markdown stack);
+  splitting it further would only help caching.

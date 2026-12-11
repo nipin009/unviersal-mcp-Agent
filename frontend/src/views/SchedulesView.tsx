@@ -65,7 +65,7 @@ export function SchedulesView({ onOpenThread }: { onOpenThread: (id: string) => 
     <div className="flex h-full min-w-0 flex-1 flex-col" data-testid="schedules-panel">
       <header className="shrink-0 border-b border-border px-4 py-4 sm:px-6 sm:py-5">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(100%,20rem)] flex-1">
             <div className="flex items-center gap-2">
               <MobileMenuButton />
               <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-fg">Scheduled tasks</h1>

@@ -35,6 +35,7 @@ by default (Ollama), so your data stays on your machine.
 - [How it works](#how-it-works)
 - [Quick start (development)](#quick-start-development)
 - [Run everything in Docker](#run-everything-in-docker)
+- [Using the app](#using-the-app)
 - [Integrations](#integrations)
 - [Uploads and pictures](#uploads-and-pictures)
 - [Choosing the model](#choosing-the-model)
@@ -133,6 +134,34 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 `NEXUS_PUBLIC_URL_PROD=https://your-host` in `.env`. OAuth providers then redirect to
 `https://your-host/oauth/callback`.
 
+## Using the app
+
+The web app (`make web`, http://localhost:5173) has a sidebar with your conversations (grouped
+by date, searchable) and four pages: **Integrations** (every MCP server, its sign-in, usage and
+tools), **Scheduled tasks**, **Activity** and **Memory**.
+
+- **Chat.** Answers stream in; the tools the agent uses appear as steps with their arguments,
+  result and timing, and a line above the message box says what it is doing. Anything that
+  changes data stops at an approval card in the conversation: approve, edit the arguments,
+  allow the tool for the rest of the conversation, or reject with a reason.
+- **Inspector** (the panel button at the top right, or ⌘.): every tool call of the
+  conversation with timing bars, the full arguments and results, and the attached files.
+- **Model** for each conversation: the menu in the message box.
+- **Theme:** System, Light or Dark, in the account menu at the bottom of the sidebar.
+
+| Shortcut | Does |
+|---|---|
+| ⌘K / Ctrl+K | Command palette: conversations, pages, new chat, model, theme |
+| ⇧⌘O | New chat |
+| ⌘B | Collapse or expand the sidebar |
+| ⌘. | Open or close the inspector |
+| / | Search conversations |
+| Enter / Shift+Enter | Send / new line |
+| ↑ in an empty message box | Edit your last message |
+| Esc | Stop the answer while it is being written |
+
+On a phone the sidebar opens from the menu button at the top left.
+
 ## Integrations
 
 | Server | Status | What you need |
@@ -150,7 +179,7 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 | PostgreSQL (read-only role, demo schema) | works out of the box | — |
 | Context7 (library documentation) | works out of the box | optional `CONTEXT7_API_KEY` raises its rate limits |
 | Documents (uploads: PDF, pictures, Word, PowerPoint, Excel, text) | built in | optional vision model (`ollama pull qwen3-vl:8b-instruct`) |
-| Notion | needs sign-in | click **Connect** in the Servers panel |
+| Notion | needs sign-in | click **Connect account** on its Integrations page |
 | GitHub | needs a token | `GITHUB_PERSONAL_ACCESS_TOKEN` (free) |
 | Gmail, Calendar, Drive | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 
@@ -167,7 +196,7 @@ Charts appear in the chat under the tool call, and spreadsheets and documents ge
 button. The reports tools only ever add files (a taken name gets a numbered suffix), so they
 run without asking.
 
-Scheduled tasks are set up in the Scheduled tasks panel (calendar icon in the sidebar) or by
+Scheduled tasks are set up on the Scheduled tasks page (in the sidebar) or by
 asking in a chat; creating one from the chat asks for your approval. They repeat (daily,
 weekdays, weekends or chosen days) or run once: "remind me tomorrow at 9 to ...", "in 20
 minutes", "on Friday at 5 pm" (one-time tasks switch themselves off after running). Each run is
@@ -353,7 +382,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 
 ## Observability and testing
 
-- **Activity dashboard:** the pulse icon in the sidebar. See
+- **Activity dashboard:** Activity in the sidebar. See
   [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
 - **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
   tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
@@ -375,7 +404,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   [Performance](#performance). The Activity dashboard shows where the time went.
 - **Gmail, Calendar or Drive return nothing about other people.** Google asks for your
   permission first: answer the card in the chat (Allow once / Always allow).
-- **A Notion or Google server shows "needs sign-in".** Click **Connect** in the Servers panel;
+- **A Notion or Google server shows "needs sign-in".** Click **Connect account** on its Integrations page;
   see [docs/connect-accounts.md](docs/connect-accounts.md).
 - **Paper search is slow.** arXiv often refuses automated queries; Nexus then uses OpenAlex
   for 5 minutes, without anything to do on your side.

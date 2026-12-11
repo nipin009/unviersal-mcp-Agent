@@ -4,7 +4,7 @@ Nexus has two layers. You need only the first.
 
 ## 1. Activity dashboard (built in, always on)
 
-Open it from the pulse icon at the bottom of the sidebar. It reads from Postgres, so there is
+Open it from **Activity** in the sidebar. It reads from Postgres, so there is
 nothing extra to run:
 
 | Shows | Source |

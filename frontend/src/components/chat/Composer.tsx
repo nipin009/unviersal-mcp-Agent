@@ -74,7 +74,7 @@ export const Composer = forwardRef<
       />
       <textarea
         ref={area}
-        className="block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed"
+        className="block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap disabled:cursor-not-allowed"
         rows={1}
         placeholder={
           awaitingApproval ? "Answer the approval request above first" : hasDocs ? "Ask about your files and pictures, or anything else…" : "Ask Nexus to do something…"
