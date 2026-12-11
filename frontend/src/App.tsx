@@ -7,13 +7,13 @@ import { LoginPage } from "./components/LoginPage";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { preferredModel } from "./components/ModelPicker";
 import { SchedulesPanel } from "./components/SchedulesPanel";
-import { ServersPanel } from "./components/ServersPanel";
 import { Logo } from "./components/shell/Logo";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import { Button, Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
 import { useRoute } from "./lib/route";
 import { useTheme } from "./lib/theme";
+import { IntegrationsView } from "./views/IntegrationsView";
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -114,11 +114,14 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         activeId={activeId}
         runningId={runningId}
         user={user}
-        current={panel}
+        current={route.view === "integrations" ? "integrations" : panel}
         integrationsAlert={integrationsAlert}
         theme={theme.pref}
         onTheme={theme.setPref}
-        onSelect={(id) => openThread(id)}
+        onSelect={(id) => {
+          setPanel(null);
+          openThread(id);
+        }}
         onNew={newThread}
         onRename={async (id, title) => {
           try {
@@ -139,10 +142,23 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
           }
         }}
         onLogout={logout}
-        onNav={setPanel}
+        onNav={(k) => {
+          if (k === "integrations") {
+            setPanel(null);
+            navigate({ view: "integrations", server: null });
+          } else setPanel(k);
+        }}
       />
       <main className="flex min-w-0 flex-1 flex-col">
-        {active ? (
+        {route.view === "integrations" ? (
+          <IntegrationsView
+            tools={tools}
+            isAdmin={user.is_admin}
+            selected={route.server}
+            onSelect={(server) => navigate({ view: "integrations", server }, true)}
+            onChanged={loadTools}
+          />
+        ) : active ? (
           <ChatView
             key={active.id}
             threadId={active.id}
@@ -157,7 +173,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
             tools={toolMap}
             connected={connected}
             userName={user.display_name || user.email.split("@")[0]!}
-            onOpenIntegrations={() => setPanel("integrations")}
+            onOpenIntegrations={() => navigate({ view: "integrations", server: null })}
             onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
             onRunFinished={loadThreads}
           />
@@ -201,9 +217,6 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         />
       )}
       {panel === "memory" && <MemoryPanel onClose={() => setPanel(null)} />}
-      {panel === "integrations" && (
-        <ServersPanel tools={tools} isAdmin={user.is_admin} onClose={() => setPanel(null)} onChanged={loadTools} />
-      )}
     </div>
   );
 }

@@ -51,12 +51,13 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
 
   // Server panel lists the connected MCP servers.
   await page.getByRole("button", { name: "Integrations" }).click();
-  const dialog = page.getByRole("dialog", { name: "MCP servers" });
-  await expect(dialog).toContainText("nexus-core");
-  await expect(dialog).toContainText("filesystem");
-  await dialog.getByRole("button", { name: /Show \d+ tools/ }).first().click();
+  const integrations = page.getByTestId("integrations");
+  await expect(integrations).toContainText("nexus-core");
+  await expect(integrations).toContainText("filesystem");
+  await integrations.getByRole("button", { name: /Nexus Core/ }).click();
+  await expect(page.getByTestId("integration-detail")).toContainText("notes_save");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/4-servers.png` });
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.goBack(); // back to the conversation
 
   // The conversation title was derived from the first message and persists on reload.
   await page.reload();
