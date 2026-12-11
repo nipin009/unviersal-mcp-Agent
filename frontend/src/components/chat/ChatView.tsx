@@ -4,6 +4,7 @@ import type { ModelOption, ToolInfo } from "../../api/types";
 import { useThread } from "../../hooks/useThread";
 import { AttachmentBar, useAttachments } from "../Attachments";
 import { ModelPicker } from "../ModelPicker";
+import { MobileMenuButton } from "../shell/ShellContext";
 import { Badge, Button, Callout, IconButton, Skeleton, StatusDot } from "../ui";
 import { Composer, ComposerHint, type ComposerHandle } from "./Composer";
 import { EmptyChat } from "./EmptyChat";
@@ -108,7 +109,8 @@ export function ChatView({
         if (e.dataTransfer.files.length) void att.upload(e.dataTransfer.files);
       }}
     >
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4 sm:px-5">
+        <MobileMenuButton />
         <h1 className="min-w-0 truncate text-[14px] font-medium text-fg">{title}</h1>
         {state === "running" && (
           <Badge tone="accent">
@@ -158,7 +160,7 @@ export function ChatView({
         )}
       </div>
 
-      <div className="relative mx-auto w-full max-w-[760px] shrink-0 px-5 pb-4">
+      <div className="relative mx-auto w-full max-w-[760px] shrink-0 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5">
         {!atBottom && !empty && (
           <div className="pointer-events-none absolute -top-12 left-0 flex w-full justify-center">
             <Button

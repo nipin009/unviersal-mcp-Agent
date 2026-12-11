@@ -8,6 +8,8 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Search,
   SquarePen,
@@ -21,7 +23,7 @@ import type { Thread, User } from "../api/types";
 import { groupByDate } from "../lib/format";
 import type { ThemePref } from "../lib/theme";
 import { Logo } from "./shell/Logo";
-import { Kbd, Menu, MenuContent, MenuItem, MenuLabel, MenuRadio, MenuSeparator, MenuTrigger, Skeleton, StatusDot, Tooltip, useConfirm, type Tone } from "./ui";
+import { IconButton, Kbd, Menu, MenuContent, MenuItem, MenuLabel, MenuRadio, MenuSeparator, MenuTrigger, Skeleton, StatusDot, Tooltip, useConfirm, type Tone } from "./ui";
 
 export type NavKey = "integrations" | "schedules" | "activity" | "memory";
 
@@ -41,7 +43,13 @@ export function Sidebar({
   onDelete,
   onLogout,
   onNav,
+  collapsed = false,
+  onToggleCollapse,
+  onOpenPalette,
 }: {
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  onOpenPalette: () => void;
   threads: Thread[];
   loaded: boolean;
   activeId: string | null;
@@ -101,11 +109,51 @@ export function Sidebar({
 
   const groups = useMemo(() => (found ? (found.length ? [["Results", found] as const] : []) : groupByDate(threads)), [found, threads]);
 
+  if (collapsed)
+    return (
+      <aside className="flex h-full w-[60px] shrink-0 flex-col items-center gap-1 border-r border-border bg-surface-1 py-3" aria-label="Sidebar">
+        <div className="mb-2">
+          <Logo size={24} />
+        </div>
+        <IconButton label="Expand sidebar" shortcut="⌘B" side="right" onClick={onToggleCollapse}>
+          <PanelLeftOpen size={16} />
+        </IconButton>
+        <IconButton label="New chat" shortcut="⇧⌘O" side="right" onClick={onNew}>
+          <SquarePen size={16} />
+        </IconButton>
+        <IconButton label="Search" shortcut="⌘K" side="right" onClick={onOpenPalette}>
+          <Search size={16} />
+        </IconButton>
+        <div className="flex-1" />
+        <RailItem icon={<Blocks size={16} />} label="Integrations" active={current === "integrations"} onClick={() => onNav("integrations")} alert={integrationsAlert} />
+        <RailItem icon={<CalendarClock size={16} />} label="Scheduled tasks" active={current === "schedules"} onClick={() => onNav("schedules")} />
+        <RailItem icon={<Activity size={16} />} label="Activity" active={current === "activity"} onClick={() => onNav("activity")} />
+        <RailItem icon={<Brain size={16} />} label="Memory" active={current === "memory"} onClick={() => onNav("memory")} />
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="mt-2 flex size-8 items-center justify-center rounded-full bg-gradient-to-br from-accent to-violet text-[12px] font-semibold text-on-accent"
+          aria-label="Expand sidebar"
+          title={user.email}
+        >
+          {(user.display_name || user.email).slice(0, 1).toUpperCase()}
+        </button>
+      </aside>
+    );
+
   return (
     <aside className="flex h-full w-[264px] shrink-0 flex-col border-r border-border bg-surface-1" aria-label="Sidebar">
-      <div className="flex h-14 items-center gap-2.5 px-4">
+      <div className="flex h-14 items-center gap-2.5 pr-2 pl-4">
         <Logo size={22} />
-        <span className="text-[15px] font-semibold tracking-[-0.01em]">Nexus</span>
+        <span className="flex-1 text-[15px] font-semibold tracking-[-0.01em]">Nexus</span>
+        <IconButton label="Search and commands" shortcut="⌘K" side="bottom" size="sm" onClick={onOpenPalette}>
+          <Search size={15} />
+        </IconButton>
+        {onToggleCollapse && (
+          <IconButton label="Collapse sidebar" shortcut="⌘B" side="bottom" size="sm" onClick={onToggleCollapse}>
+            <PanelLeftClose size={15} />
+          </IconButton>
+        )}
       </div>
 
       <div className="space-y-2 px-3 pb-3">
@@ -117,6 +165,9 @@ export function Sidebar({
         >
           <SquarePen size={15} className="text-fg-muted group-hover:text-fg" />
           <span className="flex-1 text-left">New chat</span>
+          <span className="opacity-0 transition-opacity group-hover:opacity-100">
+            <Kbd>⇧⌘O</Kbd>
+          </span>
         </button>
         <div className="relative">
           <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-subtle" />
@@ -236,6 +287,17 @@ export function Sidebar({
         </Menu>
       </div>
     </aside>
+  );
+}
+
+function RailItem({ icon, label, active, onClick, alert }: { icon: ReactNode; label: string; active: boolean; onClick: () => void; alert?: Tone | null }) {
+  return (
+    <div className="relative">
+      <IconButton label={label} side="right" onClick={onClick} className={active ? "!bg-surface-2 !text-fg" : ""} aria-current={active ? "page" : undefined}>
+        {icon}
+      </IconButton>
+      {alert && <StatusDot tone={alert} className="pointer-events-none absolute top-1 right-1" />}
+    </div>
   );
 }
 

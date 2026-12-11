@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api } from "../api/client";
 import type { MetricsOverview, ServerStatus, ToolInfo } from "../api/types";
 import { Badge, Button, Callout, EmptyState, RiskBadge, ServerTile, Skeleton, Spinner, StatusDot, useConfirm, useToast, type Tone } from "../components/ui";
+import { MobileMenuButton } from "../components/shell/ShellContext";
 import { fmtMs, fmtNum } from "../lib/format";
 import { serverName } from "../lib/serverMeta";
 
@@ -183,10 +184,13 @@ export function IntegrationsView({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col" data-testid="integrations">
-      <header className="shrink-0 border-b border-border px-6 pt-5 pb-4">
+      <header className="shrink-0 border-b border-border px-4 pt-4 pb-4 sm:px-6 sm:pt-5">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
           <div className="min-w-0 flex-1">
-            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-fg">Integrations</h1>
+            <div className="flex items-center gap-2">
+              <MobileMenuButton />
+              <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-fg">Integrations</h1>
+            </div>
             <p className="mt-0.5 text-[13px] text-fg-muted">
               {servers ? (
                 <>

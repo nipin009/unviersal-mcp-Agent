@@ -7,7 +7,9 @@ import { LoginPage } from "./components/LoginPage";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { preferredModel } from "./components/ModelPicker";
 import { SchedulesPanel } from "./components/SchedulesPanel";
+import { CommandPalette } from "./components/shell/CommandPalette";
 import { Logo } from "./components/shell/Logo";
+import { MobileMenuButton, ShellContext } from "./components/shell/ShellContext";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import { Button, Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
@@ -39,6 +41,12 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const [panel, setPanel] = useState<NavKey | null>(null);
   const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
   const activeId = route.view === "chat" ? route.threadId : null;
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("nexus.sidebar") === "collapsed");
+  const [drawer, setDrawer] = useState(false);
+  const [palette, setPalette] = useState(false);
+  useEffect(() => localStorage.setItem("nexus.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
+  // Close the drawer whenever the view changes (a conversation or page was picked).
+  useEffect(() => setDrawer(false), [route, panel]);
 
   // A list requested before a local change (a new chat) must not overwrite it when it arrives
   // later: that dropped the new chat and switched to another conversation.
@@ -99,6 +107,35 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
     }
   }
 
+  const newRef = useRef(newThread);
+  newRef.current = newThread;
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      if (k === "k") {
+        e.preventDefault();
+        setPalette((o) => !o);
+      } else if (k === "b" && !e.shiftKey) {
+        e.preventDefault();
+        setCollapsed((c) => !c);
+      } else if (k === "o" && e.shiftKey) {
+        e.preventDefault();
+        void newRef.current();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function nav(k: NavKey) {
+    if (k === "integrations") {
+      setPanel(null);
+      navigate({ view: "integrations", server: null });
+    } else setPanel(k);
+  }
+
   // Land on a conversation: the one in the URL, the latest, or none yet.
   useEffect(() => {
     if (route.view !== "chat" || !loaded) return;
@@ -106,9 +143,10 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   }, [route.view, threads, activeId, loaded, openThread]);
 
   if (!user) return null;
-  return (
-    <div className="flex h-full bg-bg">
-      <Sidebar
+  const sidebarFor = (mobile: boolean) => (
+    <Sidebar
+      collapsed={!mobile && collapsed}
+      onToggleCollapse={mobile ? undefined : () => setCollapsed((c) => !c)}
         threads={threads}
         loaded={loaded}
         activeId={activeId}
@@ -142,13 +180,20 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
           }
         }}
         onLogout={logout}
-        onNav={(k) => {
-          if (k === "integrations") {
-            setPanel(null);
-            navigate({ view: "integrations", server: null });
-          } else setPanel(k);
-        }}
+        onNav={nav}
+        onOpenPalette={() => setPalette(true)}
       />
+  );
+  return (
+    <ShellContext value={{ openSidebar: () => setDrawer(true) }}>
+    <div className="flex h-full bg-bg">
+      <div className="hidden md:flex">{sidebarFor(false)}</div>
+      {drawer && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div className="absolute inset-0 animate-fade-in bg-overlay" onClick={() => setDrawer(false)} aria-hidden />
+          <div className="relative h-full w-[284px] max-w-[85vw] animate-slide-in-left shadow-[var(--shadow-pop)] [&>aside]:w-full">{sidebarFor(true)}</div>
+        </div>
+      )}
       <main className="flex min-w-0 flex-1 flex-col">
         {route.view === "integrations" ? (
           <IntegrationsView
@@ -178,7 +223,10 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
             onRunFinished={loadThreads}
           />
         ) : loaded ? (
-          <div className="flex flex-1 animate-fade-in flex-col items-center justify-center gap-4 px-6 text-center">
+          <div className="relative flex flex-1 animate-fade-in flex-col items-center justify-center gap-4 px-6 text-center">
+            <div className="absolute top-3 left-5">
+              <MobileMenuButton />
+            </div>
             <Logo size={40} />
             <div>
               <h1 className="text-lg font-semibold">Welcome to Nexus</h1>
@@ -217,6 +265,38 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         />
       )}
       {panel === "memory" && <MemoryPanel onClose={() => setPanel(null)} />}
+      <CommandPalette
+        open={palette}
+        onOpenChange={setPalette}
+        threads={threads}
+        servers={servers}
+        models={models.options}
+        currentModel={active ? (active.model ?? models.default) : null}
+        canSwitchModel={!!active && runningId !== active.id}
+        onNewChat={() => void newThread()}
+        onOpenThread={(id) => {
+          setPanel(null);
+          openThread(id);
+        }}
+        onNav={nav}
+        onOpenIntegration={(name) => {
+          setPanel(null);
+          navigate({ view: "integrations", server: name });
+        }}
+        onTheme={theme.setPref}
+        onModel={async (id) => {
+          if (!active) return;
+          try {
+            const t = await api.setThreadModel(active.id, id === models.default ? null : id);
+            setThreads((ts) => ts.map((x) => (x.id === t.id ? { ...x, model: t.model } : x)));
+            toast.show(`Model: ${models.options.find((m) => m.id === id)?.label ?? id}`, { kind: "success" });
+          } catch (e) {
+            toast.show(`Couldn't switch model: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
+          }
+        }}
+        onToggleSidebar={() => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setDrawer((d) => !d))}
+      />
     </div>
+    </ShellContext>
   );
 }
