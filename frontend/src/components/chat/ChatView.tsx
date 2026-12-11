@@ -1,13 +1,14 @@
-import { ArrowDown, FileUp, RotateCcw, X } from "lucide-react";
+import { ArrowDown, FileUp, PanelRight, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ModelOption, ToolInfo } from "../../api/types";
 import { useThread } from "../../hooks/useThread";
-import { ApprovalPanel } from "../ApprovalPanel";
 import { AttachmentBar, useAttachments } from "../Attachments";
 import { ModelPicker } from "../ModelPicker";
 import { Badge, Button, Callout, IconButton, Skeleton, StatusDot } from "../ui";
 import { Composer, ComposerHint, type ComposerHandle } from "./Composer";
 import { EmptyChat } from "./EmptyChat";
+import { Inspector } from "./Inspector";
+import { StatusLine } from "./StatusLine";
 import { MessageList } from "./MessageList";
 
 export function ChatView({
@@ -37,7 +38,21 @@ export function ChatView({
   onRunFinished: () => void;
   onOpenIntegrations: () => void;
 }) {
-  const { view, send, answer, stop, retry, dismissError } = useThread(threadId, onRunFinished);
+  const { view, phase, send, answer, stop, retry, dismissError } = useThread(threadId, onRunFinished);
+  const [inspector, setInspector] = useState(() => localStorage.getItem("nexus.inspector") === "open");
+  const [selectedStep, setSelectedStep] = useState<string | null>(null);
+  const now = useNow(view.activeCalls.length > 0);
+  useEffect(() => localStorage.setItem("nexus.inspector", inspector ? "open" : "closed"), [inspector]);
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+        e.preventDefault();
+        setInspector((o) => !o);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [dragging, setDragging] = useState(false);
   const [editSignal, setEditSignal] = useState(0);
   const composer = useRef<ComposerHandle>(null);
@@ -73,6 +88,7 @@ export function ChatView({
   }
 
   return (
+    <div className="flex h-full min-w-0 flex-1">
     <div
       className="relative flex h-full min-w-0 flex-1 flex-col"
       data-testid="chat"
@@ -105,6 +121,9 @@ export function ChatView({
           </Badge>
         )}
         <div className="flex-1" />
+        <IconButton label={inspector ? "Close inspector" : "Open inspector"} shortcut="⌘." onClick={() => setInspector((o) => !o)} aria-pressed={inspector} className={inspector ? "!bg-surface-2 !text-fg" : ""}>
+          <PanelRight size={16} />
+        </IconButton>
       </header>
 
       <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
@@ -126,7 +145,11 @@ export function ChatView({
             pending={view.pending}
             tools={tools}
             editSignal={editSignal}
-            status={<Thinking />}
+            timings={view.timings}
+            now={now}
+            onAnswer={answer}
+            onInspect={(id) => setSelectedStep(id)}
+            status={<StatusLine phase={phase} tools={tools} />}
             onRetry={(content) => {
               follow.current = true;
               void retry(content);
@@ -171,7 +194,6 @@ export function ChatView({
               <span className="font-medium">Something went wrong.</span> <span className="text-fg-muted">{view.error}</span>
             </Callout>
           )}
-          {view.pending && <ApprovalPanel key={view.pending.requests[0]?.tool_call_id} request={view.pending} onSubmit={answer} />}
           <Composer
             ref={composer}
             running={view.running}
@@ -201,15 +223,38 @@ export function ChatView({
         </div>
       )}
     </div>
+    {inspector && (
+      <>
+        <div className="fixed inset-0 z-30 animate-fade-in bg-overlay lg:hidden" onClick={() => setInspector(false)} aria-hidden />
+        <div className="fixed inset-y-0 right-0 z-40 w-full max-w-[380px] animate-slide-in-right border-l border-border shadow-[var(--shadow-pop)] lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shrink-0 lg:shadow-none xl:w-[380px]">
+          <Inspector
+            messages={view.messages}
+            timings={view.timings}
+            tools={tools}
+            pending={view.pending}
+            running={view.running}
+            docs={att.docs}
+            selected={selectedStep}
+            now={now}
+            onSelect={setSelectedStep}
+            onClose={() => setInspector(false)}
+          />
+        </div>
+      </>
+    )}
+    </div>
   );
 }
 
-function Thinking() {
-  return (
-    <div className="flex h-7 items-center gap-2 text-[14px]" data-testid="run-status" role="status" aria-live="polite">
-      <span className="text-shimmer font-medium">Thinking…</span>
-    </div>
-  );
+/** A clock that ticks while something is running (live step durations). */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setNow(Date.now()), 200);
+    return () => clearInterval(t);
+  }, [active]);
+  return active ? now : Date.now();
 }
 
 function MessagesSkeleton() {

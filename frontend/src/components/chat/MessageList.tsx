@@ -1,9 +1,12 @@
 import { Pencil, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import type { ApprovalRequest, Message, ToolInfo, ToolMessage } from "../../api/types";
+import type { ApprovalDecision, ApprovalRequest, Message, ToolCall, ToolInfo, ToolMessage } from "../../api/types";
+import type { StepTiming } from "../../hooks/useThread";
+import { ApprovalPanel } from "../ApprovalPanel";
 import { Logo } from "../shell/Logo";
-import { ToolCallCard } from "../ToolCallCard";
 import { Button, IconButton } from "../ui";
+import { StepGroup } from "./RunSteps";
+import { buildStep } from "./steps";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 
@@ -37,7 +40,11 @@ export function MessageList({
   tools,
   status,
   editSignal,
+  timings,
+  now,
   onRetry,
+  onAnswer,
+  onInspect,
 }: {
   messages: Message[];
   draft: string;
@@ -46,7 +53,11 @@ export function MessageList({
   tools: Map<string, ToolInfo>;
   status: ReactNode; // shown while the agent works and nothing streams yet
   editSignal: number; // increments to start editing the last message (↑ in the composer)
+  timings: Record<string, StepTiming>;
+  now: number; // re-render clock for running steps
   onRetry?: (content: string | null) => void; // null: same message again
+  onAnswer: (decisions: Record<string, ApprovalDecision>) => void;
+  onInspect: (callId: string) => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const results = new Map<string, ToolMessage>();
@@ -82,37 +93,33 @@ export function MessageList({
                 <UserMessage text={turn.user.content} canEdit={last && idle} onEdit={() => setEditing(turn.user!.content)} />
               ))}
 
-            {(turn.replies.length > 0 || (live && (draft || status))) && (
+            {(turn.replies.length > 0 || (live && (draft || status)) || (last && pending)) && (
               <div className="mt-5 flex gap-3.5">
                 <div className="pt-0.5">
                   <Logo size={24} className={live && !draft ? "animate-pulse" : ""} />
                 </div>
                 <div className="min-w-0 flex-1 space-y-3" data-testid="turn-answer">
-                  {turn.replies.map(({ m, i }) => (
-                    <div key={i} className="space-y-3" data-testid="assistant-message">
-                      {m.content && <Markdown text={m.content} />}
-                      {m.tool_calls.length > 0 && (
-                        <div className="space-y-1.5">
-                          {m.tool_calls.map((c) => (
-                            <ToolCallCard
-                              key={c.id}
-                              call={c}
-                              result={results.get(c.id)}
-                              info={tools.get(c.name)}
-                              awaitingApproval={awaiting.has(c.id)}
-                              live={live}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                  {segmentsOf(turn).map((seg) =>
+                    seg.kind === "text" ? (
+                      <div key={seg.key} data-testid="assistant-message">
+                        <Markdown text={seg.text} />
+                      </div>
+                    ) : (
+                      <StepGroup
+                        key={seg.key}
+                        live={live}
+                        onInspect={onInspect}
+                        steps={seg.calls.map((c) => buildStep(c, results.get(c.id), tools.get(c.name), timings[c.id], awaiting.has(c.id), live, now))}
+                      />
+                    ),
+                  )}
+                  {last && pending && <ApprovalPanel key={pending.requests[0]?.tool_call_id} request={pending} onSubmit={onAnswer} />}
                   {live && draft && (
                     <div className="streaming">
                       <Markdown text={draft} />
                     </div>
                   )}
-                  {live && !draft && status}
+                  {live && !draft && !pending && status}
                   {!live && answerText && (
                     <div className="-ml-1.5 flex items-center gap-0.5 pt-0.5 opacity-70 transition-opacity hover:opacity-100">
                       <CopyButton text={answerText} label="Copy answer" />
@@ -131,6 +138,22 @@ export function MessageList({
       })}
     </div>
   );
+}
+
+type Segment = { kind: "text"; key: string; text: string } | { kind: "steps"; key: string; calls: ToolCall[] };
+
+/** A turn's replies as text blocks and step groups; calls in a row form one group. */
+function segmentsOf(turn: Turn): Segment[] {
+  const out: Segment[] = [];
+  for (const { m, i } of turn.replies) {
+    if (m.content) out.push({ kind: "text", key: `t${i}`, text: m.content });
+    if (m.tool_calls.length) {
+      const prev = out[out.length - 1];
+      if (prev?.kind === "steps") prev.calls.push(...m.tool_calls);
+      else out.push({ kind: "steps", key: `s${i}`, calls: [...m.tool_calls] });
+    }
+  }
+  return out;
 }
 
 function UserMessage({ text, canEdit, onEdit }: { text: string; canEdit: boolean; onEdit: () => void }) {

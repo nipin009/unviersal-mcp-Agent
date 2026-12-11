@@ -2,8 +2,25 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ApprovalDecision, ApprovalRequest, Message, RunEvent } from "../api/types";
 
+/** When a tool call started and finished in this tab (ms since epoch); live runs only. */
+export interface StepTiming {
+  start: number;
+  end?: number;
+}
+
+/** What the agent is doing right now, from the run's events (never its reasoning). */
+export type Phase =
+  | { kind: "idle" }
+  | { kind: "thinking" }
+  | { kind: "tools"; calls: { id: string; name: string; server: string | null }[] }
+  | { kind: "writing" }
+  | { kind: "approval" };
+
 export interface ThreadView {
   messages: Message[];
+  timings: Record<string, StepTiming>;
+  activeCalls: { id: string; name: string; server: string | null }[];
+  runStartedAt: number | null;
   draft: string; // assistant text streaming in right now
   pending: ApprovalRequest | null;
   running: boolean;
@@ -13,6 +30,9 @@ export interface ThreadView {
 
 const EMPTY: ThreadView = {
   messages: [],
+  timings: {},
+  activeCalls: [],
+  runStartedAt: null,
   draft: "",
   pending: null,
   running: false,
@@ -84,9 +104,19 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
       switch (e.type) {
         case "message":
           return { ...v, messages: [...v.messages, e.message], draft: "" };
+        case "run_started":
+          return { ...v, runStartedAt: Date.now() };
+        case "tool_call":
+          return {
+            ...v,
+            timings: { ...v.timings, [e.id]: { start: Date.now() } },
+            activeCalls: [...v.activeCalls.filter((c) => c.id !== e.id), { id: e.id, name: e.name, server: e.server }],
+          };
         case "tool_result":
           return {
             ...v,
+            timings: { ...v.timings, [e.tool_call_id]: { start: v.timings[e.tool_call_id]?.start ?? Date.now(), end: Date.now() } },
+            activeCalls: v.activeCalls.filter((c) => c.id !== e.tool_call_id),
             messages: [
               ...v.messages,
               {
@@ -100,12 +130,16 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
               },
             ],
           };
-        case "approval_required":
-          return { ...v, pending: { type: "approval_request", requests: e.requests } };
+        case "approval_required": {
+          // Waiting for the user is not tool time: those calls start when approved.
+          const ids = new Set(e.requests.map((r) => r.tool_call_id));
+          const timings = Object.fromEntries(Object.entries(v.timings).filter(([id]) => !ids.has(id)));
+          return { ...v, timings, activeCalls: v.activeCalls.filter((c) => !ids.has(c.id)), pending: { type: "approval_request", requests: e.requests } };
+        }
         case "error":
           return { ...v, error: e.message };
         case "done":
-          return { ...v, running: false };
+          return { ...v, running: false, activeCalls: [] };
         default:
           return v;
       }
@@ -143,6 +177,8 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
         running: true,
         error: null,
         draft: "",
+        activeCalls: [],
+        runStartedAt: Date.now(),
       }));
       return run((signal) => api.sendMessage(id, text, apply, signal));
     },
@@ -165,6 +201,8 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           running: true,
           error: null,
           draft: "",
+          activeCalls: [],
+          runStartedAt: Date.now(),
         };
       });
       return run((signal) => api.retry(id, content, apply, signal));
@@ -176,7 +214,18 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
     (decisions: Record<string, ApprovalDecision>) => {
       const id = idRef.current;
       if (!id) return;
-      setView((v) => ({ ...v, pending: null, running: true, error: null }));
+      setView((v) => {
+        const now = Date.now();
+        const approved = (v.pending?.requests ?? []).filter((r) => decisions[r.tool_call_id]?.decision !== "reject");
+        return {
+          ...v,
+          pending: null,
+          running: true,
+          error: null,
+          timings: { ...v.timings, ...Object.fromEntries(approved.map((r) => [r.tool_call_id, { start: now }])) },
+          activeCalls: approved.map((r) => ({ id: r.tool_call_id, name: r.tool, server: r.server })),
+        };
+      });
       return run((signal) => api.answerApprovals(id, decisions, apply, signal));
     },
     [run, apply],
@@ -197,7 +246,17 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
   // Leaving the view stops listening; the run itself continues on the server.
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  const phase: Phase = view.pending
+    ? { kind: "approval" }
+    : !view.running
+      ? { kind: "idle" }
+      : view.draft
+        ? { kind: "writing" }
+        : view.activeCalls.length
+          ? { kind: "tools", calls: view.activeCalls }
+          : { kind: "thinking" };
+
   const dismissError = useCallback(() => setView((v) => ({ ...v, error: null })), []);
 
-  return { view, send, answer, stop, retry, dismissError, reload: () => threadId && load(threadId) };
+  return { view, phase, send, answer, stop, retry, dismissError, reload: () => threadId && load(threadId) };
 }
