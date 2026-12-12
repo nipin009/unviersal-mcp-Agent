@@ -172,6 +172,7 @@ On a phone the sidebar opens from the menu button at the top left.
 | analysis (Python sandbox, SQL over CSV/Excel/Parquet/JSON files in `workspace/`; ours) | works out of the box | — |
 | maps (places, nearby search, directions by car, bike or foot; OpenStreetMap; ours) | works out of the box | — |
 | reports (charts, Excel spreadsheets, Word and PDF documents in `workspace/reports`; ours) | works out of the box | — |
+| laptop (find and read your own files: Documents, Desktop, Downloads, Pictures, Movies, Music; read-only; ours) | works out of the box | optional `NEXUS_LAPTOP_DIRS` |
 | Scheduled tasks (built in) | works out of the box | — |
 | Git (official reference server; this repository by default) | works out of the box | optional `NEXUS_GIT_REPOSITORY` |
 | Filesystem (sandboxed `workspace/` folder) | works out of the box | — |
@@ -192,6 +193,15 @@ arXiv is rate-limiting, which happens often since 2026) and YouTube captions. Py
 [Monty](https://github.com/pydantic/monty), Pydantic's sandboxed interpreter: no network, no
 environment, read-only access to `workspace/`, 10 s and 256 MB per run, standard library only
 (no numpy or pandas). Data files are queried with DuckDB locked to reading inside `workspace/`.
+
+The laptop tools find your files by name (typos and partial words are fine), by contents
+(macOS Spotlight) and by meaning (a local embedding index of your documents' first pages,
+built in the background: about 10 minutes for 12,000 documents, then only changed files).
+They can only read. Hidden files and folders (`.ssh`, `.env`, `.git`), `Library`,
+dependency folders and files named like keys or credentials are never listed or read. What
+they read is sent to the conversation's model, so with Gemini it leaves your computer.
+On macOS the terminal running Nexus needs access to these folders (System Settings →
+Privacy & Security → Files and Folders).
 
 Charts appear in the chat under the tool call, and spreadsheets and documents get a download
 button. The reports tools only ever add files (a taken name gets a numbered suffix), so they
@@ -260,7 +270,7 @@ is over.
 ```bash
 NEXUS_LLM_PROVIDER=ollama          # the default: ollama | anthropic | openai | google_genai | openai_compatible
 NEXUS_LLM_MODEL=qwen3:8b
-NEXUS_LLM_ALTERNATIVES=["ollama:qwen3:8b","google_genai:gemini-3.1-flash-lite"]
+NEXUS_LLM_ALTERNATIVES=["ollama:qwen3:8b","ollama:qwen3.5:4b","google_genai:gemini-3.1-flash-lite"]
 ```
 
 Any provider can be the default or an alternative (Anthropic and OpenAI need their API keys).
@@ -327,12 +337,16 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | Setting | Default | What it does |
 |---|---|---|
 | `NEXUS_LLM_PROVIDER`, `NEXUS_LLM_MODEL` | `ollama`, `qwen3:8b` | the default chat model |
-| `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, Gemini Flash-Lite | models offered in the chat header |
+| `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, qwen3.5:4b, Gemini Flash-Lite | models offered in the chat header |
 | `NEXUS_VISION_MODEL` | `ollama:qwen3-vl:8b-instruct` | describes pictures; empty turns it off |
 | `NEXUS_OCR_ENABLED` | `true` | text recognition in pictures and scanned PDFs |
 | `NEXUS_CONTEXT_BUDGET_TOKENS` | `6000` | conversation sent per call; older turns are summarized |
 | `NEXUS_OLLAMA_KEEP_ALIVE_S` | `3600` | how long Ollama keeps the chat model loaded |
 | `NEXUS_OLLAMA_NUM_PREDICT` | `4096` | most tokens one reply may generate |
+| `NEXUS_OLLAMA_TIMEOUT_S` | `180` | seconds without any response from Ollama before a call fails |
+| `NEXUS_LLM_TIMEOUT_S` | `10` | hosted models (Gemini, OpenAI, Anthropic): seconds without a response before the request is retried once |
+| `NEXUS_TOOL_RESULT_MAX_CHARS_LOCAL` | `8000` | how much of one tool result a local model reads (hosted models: `NEXUS_TOOL_RESULT_MAX_CHARS`, 30000) |
+| `NEXUS_LAPTOP_DIRS` | Documents, Desktop, Downloads, Pictures, Movies, Music | folders the laptop tools may search and read (comma-separated) |
 | `NEXUS_AGENT_TIMEZONE` | `UTC` | the clock and calendar time zone of the agent |
 | `NEXUS_AGENT_MAX_STEPS` | `15` | model calls per message |
 | `NEXUS_MEMORY_ENABLED` | `true` | long-term memory |
@@ -417,7 +431,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 
 ```
 backend/src/nexus/    API (FastAPI), agent (LangGraph), MCP hub, memory, documents, security
-mcp_servers/nexus_core/  our MCP servers: nexus-core, research, analysis, maps, reports
+mcp_servers/nexus_core/  our MCP servers: nexus-core, research, analysis, maps, reports, laptop
 frontend/             React + TypeScript UI
 config/               MCP servers and tool policy
 infra/                Docker images, nginx, Postgres init, SearXNG

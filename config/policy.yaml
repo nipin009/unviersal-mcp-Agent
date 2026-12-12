@@ -38,6 +38,14 @@ rules:
     risk: read
     reason: "reads the user's own uploaded documents"
 
+  # ---------------------------------------------------------------- laptop
+  # The user's own folders, read-only by construction: no tool can write, and hidden files,
+  # Library and key/credential-like names are refused inside the server.
+  - server: laptop
+    tool: "*"
+    risk: read
+    reason: "reads the user's own files (read-only; secrets excluded)"
+
   # ---------------------------------------------------------------- postgres
   # Postgres MCP Pro publishes no annotations (=> "destructive" by spec default). It runs in
   # --access-mode=restricted with a role that has default_transaction_read_only and SELECT on

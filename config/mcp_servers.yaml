@@ -79,6 +79,23 @@ servers:
       NEXUS_REPORTS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
     call_timeout_s: 60
 
+  laptop:
+    description: >-
+      The user's own files on this computer (Documents, Desktop, Downloads, Pictures, Movies,
+      Music), read-only: find files by name, contents or meaning (approximate words are fine),
+      read them (text, PDF, Word) and list folders. Not the Nexus workspace: files there, or
+      files to create, belong to filesystem.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.laptop_server"]
+    env:
+      NEXUS_LAPTOP_DIRS: ${NEXUS_LAPTOP_DIRS:-}
+      NEXUS_LAPTOP_INDEX: ${NEXUS_DATA_DIR:-${REPO_ROOT}/data}/laptop-index.sqlite
+      NEXUS_OLLAMA_BASE_URL: ${NEXUS_OLLAMA_BASE_URL:-http://localhost:11434}
+      NEXUS_EMBEDDING_MODEL: ${NEXUS_EMBEDDING_MODEL:-nomic-embed-text}
+    call_timeout_s: 60
+    core_tools: [find_files, read_file]
+
   git:
     description: >-
       Git version control of the local code repository ${NEXUS_GIT_REPOSITORY:-${REPO_ROOT}}

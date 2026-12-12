@@ -56,9 +56,9 @@ def time_now(
         ),
     ] = None,
 ) -> dict[str, str]:
-    """Current date, time and weekday in a timezone. Call this before reasoning about
-    relative dates like 'tomorrow' or 'next Friday'. For two places, pass compare_to instead of
-    calculating offsets yourself."""
+    """Current date, time and weekday in a timezone. For two places, pass compare_to instead of
+    calculating offsets yourself. Today's date is already in your instructions, so relative dates
+    like 'tomorrow' need no call."""
     try:
         return timeutils.now_in(_tz_or_error(timezone), compare_to)
     except timeutils.TimeError as exc:

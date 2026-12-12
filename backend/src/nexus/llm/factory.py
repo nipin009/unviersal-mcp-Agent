@@ -55,6 +55,7 @@ def create_chat_model(
             num_ctx=settings.ollama_num_ctx,
             num_predict=settings.ollama_num_predict,
             keep_alive=settings.ollama_keep_alive_s,
+            client_kwargs={"timeout": settings.ollama_timeout_s},
         )
 
     from langchain.chat_models import init_chat_model
@@ -82,10 +83,17 @@ def create_chat_model(
         # Google recommends the default temperature (1.0) for Gemini 3 models: lower values can
         # make them loop. Older Gemini models get the configured temperature.
         extra: dict[str, Any] = {} if model.startswith("gemini-3") else {"temperature": temperature}
-        return ChatGoogleGenerativeAI(model=model, api_key=key, max_retries=2, **extra)
+        # max_retries counts attempts here: 2 = one retry (after a timeout, 429 or 5xx).
+        return ChatGoogleGenerativeAI(
+            model=model, api_key=key, max_retries=2, timeout=settings.llm_timeout_s, **extra
+        )
     else:
         key = api_key(provider)
-        kwargs: dict[str, Any] = {"temperature": temperature}
+        kwargs: dict[str, Any] = {
+            "temperature": temperature,
+            "timeout": settings.llm_timeout_s,
+            "max_retries": 1,
+        }
         if key:
             kwargs["api_key"] = key
         try:

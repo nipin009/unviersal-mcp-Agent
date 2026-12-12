@@ -319,3 +319,31 @@ async def test_a_stopped_run_still_prepares_the_next_message() -> None:
 
 async def _drain(stream: Any) -> list[dict[str, Any]]:
     return [e async for e in stream]
+
+
+async def test_a_local_model_reads_less_of_a_huge_tool_result() -> None:
+    from fakes import call
+    from langchain_core.messages import ToolMessage
+    from mcp.types import CallToolResult, TextContent
+
+    class BigHub(FakeHub):
+        async def call_tool(self, name: str, args: dict[str, Any], *a: Any, **k: Any) -> Any:
+            return CallToolResult(content=[TextContent(type="text", text="x" * 20_000)])
+
+    async def tool_result_length(model: ScriptedModel) -> int:
+        agent = build_agent(
+            model,
+            BigHub(),  # type: ignore[arg-type]
+            PolicyEngine(),
+            AgentConfig(tool_result_max_chars=30_000, tool_result_max_chars_local=8_000),
+            checkpointer=InMemorySaver(),
+        )
+        state = await agent.ainvoke({"messages": [HumanMessage("look it up")]}, _cfg())
+        result = next(m for m in state["messages"] if isinstance(m, ToolMessage))
+        return len(str(result.content))
+
+    script = [AIMessage("", tool_calls=[call("demo__lookup", {}, "c1")]), AIMessage("done")]
+    local = await tool_result_length(ChatOllama(script=list(script)))
+    hosted = await tool_result_length(ScriptedModel(script=list(script)))
+    assert 8_000 <= local < 8_100  # cut, with a note saying how much
+    assert hosted == 20_000  # hosted models read fast: the whole result

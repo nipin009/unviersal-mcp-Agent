@@ -60,6 +60,9 @@ def test_gemini_model_is_built_with_the_key_and_default_temperature(
     )
     assert type(chat).__name__ == "ChatGoogleGenerativeAI"
     assert chat.google_api_key.get_secret_value() == "test-key"  # type: ignore[attr-defined]
+    # A stalled request is retried once after the timeout instead of being waited on.
+    assert chat.timeout == _settings().llm_timeout_s == 10.0  # type: ignore[attr-defined]
+    assert chat.max_retries == 2  # type: ignore[attr-defined]  # attempts, i.e. one retry
     monkeypatch.setattr(factory, "api_key", lambda provider: None)
     with pytest.raises(factory.LLMConfigError, match="GOOGLE_API_KEY"):
         factory.create_chat_model(
@@ -89,3 +92,8 @@ async def test_each_run_uses_the_model_it_asks_for() -> None:
     cfg["configurable"]["model"] = None
     out = await agent.ainvoke({"messages": [HumanMessage("back")]}, cfg)
     assert out["messages"][-1].content == "local again"
+
+
+def test_ollama_calls_have_a_time_limit() -> None:
+    chat = factory.create_chat_model(_settings(), provider="ollama", model="qwen3:8b")
+    assert chat.client_kwargs == {"timeout": 180.0}  # type: ignore[attr-defined]

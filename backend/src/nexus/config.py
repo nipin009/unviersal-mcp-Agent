@@ -49,16 +49,29 @@ class Settings(BaseSettings):
     ollama_num_predict: int = 4096
     # Other models users can pick per conversation, "provider:model". Each is offered only when
     # usable (integration installed, API key set). The default model is always offered.
-    llm_alternatives: list[str] = ["ollama:qwen3:8b", "google_genai:gemini-3.1-flash-lite"]
+    llm_alternatives: list[str] = [
+        "ollama:qwen3:8b",
+        "ollama:qwen3.5:4b",  # ~2x faster locally, 22/24 evals
+        "google_genai:gemini-3.1-flash-lite",
+    ]
     # Keep models loaded between messages (Ollama's default unloads them after 5 idle minutes,
     # and reloading costs seconds). Seconds; -1 = until Ollama stops.
     ollama_keep_alive_s: int = 3600
     llm_warmup: bool = True  # load the model when the API starts, not on the first message
+    # Hosted models (Gemini, OpenAI, Anthropic): seconds without a response byte before the
+    # request is retried (once). They normally answer within 1-3 s; without a limit a stalled
+    # request was waited on for over a minute.
+    llm_timeout_s: float = 10.0
+    # Ollama: seconds without a response byte before a call fails. Long on purpose (a cold read
+    # of a full prompt can take over a minute on a laptop); it only stops a stuck Ollama from
+    # hanging a conversation forever.
+    ollama_timeout_s: float = 180.0
     openai_compatible_api_key: SecretStr = SecretStr("not-needed")
 
     agent_max_steps: int = 15
     agent_timezone: str = "UTC"
     tool_result_max_chars: int = 30_000
+    tool_result_max_chars_local: int = 8_000  # the same for local (Ollama) models: they read slowly
     tool_retrieval_top_k: int = 12
     tool_retrieval_threshold: int = 20  # bind all tools when there are at most this many
     pinned_tools: list[str] = ["nexus-core__time_now"]

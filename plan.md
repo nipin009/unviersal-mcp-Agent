@@ -536,3 +536,78 @@ conversation, and qwen3 keeps tool definitions at the start of the prompt.
 - Tests: `test_a_summary_is_written_once_even_if_its_update_is_lost`,
   `test_a_stopped_run_still_prepares_the_next_message`; 282 unit tests. No prompt changes,
   so no eval run.
+
+**Latency, general fixes (2026-12-12):** goal: replies within 4-5 s. Where the time went
+(qwen3:8b, full eval): ~70% reading prompts, ~30% writing. This Mac (M5, 24 GB) reads
+~380 tok/s and writes ~17 tok/s with qwen3:8b when memory is free; with 14-19 GB of swap
+(Docker VM, other apps, qwen3-vl loaded beside qwen3:8b) it read 184-202 tok/s and wrote
+~10 tok/s. A tool-using answer cannot reach 4-5 s on qwen3:8b on this machine; Gemini 3.1
+Flash Lite does (2-6 s when Google isn't stalling).
+- A 146 s Gemini reply was a Google-side stall (same tokens as a 6 s run) with no client
+  timeout: `NEXUS_LLM_TIMEOUT_S` (10 s, one retry) for Gemini/OpenAI/Anthropic. Verified:
+  0.05 s limit failed after 2.1 s; 10 s streamed normally.
+- `NEXUS_OLLAMA_TIMEOUT_S` (180 s): an eval sat 6 h on a stuck Ollama ("timed out waiting
+  for llama-server to start") with no limit.
+- Tool matching: a stuck Ollama held the embedding call ~50 s before keyword fallback (a
+  58 s Gemini reply that spent 7 s in Gemini). Embedding requests now time out after 10 s.
+  Tool descriptions are embedded at startup (233 tools, 2.9 s) instead of by the first
+  message (~8 s).
+- Local models read at most `NEXUS_TOOL_RESULT_MAX_CHARS_LOCAL` (8000) chars of one tool
+  result (hosted: 30000). In 109 recent tool results 17 were over 8k (web pages, Gmail,
+  GitHub, documents; up to 30k = 20-40 s of reading each).
+- `time_now` description: today's date is already in the system prompt, so "tomorrow" needs
+  no call (saves a round trip). Wording is fragile: putting compare_to first broke
+  time_difference (0/3); "Today's date and weekday are already in your instructions: use
+  them..." broke sql_revenue (0/3, the query lost its 2026/refund filter). The kept wording
+  appends one sentence to the original order: 8/8 on the four sensitive tasks.
+- Tried and dropped: `NEXUS_TOOL_RETRIEVAL_TOP_K` 8 (selection 24/24, but pdf_lookup failed
+  3/3 in the full run: passes at 12); leaner tool schemas (-5% tokens, 95.5k -> 90.4k for all
+  tools); qwen3.5:4b as default (cold read 691 vs 202 tok/s, write 19.5 vs 10.3 tok/s, median
+  eval task 13.9 vs 22.2 s, but 22/24: customers_country and schedule fail 3/3).
+- Evals: selection 24/24; full run 24/24 in 423 s (460 s before). 286 unit tests.
+- Remaining: switching a conversation between Gemini and the local model costs one full
+  re-read of the conversation; memory pressure on this machine (swap) halves local speed.
+
+**Laptop files (2026-12-12):** the agent can find and read the user's own files, read-only.
+New server `laptop` (`nexus_core/laptop.py`, `laptop_server.py`): `find_files`, `read_file`
+(text, code, PDF, Word; paged), `list_folder`. Folders: `NEXUS_LAPTOP_DIRS`, else ~/Documents,
+Desktop, Downloads, Pictures, Movies, Music. Never listed or read: hidden files and folders,
+`Library`, dependency/build folders, names like keys or credentials; paths are resolved
+(symlinks included) before the check.
+- Search fuses three rankings (RRF): fuzzy names (rapidfuzz WRatio over a name index of
+  every allowed file: "invoce march" -> Invoice_Mar_2026.txt), Spotlight contents (`mdfind`),
+  and meaning (nomic-embed-text vectors of the first 1500 characters of text/Markdown/PDF/
+  Word/CSV/HTML files, in SQLite under data/). The index is kept by a background thread:
+  scan 26,109 files in 0.7 s, embed ~22 documents/s (12,131 documents: ~9 min the first
+  time, then only changed files every 30 min).
+- Routing: the tools ranked 33rd for "search my downloads for the acme invoice" (web-search
+  and GitHub score on "search") and qwen3:8b searched Google Drive (2/2); `wants_laptop_files`
+  keeps them in view for "my downloads/documents/desktop/laptop/computer". With them shown
+  for "in my uploaded handbook ..." qwen3:8b announced a search and called nothing
+  (pdf_lookup 0/3; 2/2 without the server): `unwanted_servers` hides them when the request
+  says uploaded/attached.
+- Live (sample folder): car insurance PDF -> policy number and premium; "acme invoice in my
+  downloads" -> amount and due date (2/2); "CV" -> CV_final_v3.docx; "beach holiday" ->
+  notes_goa_trip.md (meaning); a planted .env was not found.
+- Desktop question (2026-12-12): "how many folders we have on desktop" was answered from the
+  workspace (filesystem__list_directory: "3 folders, no access to your desktop"). The phrase
+  missed `_ON_COMPUTER` ("my desktop" only) and, with both servers in view, qwen3:8b chose the
+  workspace. Now "on/in/from (the) desktop|downloads" and "desktop/downloads/documents
+  folder" match, `list_folder` is always kept for these requests, and `unwanted_servers`
+  hides filesystem unless the request says "workspace". It then called laptop__list_folder
+  but said "16 folders" for 19 folders + 10 files; `list_folder` now returns `folder_count`
+  and `file_count` -> "19 folders" (2/2), Downloads listing correct. Selection 24/24, full
+  eval 24/24 in 510 s, 299 unit tests.
+- File search by request (2026-12-12): requests to find a file that name no folder went
+  elsewhere ("where is the docker-compose file of Jarvis project?" -> GitHub search; "do I have
+  any notebook files?" -> empty reply). `_FIND_FILE` (find/locate/where is/do I have ... a
+  file word or a name with an extension; "where did I keep/save ...") now routes them to the
+  laptop tools unless the request names the web, Drive, mail, GitHub, Notion or the workspace.
+  Search: filler words ("file", "project", "named") are ignored, every remaining word found
+  in a file's path ranks it ("path": Jarvis/docker-compose.yml first, was REA's), and kind
+  words mean extensions ("notebook" -> .ipynb, "installer" -> .dmg/.pkg, "photos", "pdf",
+  ...). The tool result asks for full paths ("main.ipynb has been located" gave none).
+  The nudge fired on "Let me know if you'd like me to read one" after a list of found files,
+  and the reply to it ("I have listed all the files") replaced the list: `_INTENT` now skips
+  "let me know". Live: Jarvis compose, main.ipynb, Docker.dmg, notebooks, resumes all
+  answered with paths. Selection 24/24; 302 unit tests.

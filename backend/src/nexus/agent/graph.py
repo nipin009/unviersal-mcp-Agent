@@ -85,9 +85,11 @@ log = get_logger(__name__)
 MAX_IDENTICAL_CALLS = 2
 MAX_NUDGES = 2
 MAX_REFLECTIONS = 1
-# "Let me check the tables…" with no tool call: the model announced work but stopped.
+# "Let me check the tables…" with no tool call: the model announced work but stopped. Not
+# "Let me know if you'd like me to read any of them": that closing offer after a list of found
+# files drew the nudge, and the reply to it ("I have listed all the files") replaced the list.
 _INTENT = re.compile(
-    r"\b(i'?ll|i will|let me|let's|i am going to|i'm going to|next,? i)\b[^.?!]{0,80}?"
+    r"\b(i'?ll|i will|let me(?!\s+know)|let's|i am going to|i'm going to|next,? i)\b[^.?!]{0,80}?"
     r"\b(call|use|run|check|query|list|search|fetch|open|look|verify|try|create|read|inspect|"
     r"find|get)\b",
     re.IGNORECASE,
@@ -212,6 +214,9 @@ class AgentConfig:
     max_steps: int = 15
     timezone: str = "UTC"
     tool_result_max_chars: int = 30_000
+    # Local models read prompts at a few hundred tokens/s: a 30k-character result (a web page,
+    # an email thread) costs them 20-40 s to read, so they get a smaller share of each result.
+    tool_result_max_chars_local: int = 8_000
     planner: PlannerMode = "off"
     reflect: bool = False
     context_budget_tokens: int = 0  # 0 = send the whole conversation
@@ -288,13 +293,71 @@ _REPORTS_OUTPUT = re.compile(
     r"\b(?:pdf|docx?|word|xlsx|excel|spreadsheet|chart|graph|plot|png)\b", re.IGNORECASE
 )
 REPORTS_SERVER = "reports"
+# A question about an uploaded or attached file is for the documents tools. The laptop tools
+# ("find documents, PDFs ... on the user's computer") look just as relevant, and with both in
+# view qwen3:8b announced a search without calling either (pdf_lookup eval 0/3; 2/2 without).
+_UPLOADED = re.compile(r"\b(?:upload(?:ed|s)?|attach(?:ed|ment|ments)?)\b", re.IGNORECASE)
+LAPTOP_SERVER = "laptop"
+
+
+# A request about the user's own files on this computer ("search my downloads for ...", "on
+# my laptop"). The laptop tools ranked 33rd for "search my downloads for the acme invoice"
+# (web-search and GitHub tools score on the word "search"), and qwen3:8b then searched Google
+# Drive; so these requests always see them.
+_ON_COMPUTER = re.compile(
+    r"\bmy\s+(?:downloads?|documents|desktop|laptop|computer|mac|macbook|pc|hard\s*drive)\b"
+    r"|\b(?:on|in|from)\s+(?:this|my|the)\s+(?:laptop|computer|mac|macbook|pc)\b"
+    r"|\b(?:on|in|from)\s+(?:the\s+)?(?:desktop|downloads)\b"
+    r"|\b(?:downloads?|desktop|documents)\s+folders?\b",
+    re.IGNORECASE,
+)
+# "where is the docker-compose file of Jarvis project?" named no folder and went to GitHub
+# search; "do I have any notebook files?" got an empty reply. A request to find a file is for
+# the user's computer unless it names another place.
+_FILE_WORDS = (
+    r"files?|folders?|pdfs?|docs?|documents?|notebooks?|spreadsheets?|presentations?|slides"
+    r"|photos?|pictures?|images?|screenshots?|videos?|resumes?|cvs?|invoices?|receipts?"
+    r"|zips?|installers?|[\w-]+\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|md|ipynb|py|json|ya?ml|png|jpe?g|heic"
+    r"|zip|dmg|mp[34]|mov)"
+)
+_FIND_FILE = re.compile(
+    r"\b(?:find|locate|search(?:\s+for)?|look\s+for|where(?:'s|\s+is|\s+are|\s+did\s+i)"
+    r"|do\s+i\s+have)\b[^.?!]*?\b(?:" + _FILE_WORDS + r")\b"
+    r"|\bwhere\s+(?:did|do)\s+i\s+(?:keep|save|put|store|download)",
+    re.IGNORECASE,
+)
+_ELSEWHERE = re.compile(
+    r"\b(?:web|internet|online|google|drive|gmail|e-?mails?|inbox|notion|github|repos?"
+    r"|repository|workspace|arxiv|wikipedia|youtube|database)\b|https?://",
+    re.IGNORECASE,
+)
+LAPTOP_TOOLS = {"laptop__find_files", "laptop__read_file", "laptop__list_folder"}
+# With the workspace filesystem tools also in view, qwen3:8b answered "how many folders we have
+# on desktop" by listing the workspace (filesystem__list_directory) and said it had no access to
+# the desktop. They are hidden for such requests unless the workspace is meant.
+_WORKSPACE = re.compile(r"\bworkspace\b", re.IGNORECASE)
+FILESYSTEM_SERVER = "filesystem"
+
+
+def wants_laptop_files(request: str) -> bool:
+    if _UPLOADED.search(request):
+        return False
+    if _ON_COMPUTER.search(request):
+        return True
+    return bool(_FIND_FILE.search(request)) and not _ELSEWHERE.search(request)
 
 
 def unwanted_servers(request: str) -> set[str]:
-    """Servers whose tools would mislead the model for this request (see _TEXT_FILE)."""
+    """Servers whose tools would mislead the model for this request (see _TEXT_FILE,
+    _UPLOADED and _WORKSPACE)."""
+    out: set[str] = set()
     if _TEXT_FILE.search(request) and not _REPORTS_OUTPUT.search(request):
-        return {REPORTS_SERVER}
-    return set()
+        out.add(REPORTS_SERVER)
+    if _UPLOADED.search(request):
+        out.add(LAPTOP_SERVER)
+    if wants_laptop_files(request) and not _WORKSPACE.search(request):
+        out.add(FILESYSTEM_SERVER)
+    return out
 
 
 def gave_up_on_picture(state: Any) -> bool:
@@ -366,6 +429,12 @@ def build_agent(
         name = config.get("configurable", {}).get("model")
         return models(name) if (models is not None and name) else model
 
+    def result_cap(config: RunnableConfig) -> int:
+        """How much of one tool result the model gets (less for a local model)."""
+        if _is_ollama(chat_model(config)):
+            return min(cfg.tool_result_max_chars, cfg.tool_result_max_chars_local)
+        return cfg.tool_result_max_chars
+
     window = ContextWindow(model, cfg.context_budget_tokens) if cfg.context_budget_tokens else None
 
     def usable_specs(config: RunnableConfig) -> list[ToolSpec]:
@@ -390,6 +459,8 @@ def build_agent(
         request = str(turn[0].content) if turn else ""
         if schedule_tools.wants_schedule(request):
             keep.add(schedule_tools.CREATE)
+        if wants_laptop_files(request):
+            keep |= LAPTOP_TOOLS
         drop = unwanted_servers(request)
         specs = [s for s in specs if s.server not in drop or s.qualified_name in used]
         chosen = await selector.select(
@@ -693,7 +764,7 @@ def build_agent(
                 return ToolMessage(
                     f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
-            text = result_to_text(result, cfg.tool_result_max_chars)
+            text = result_to_text(result, result_cap(config))
             await _audit(
                 p,
                 args,
@@ -783,7 +854,7 @@ def build_agent(
                     f"Tool call failed: {error}", tool_call_id=call_id, name=name, status="error"
                 )
             else:
-                text = result_to_text(result, cfg.tool_result_max_chars)
+                text = result_to_text(result, result_cap(config))
                 if result.is_error:
                     status, error = "error", text[:500]
                 message = ToolMessage(

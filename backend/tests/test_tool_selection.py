@@ -109,6 +109,30 @@ async def test_falls_back_to_keywords_when_embeddings_fail() -> None:
     assert (await sel._semantic_scores(["x"], "y")) is None  # tried again (still broken)
 
 
+async def test_a_hanging_embedding_model_falls_back_to_keywords_quickly() -> None:
+    import asyncio
+    import time
+
+    class Hanging(TopicEmbeddings):
+        async def aembed_query(self, text: str) -> list[float]:
+            await asyncio.sleep(30)  # Ollama stuck loading a model
+            return []
+
+    sel = ToolSelector(Hanging(), top_k=1, threshold=5, embed_timeout_s=0.05)
+    started = time.perf_counter()
+    top = (await sel.rank(CATALOGUE, "browser snapshot of the page"))[0]
+    assert time.perf_counter() - started < 2
+    assert top.qualified_name == "playwright__browser_snapshot"  # by keywords
+    assert sel._embeddings_down_until > 0
+
+
+async def test_tool_descriptions_can_be_embedded_ahead_of_the_first_message() -> None:
+    sel = ToolSelector(TopicEmbeddings(), threshold=5)
+    await sel.prepare(CATALOGUE)
+    assert len(sel._cache) == len(CATALOGUE)
+    await ToolSelector(BrokenEmbeddings(), threshold=5).prepare(CATALOGUE)  # never raises
+
+
 async def test_embeds_in_batches() -> None:
     sizes: list[int] = []
 
@@ -191,6 +215,11 @@ def test_announces_unfinished_work() -> None:
     assert not announces_unfinished_work(AIMessage("Here are the results: 42 orders."))
     assert not announces_unfinished_work(AIMessage("Shall I check the database for you?"))
     assert not announces_unfinished_work(AIMessage("Let me know if you need anything else."))
+    assert not announces_unfinished_work(
+        AIMessage(
+            "1. main.ipynb - /Users/me/main.ipynb\n\nLet me know if you'd like me to read one."
+        )
+    )
 
 
 def test_hide_params_never_hides_required() -> None:

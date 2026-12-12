@@ -130,7 +130,23 @@ class ToolSelector:
     # After an embedding failure, rank by keywords alone for this long, then try again.
     retry_after_s: float = 60.0
     embed_batch: int = 32  # texts per embedding request (one huge request can crash Ollama)
+    # One embedding request normally takes well under a second; when Ollama is stuck (loading
+    # under memory pressure) a request waited ~50 s before failing, holding up the reply.
+    embed_timeout_s: float = 10.0
     _embeddings_down_until: float = 0.0
+
+    async def prepare(
+        self, specs: Sequence[ToolSpec], context: dict[str, str] | None = None
+    ) -> None:
+        """Embed the tool descriptions ahead of the first message (at startup: ~8 s for ~230
+        tools, otherwise paid by the first reply). Never raises."""
+        if self.embeddings is None or not self.active(specs):
+            return
+        try:
+            await self._vectors([tool_text(s, (context or {}).get(s.server, "")) for s in specs])
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"[:200]
+            log.warning("tool_embeddings_prepare_failed", error=error)
 
     def active(self, specs: Sequence[ToolSpec]) -> bool:
         return len(specs) > self.threshold
@@ -234,7 +250,10 @@ class ToolSelector:
             return None
         try:
             vectors = await self._vectors(texts)
-            q = await self.embeddings.aembed_query(f"search_query: {query[:2000]}")
+            q = await asyncio.wait_for(
+                self.embeddings.aembed_query(f"search_query: {query[:2000]}"),
+                self.embed_timeout_s,
+            )
         except Exception as exc:  # embedding model unavailable: degrade, don't fail the run
             log.warning(
                 "tool_embeddings_unavailable", error=str(exc)[:200], retry_in_s=self.retry_after_s
@@ -250,8 +269,9 @@ class ToolSelector:
             missing = [(k, t) for k, t in zip(keys, texts, strict=True) if k not in self._cache]
             for start in range(0, len(missing), self.embed_batch):
                 batch = missing[start : start + self.embed_batch]
-                vectors = await self.embeddings.aembed_documents(
-                    [f"search_document: {t}" for _, t in batch]
+                vectors = await asyncio.wait_for(
+                    self.embeddings.aembed_documents([f"search_document: {t}" for _, t in batch]),
+                    self.embed_timeout_s,
                 )
                 for (k, _), vec in zip(batch, vectors, strict=True):
                     self._cache[k] = vec  # kept even if a later batch fails

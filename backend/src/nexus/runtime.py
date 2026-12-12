@@ -59,6 +59,7 @@ class Runtime:
     memory_writer: MemoryWriter | None = None
     documents: DocumentLibrary | None = None
     models: ModelRegistry | None = None  # models a conversation can choose from
+    selector: ToolSelector | None = None
     _background: set[asyncio.Task[None]] = field(default_factory=set)
     # Memory extraction waiting for a quiet moment: thread -> (task, user, turns to process).
     _pending: dict[str, tuple[asyncio.Task[None], str | None, int]] = field(default_factory=dict)
@@ -110,7 +111,12 @@ class Runtime:
             log.warning("memory_write_failed", error=f"{type(exc).__name__}: {exc}"[:300])
 
     async def warm_up(self) -> None:
-        """Load the local model now so the first message doesn't wait for it. Never raises."""
+        """Load the local model and embed the tool list now, so the first message waits for
+        neither. Never raises."""
+        if self.selector is not None:
+            started = time.perf_counter()
+            await self.selector.prepare(self.hub.list_tools(), self.hub.server_descriptions())
+            log.info("tools_prepared", seconds=round(time.perf_counter() - started, 1))
         if not self.settings.llm_warmup or type(self.model).__name__ != "ChatOllama":
             return
         started = time.perf_counter()
@@ -175,6 +181,12 @@ async def open_runtime(
     memory = MemoryStore(store, min_score=settings.memory_min_score) if store is not None else None
     chat = chat_model or create_chat_model(settings, provider=provider, model=model)
     models = ModelRegistry(settings, chat)
+    selector = ToolSelector(
+        embeddings=_embeddings_or_none(settings),
+        top_k=settings.tool_retrieval_top_k,
+        threshold=settings.tool_retrieval_threshold,
+        pinned=settings.pinned_tools,
+    )
     agent = build_agent(
         chat,
         hub,
@@ -183,6 +195,7 @@ async def open_runtime(
             max_steps=settings.agent_max_steps,
             timezone=settings.agent_timezone,
             tool_result_max_chars=settings.tool_result_max_chars,
+            tool_result_max_chars_local=settings.tool_result_max_chars_local,
             planner=settings.agent_planner,
             reflect=settings.agent_reflect,
             context_budget_tokens=settings.context_budget_tokens,
@@ -190,19 +203,16 @@ async def open_runtime(
         ),
         checkpointer=checkpointer,
         audit=audit,
-        selector=ToolSelector(
-            embeddings=_embeddings_or_none(settings),
-            top_k=settings.tool_retrieval_top_k,
-            threshold=settings.tool_retrieval_threshold,
-            pinned=settings.pinned_tools,
-        ),
+        selector=selector,
         memory=memory,
         documents=documents,
         models=models.get,
     )
     writer = MemoryWriter(chat, memory) if memory is not None else None
     async with hub:
-        rt = Runtime(settings, hub, policy, chat, agent, memory, writer, documents, models)
+        rt = Runtime(
+            settings, hub, policy, chat, agent, memory, writer, documents, models, selector
+        )
         try:
             yield rt
         finally:

@@ -319,6 +319,54 @@ def test_reports_not_offered_for_text_files() -> None:
     assert unwanted_servers("make a Word document summarising the meeting") == set()
 
 
+def test_laptop_files_not_offered_for_uploaded_files() -> None:
+    from nexus.agent.graph import unwanted_servers
+
+    assert unwanted_servers("In my uploaded handbook, what is the meal allowance?") == {"laptop"}
+    assert unwanted_servers("what does the attached PDF say about refunds?") == {"laptop"}
+    assert unwanted_servers("find my car insurance PDF on my laptop") == {"filesystem"}
+
+
+def test_workspace_files_not_offered_for_the_users_folders() -> None:
+    from nexus.agent.graph import unwanted_servers
+
+    assert unwanted_servers("how many folders we have on desktop") == {"filesystem"}
+    assert unwanted_servers("list my Downloads folder") == {"filesystem"}
+    assert unwanted_servers("copy the invoice from my downloads into the workspace") == set()
+    assert unwanted_servers("list the files in the workspace") == set()
+
+
+def test_requests_about_the_users_computer_see_the_laptop_tools() -> None:
+    from nexus.agent.graph import wants_laptop_files
+
+    assert wants_laptop_files("search my downloads for the acme invoice from march")
+    assert wants_laptop_files("is there a resume on my laptop?")
+    assert wants_laptop_files("find the tax PDF in my Documents")
+    assert wants_laptop_files("how many folders we have on desktop")
+    assert wants_laptop_files("what is in the Desktop folder?")
+    assert not wants_laptop_files("install the desktop app")
+
+
+def test_requests_to_find_a_file_see_the_laptop_tools() -> None:
+    from nexus.agent.graph import unwanted_servers, wants_laptop_files
+
+    assert wants_laptop_files("where is the docker-compose file of Jarvis project?")
+    assert wants_laptop_files("do I have any notebook files?")
+    assert wants_laptop_files("find the file named main.ipynb")
+    assert wants_laptop_files("where did I save my resume")
+    assert wants_laptop_files("look for invoices from march")
+    assert wants_laptop_files("where did I keep the Docker installer?")
+    assert wants_laptop_files("where do I keep my tax stuff")
+    assert not wants_laptop_files("Find the research paper 'Attention Is All You Need'")
+    assert not wants_laptop_files("find the budget spreadsheet in my Google Drive")
+    assert not wants_laptop_files("search my email for the invoice pdf")
+    assert not wants_laptop_files("find the README file in the nexus github repo")
+    assert not wants_laptop_files("what time is it in Tokyo?")
+    assert unwanted_servers("find the file named main.ipynb") == {"filesystem"}
+    assert not wants_laptop_files("search the web for laptop reviews")
+    assert not wants_laptop_files("In my uploaded handbook, find the travel policy")
+
+
 async def test_document_writer_not_offered_for_a_markdown_file() -> None:
     from fakes import _spec
     from mcp.types import ToolAnnotations
