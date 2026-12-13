@@ -611,3 +611,30 @@ Desktop, Downloads, Pictures, Movies, Music. Never listed or read: hidden files 
   and the reply to it ("I have listed all the files") replaced the list: `_INTENT` now skips
   "let me know". Live: Jarvis compose, main.ipynb, Docker.dmg, notebooks, resumes all
   answered with paths. Selection 24/24; 302 unit tests.
+
+**Answers from tools, not memory (2026-12-13):** "pm of india" was answered with the time in
+India. No tool shares a word with the question and none is close in meaning (0.40-0.51 for
+"who is the prime minister of india"; clear need is 0.62), so the keyword scores all tied at 0
+and the catalogue order picked the list (clock, notes, calendar); web search ranked 103rd.
+With web search in view, qwen3:8b still answered "pm of india", "capital of australia" from
+its training data, even with a system prompt rule against it.
+- Ranking: when no tool shares a word with the request, keyword ranking is left out of the
+  fusion (all ties: catalogue order is noise).
+- `fallback_tools` (per server in mcp_servers.yaml; web-search: searxng_web_search,
+  web_url_read) are added when no tool clearly matches. Not wikipedia_search: its summary of
+  "Prime Minister of India" describes the office and names no one. Offering them alone
+  (dropping the weak best matches) lost postgres for "how many customers does the demo store
+  have" (selection 24/25), so the best matches stay.
+- Grounding (`NEXUS_AGENT_GROUND_ANSWERS`, node `ground`): a final answer made without any
+  tool while fallback tools were shown is checked: the model classifies the request (one
+  word, asked as a continuation of the same prompt without its answer, so the prompt cache
+  covers it). "fact" -> the answer is removed and the model is told to look it up. Yes/no
+  wordings failed: "is it about the world?" said no for "capital of australia" 1 in 2 (and,
+  asked with its own answer in view, always); "is it only chat/writing/concept?" said no even
+  for "hi". With categories: capital x2, pm -> fact (web search, Narendra Modi with
+  pmindia.gov.in); recursion -> concept, hi -> chat (answered directly).
+- The system prompt is unchanged: a longer rule ("answer from tools, not memory ...") and
+  even adding "facts about the world" to the existing line made sql_revenue fail 3/3 (the
+  model dropped the 2026 filter); restored: 3/3.
+- New eval task plain_fact ("pm of india": a lookup tool and "Modi"). Selection 25/25, full
+  eval 25/25 in 666 s; 306 unit tests.

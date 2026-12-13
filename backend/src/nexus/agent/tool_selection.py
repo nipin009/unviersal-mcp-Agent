@@ -160,6 +160,7 @@ class ToolSelector:
         core: dict[str, set[str]] | None = None,
         shown: Sequence[str] = (),
         sticky_max: int = 0,
+        fallback: set[str] | None = None,
     ) -> list[ToolSpec]:
         """The tools to bind for a request.
 
@@ -169,13 +170,20 @@ class ToolSelector:
         (in the system message), so any change there makes a local model server read the whole
         conversation again (measured: ~17 s for 7.7k tokens on an M5, against ~0.3 s when the
         list is unchanged). When the merged set would exceed `sticky_max`, a fresh selection
-        is made."""
+        is made.
+
+        `fallback` (general lookup tools: web search, encyclopedia) is added whenever no tool
+        clearly matches the request: "who is the prime minister of india" shares no word with
+        any tool and is close in meaning to none (all 0.40-0.51), so the list was the first
+        tools of the catalogue (clock, notes) and qwen3:8b answered with the time in India."""
         if not self.active(specs):
             return list(specs)
         keep = (keep or set()) | set(self.pinned)
         scored = await self.rank_scored(specs, query, context)
         ranked = self.relevant(scored)
         by_name = {s.qualified_name: s for s in specs}
+        need = self.clear_need(scored)
+        lookup = set() if need else {n for n in fallback or set() if n in by_name}
 
         def with_core(names: set[str]) -> set[str]:
             for server in {by_name[n].server for n in names if n in by_name}:
@@ -186,13 +194,15 @@ class ToolSelector:
         if sticky_max and base:
             best = [s.qualified_name for s in ranked[: self.need_covered]]
             wanted: set[str] = set()
-            if self.clear_need(scored) and any(n not in base for n in best):
+            if need and any(n not in base for n in best):
                 wanted = with_core({s.qualified_name for s in ranked[: self.sticky_add]})
-            needed = wanted | keep
+            needed = wanted | keep | lookup
             new = [s.qualified_name for s in specs if s.qualified_name in needed - set(base)]
             if len(base) + len(new) <= sticky_max:
                 return [by_name[n] for n in [*base, *new]]
-        chosen = with_core({s.qualified_name for s in ranked[: self.top_k]} | keep)
+        # The weak best matches stay: "how many customers does the demo store have" matches the
+        # database tools only weakly (no clear need), yet they are the right ones.
+        chosen = with_core({s.qualified_name for s in ranked[: self.top_k]} | keep | lookup)
         return [s for s in specs if s.qualified_name in chosen]
 
     async def rank(
@@ -210,8 +220,8 @@ class ToolSelector:
         semantic = await self._semantic_scores(texts, query)
         fused = [0.0] * len(specs)
         for scores in (keyword, semantic):
-            if scores is None:
-                continue
+            if scores is None or not any(scores):
+                continue  # all tied (no tool shares a word): ranking by catalogue order is noise
             order = sorted(range(len(specs)), key=lambda i: scores[i], reverse=True)
             for rank, i in enumerate(order):
                 fused[i] += 1.0 / (RRF_K + rank)

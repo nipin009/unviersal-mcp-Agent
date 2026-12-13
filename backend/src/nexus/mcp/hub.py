@@ -566,6 +566,12 @@ class MCPHub:
         out.update({n: {qualify(n, x) for x in t.core_tools} for n, t in self._local.items()})
         return out
 
+    def fallback_tools(self) -> set[str]:
+        """Qualified names of the servers' `fallback_tools` (see ServerConfig)."""
+        return {
+            qualify(name, t) for name, s in self._servers.items() for t in s.config.fallback_tools
+        }
+
     def server_descriptions(self) -> dict[str, str]:
         """Operator-written descriptions from config (used for tool retrieval)."""
         out = {name: s.config.description for name, s in self._servers.items()}

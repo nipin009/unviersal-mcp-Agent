@@ -97,6 +97,9 @@ class FakeHub:
     def core_tools(self) -> dict[str, set[str]]:
         return {}
 
+    def fallback_tools(self) -> set[str]:
+        return set(getattr(self, "fallback", set()))
+
     def server_instructions(self) -> dict[str, str]:
         return {"demo": "test server"}
 

@@ -115,6 +115,28 @@ LOOK_NUDGE = (
 
 AUTO_RETRIEVAL = "documents__search_auto"  # audit name of the per-message passage retrieval
 
+# Grounding: a reply given without any tool while lookup tools (fallback_tools) were offered.
+# qwen3:8b answered "pm of india" and "capital of australia" from its training data even with
+# web search in view and a system prompt rule against it; the model itself is asked whether
+# the request needs facts about the world (one word, as a continuation of the same prompt so
+# Ollama's prompt cache covers it), and if so its answer is replaced by a lookup.
+# One category word, not yes/no: asked "does it ask for facts about the world?" qwen3:8b said
+# no for "capital of australia" one time in two; asked "is it only small talk, writing or a
+# concept?" it said no even for "hi".
+GROUND_QUESTION = (
+    "[system] Classify the user's latest message with one word:\n"
+    "fact - asks about a person, place, country, organisation, event, date, number, price or "
+    "anything else in the real world, however well known\n"
+    "chat - greetings, thanks, small talk\n"
+    "writing - write, rewrite, summarise or translate text\n"
+    "concept - explain a general idea, or maths, or code\n"
+    "Reply with only the word."
+)
+GROUND_NUDGE = (
+    "[system] Do not answer this from memory: your training data may be out of date or wrong. "
+    "Look it up now with a search tool, then answer from the results and name the source."
+)
+
 EMPTY_NUDGE = (
     "Your last reply was empty. Answer the user's latest message now, or call the tool you "
     "need with valid arguments."
@@ -147,6 +169,7 @@ class AgentState(TypedDict):
     session_approvals: NotRequired[list[str]]  # tools the user approved for this thread
     discovered_tools: NotRequired[list[str]]  # found via find_tools during the current turn
     nudges: NotRequired[int]  # continuation nudges used in the current turn
+    grounded: NotRequired[bool]  # the tool-less answer was checked this turn (see GROUND_)
     reflections: NotRequired[int]  # self-checks used in the current turn
     plan: NotRequired[str | None]  # plan for the current turn
     memories: NotRequired[list[str]]  # long-term memories recalled for the current turn
@@ -219,6 +242,7 @@ class AgentConfig:
     tool_result_max_chars_local: int = 8_000
     planner: PlannerMode = "off"
     reflect: bool = False
+    ground: bool = True  # answers about the world must come from lookup tools (GROUND_)
     context_budget_tokens: int = 0  # 0 = send the whole conversation
     recall_k: int = 5
     doc_passages_k: int = 4  # passages auto-retrieved per message from attached documents
@@ -471,6 +495,7 @@ def build_agent(
             hub.core_tools(),
             shown=state.get("shown_tools") or [],
             sticky_max=cfg.sticky_tools_max,
+            fallback=hub.fallback_tools(),
         )
         return chosen, True
 
@@ -482,6 +507,7 @@ def build_agent(
             "plan": None,
             "memories": [],
             "reflections": 0,
+            "grounded": False,
             "documents": [],
             "doc_passages": [],
         }
@@ -922,6 +948,47 @@ def build_agent(
             }
         return {"messages": [note(NUDGE)], "nudges": state.get("nudges", 0) + 1}
 
+    def wants_grounding(state: AgentState) -> bool:
+        """A tool-less final answer this turn, while lookup tools were offered."""
+        if not cfg.ground or state.get("grounded"):
+            return False
+        turn = current_turn(state["messages"])
+        if any(isinstance(m, AIMessage) and m.tool_calls for m in turn):
+            return False
+        return bool(set(state.get("shown_tools") or []) & hub.fallback_tools())
+
+    async def ground(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        """Ask the model whether the request is about the world; if so, look it up."""
+        last = state["messages"][-1]
+        names = state.get("shown_tools") or []
+        available = {s.qualified_name: s for s in usable_specs(config)}
+        specs = [available[n] for n in names if n in available]
+        partial = selector is not None and selector.active(list(available.values()))
+        base = chat_model(config)
+        # Asked without the answer: after "...based on general knowledge and does not require a
+        # tool call", qwen3:8b judged "capital of australia" not to be about the world.
+        earlier = state["messages"][:-1]
+        before: dict[str, Any] = {**state, "messages": earlier}
+        prepared = Prepared(earlier, state.get("summary"), {})
+        if window is not None:
+            prepared = await window.prepare(before, base)
+        tool_defs, messages = compose(specs, partial, prepared, state.get("turn_context"))
+        llm = base.bind_tools(tool_defs) if tool_defs else base
+        try:
+            reply = await llm.ainvoke(_line_ended([*messages, note(GROUND_QUESTION)]), config)
+        except Exception as exc:
+            log.warning("ground_check_failed", error=str(exc)[:200])
+            return {"grounded": True}
+        answer = text_of(reply).strip().lower()
+        about_world = bool(getattr(reply, "tool_calls", None)) or answer.startswith("fact")
+        log.info("ground_check", about_world=about_world, answer=answer[:20])
+        if not about_world or not last.id:
+            return {"grounded": True}
+        return {"grounded": True, "messages": [RemoveMessage(id=last.id), note(GROUND_NUDGE)]}
+
+    def after_ground(state: AgentState) -> Literal["agent", "__end__"]:
+        return "agent" if isinstance(state["messages"][-1], HumanMessage) else "__end__"
+
     async def give_up(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
         reply = AIMessage(
@@ -956,7 +1023,7 @@ def build_agent(
     # ------------------------------------------------------------------ edges
     def route(
         state: AgentState,
-    ) -> Literal["tools", "limit", "nudge", "give_up", "reflect", "__end__"]:
+    ) -> Literal["tools", "limit", "nudge", "give_up", "reflect", "ground", "__end__"]:
         last = state["messages"][-1]
         steps = state.get("steps", 0)
         if isinstance(last, AIMessage) and last.tool_calls:
@@ -969,6 +1036,8 @@ def build_agent(
             return "nudge"
         if is_empty_reply(last):
             return "give_up"
+        if wants_grounding(state):
+            return "ground"
         if (
             cfg.reflect
             and state.get("reflections", 0) < MAX_REFLECTIONS
@@ -1033,6 +1102,7 @@ def build_agent(
     graph.add_node("nudge", nudge)
     graph.add_node("give_up", give_up)
     graph.add_node("reflect", check)
+    graph.add_node("ground", ground)
     graph.add_node("compact", compact)
     graph.add_edge(START, "prepare")
     graph.add_edge("prepare", "agent")
@@ -1043,6 +1113,7 @@ def build_agent(
     graph.add_edge("nudge", "agent")
     graph.add_edge("give_up", END)
     graph.add_conditional_edges("reflect", after_reflect)
+    graph.add_conditional_edges("ground", after_ground)
     graph.add_edge("compact", END)
     compiled = graph.compile(checkpointer=checkpointer, name="nexus")
     compiled.nexus_after_turn = after_turn  # type: ignore[attr-defined]

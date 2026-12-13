@@ -81,6 +81,37 @@ async def test_selects_relevant_tools_plus_pinned_and_kept() -> None:
     assert "playwright__browser_click" not in chosen
 
 
+async def test_lookup_tools_offered_when_no_tool_matches() -> None:
+    """A question no tool matches gets the general lookup tools, not the first tools of the
+    catalogue; a request some tool matches does not."""
+    lookup = spec("web", "search", "Look things up on the internet")
+    catalogue = [*CATALOGUE, lookup]
+    # the fake embedding puts word-less requests next to the filler tools: only keywords count
+    sel = ToolSelector(TopicEmbeddings(), top_k=4, threshold=5, need_semantic=2.0)
+    fallback = {"web__search"}
+    chosen = {
+        s.qualified_name for s in await sel.select(catalogue, "pm of india", fallback=fallback)
+    }
+    assert "web__search" in chosen
+    sql = await sel.select(catalogue, "run a sql query", fallback=fallback)
+    assert "web__search" not in {s.qualified_name for s in sql}
+    # mid-conversation: appended to the tools already shown, which keep their order
+    shown = [s.qualified_name for s in sql]
+    later = await sel.select(
+        catalogue, "pm of india", shown=shown, sticky_max=20, fallback=fallback
+    )
+    assert [s.qualified_name for s in later] == [*shown, "web__search"]
+
+
+async def test_no_shared_words_means_no_keyword_ranking() -> None:
+    """When no tool shares a word with the request, the keyword scores all tie at 0 and the
+    order of the catalogue must not decide the ranking: meaning alone does."""
+    sel = ToolSelector(TopicEmbeddings(), threshold=5)
+    reordered = [*CATALOGUE[5:], *CATALOGUE[:5]]
+    ranked = await sel.rank(reordered, "SQL")  # "SQL" in no description word set but meaning
+    assert ranked[0].server == "postgres"
+
+
 async def test_core_tools_follow_their_server() -> None:
     sel = ToolSelector(None, top_k=1, threshold=5)
     core = {"playwright": {"playwright__browser_navigate", "playwright__browser_snapshot"}}

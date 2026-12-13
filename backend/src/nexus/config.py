@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     # usable (integration installed, API key set). The default model is always offered.
     llm_alternatives: list[str] = [
         "ollama:qwen3:8b",
-        "ollama:qwen3.5:4b",  # ~2x faster locally, 22/24 evals
         "google_genai:gemini-3.1-flash-lite",
     ]
     # Keep models loaded between messages (Ollama's default unloads them after 5 idle minutes,
@@ -80,6 +79,9 @@ class Settings(BaseSettings):
     # latency; re-evaluate with stronger models.
     agent_planner: Literal["auto", "always", "off"] = "off"
     agent_reflect: bool = False
+    # Answers about the world given without a tool, while lookup tools were offered, are
+    # checked and replaced by a lookup (see GROUND_ in agent/graph.py).
+    agent_ground_answers: bool = True
     context_budget_tokens: int = 6000  # conversation tokens sent per call (tools/system extra)
     memory_enabled: bool = True
     # Extract memories once a conversation has been quiet this long: on a local model the

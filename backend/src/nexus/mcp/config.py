@@ -67,6 +67,10 @@ class ServerConfig(BaseModel):
     # Tools that accompany any other tool of this server when tool retrieval narrows the set
     # (e.g. Playwright: navigate is useless without snapshot).
     core_tools: list[str] = Field(default_factory=list)
+    # General-purpose lookup tools (web search, encyclopedia) offered when a request matches no
+    # tool clearly, so that questions about the world are answered from a source rather than
+    # from the model's training data (which is dated, and which a small model misreads).
+    fallback_tools: list[str] = Field(default_factory=list)
     # tool -> optional parameters to hide from the model (simplifies schemas for small models;
     # required parameters are never hidden).
     hide_params: dict[str, list[str]] = Field(default_factory=dict)

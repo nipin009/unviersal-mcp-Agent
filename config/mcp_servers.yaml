@@ -128,6 +128,10 @@ servers:
     env:
       SEARXNG_URL: ${SEARXNG_URL:-http://localhost:8888}
     cache: {"*": 600}
+    # Offered when a request matches no tool clearly, so answers about the world come from a
+    # source. Not wikipedia_search: its summary of "Prime Minister of India" describes the
+    # office and names no one; search results name the current holder.
+    fallback_tools: [searxng_web_search, web_url_read]
 
   playwright:
     description: >-

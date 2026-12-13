@@ -144,6 +144,7 @@ class Runtime:
             "discovered_tools": [],
             "nudges": 0,
             "reflections": 0,
+            "grounded": False,
             "plan": None,
             "memories": [],
         }
@@ -198,6 +199,7 @@ async def open_runtime(
             tool_result_max_chars_local=settings.tool_result_max_chars_local,
             planner=settings.agent_planner,
             reflect=settings.agent_reflect,
+            ground=settings.agent_ground_answers,
             context_budget_tokens=settings.context_budget_tokens,
             recall_k=settings.memory_recall_k,
         ),

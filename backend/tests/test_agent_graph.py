@@ -397,3 +397,31 @@ async def test_document_writer_not_offered_for_a_markdown_file() -> None:
         turn("write document report as a PDF"), {"configurable": {"thread_id": str(uuid.uuid4())}}
     )
     assert "reports__write_document" in model.bound[-1]
+
+
+async def test_answer_about_the_world_from_memory_is_replaced_by_a_lookup() -> None:
+    agent, hub, cfg = make(
+        [
+            AIMessage("The capital of Australia is Canberra."),  # from memory
+            AIMessage("fact"),  # the check: a question about the world
+            AIMessage("", tool_calls=[call("demo__lookup", {"q": "capital of australia"}, "c1")]),
+            AIMessage("Canberra (source: lookup)."),
+        ]
+    )
+    hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
+    out = await agent.ainvoke(turn("capital of australia"), cfg)
+    answers = [m.content for m in out["messages"] if isinstance(m, AIMessage) and m.content]
+    assert answers == ["Canberra (source: lookup)."]  # the answer from memory is gone
+    assert [m.name for m in tool_msgs(out)] == ["demo__lookup"]
+
+
+async def test_conversation_is_not_sent_to_a_lookup() -> None:
+    agent, hub, cfg = make([AIMessage("You're welcome!"), AIMessage("chat")])
+    hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
+    out = await agent.ainvoke(turn("thanks!"), cfg)
+    assert out["messages"][-1].content == "You're welcome!"
+    assert tool_msgs(out) == []
+    # without lookup tools in view there is nothing to check
+    agent, _, cfg = make([AIMessage("You're welcome!")])
+    out = await agent.ainvoke(turn("thanks!"), cfg)
+    assert out["messages"][-1].content == "You're welcome!"

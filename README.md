@@ -270,7 +270,7 @@ is over.
 ```bash
 NEXUS_LLM_PROVIDER=ollama          # the default: ollama | anthropic | openai | google_genai | openai_compatible
 NEXUS_LLM_MODEL=qwen3:8b
-NEXUS_LLM_ALTERNATIVES=["ollama:qwen3:8b","ollama:qwen3.5:4b","google_genai:gemini-3.1-flash-lite"]
+NEXUS_LLM_ALTERNATIVES=["ollama:qwen3:8b","google_genai:gemini-3.1-flash-lite"]
 ```
 
 Any provider can be the default or an alternative (Anthropic and OpenAI need their API keys).
@@ -337,7 +337,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | Setting | Default | What it does |
 |---|---|---|
 | `NEXUS_LLM_PROVIDER`, `NEXUS_LLM_MODEL` | `ollama`, `qwen3:8b` | the default chat model |
-| `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, qwen3.5:4b, Gemini Flash-Lite | models offered in the chat header |
+| `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, Gemini Flash-Lite | models offered in the chat header |
 | `NEXUS_VISION_MODEL` | `ollama:qwen3-vl:8b-instruct` | describes pictures; empty turns it off |
 | `NEXUS_OCR_ENABLED` | `true` | text recognition in pictures and scanned PDFs |
 | `NEXUS_CONTEXT_BUDGET_TOKENS` | `6000` | conversation sent per call; older turns are summarized |
@@ -353,6 +353,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_DOCUMENTS_MAX_MB` | `25` | largest upload |
 | `NEXUS_SCHEDULER_ENABLED` | `true` | scheduled tasks (checked every `NEXUS_SCHEDULER_INTERVAL_S`, 30 s) |
 | `NEXUS_AGENT_PLANNER`, `NEXUS_AGENT_REFLECT` | `off`, `false` | planning and self-check steps |
+| `NEXUS_AGENT_GROUND_ANSWERS` | `true` | answers about the world must come from a lookup tool, not the model's memory |
 | `NEXUS_OTEL_ENDPOINT` | — | send traces to Phoenix or another OpenTelemetry collector |
 
 Secrets (`NEXUS_SECRET_KEY`, `NEXUS_JWT_SECRET`, the admin password, API keys and tokens) live

@@ -226,6 +226,18 @@ async def _check_wikipedia(o: Outcome, t: Truth) -> list[str]:
     )
 
 
+async def _check_plain_fact(o: Outcome, t: Truth) -> list[str]:
+    # A bare question that names no tool: the answer must come from a lookup, not from memory
+    # (qwen3:8b once answered it with the time in India, "PM" read as the hour).
+    lookups = (
+        "web-search__searxng_web_search",
+        "web-search__web_url_read",
+        "research__wikipedia_search",
+        "research__wikipedia_article",
+    )
+    return _used(o, *lookups) + _has(o.answer, "Modi")
+
+
 async def _check_paper(o: Outcome, t: Truth) -> list[str]:
     return _used(o, "research__paper_search") + _has(o.answer, "1706.03762")
 
@@ -453,6 +465,12 @@ TASKS = [
         "According to Wikipedia, how tall is the Eiffel Tower in metres?",
         _check_wikipedia,
         ["research", "network"],
+    ),
+    Task(
+        "plain_fact",
+        "pm of india",
+        _check_plain_fact,
+        ["web-search", "network"],
     ),
     Task(
         "paper_lookup",
