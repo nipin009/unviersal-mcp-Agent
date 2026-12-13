@@ -100,6 +100,9 @@ class FakeHub:
     def fallback_tools(self) -> set[str]:
         return set(getattr(self, "fallback", set()))
 
+    def lookup_tool(self) -> str | None:
+        return min(self.fallback_tools(), default=None)
+
     def server_instructions(self) -> dict[str, str]:
         return {"demo": "test server"}
 

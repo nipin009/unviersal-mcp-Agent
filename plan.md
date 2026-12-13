@@ -668,3 +668,20 @@ u.s." answered half. Nothing worked out what a message means before tools were c
   neutral: the tool that holds the information if there is one, else a web search
   (customers_country, pdf_lookup, plain_fact 6/6). Eval traces now start with the
   understanding ("UNDERSTOOD {...}"). Selection 25/25, full eval 25/25 in 678 s; 313 unit tests.
+
+**Phase 2: answers from the lookup, shaped (2026-12-13):** with the fact note alone, qwen3:8b
+still answered most facts from memory first (a second answer after the grounding check:
++5-10 s), searched the user's words ("who is the king of the usa" -> "currently Joe Biden"),
+and no answer cited a website or offered a next step.
+- For a fact no specific tool clearly matches (selector.clear_matches of the meaning, minus
+  fallback and pinned tools), the `understand` node itself calls the first fallback tool
+  (`hub.lookup_tool()`, web search) with the meaning as the query, through the normal tools
+  node (policy, audit, UI). Checked live: "customers in the demo store" -> postgres (no
+  search), "according to Wikipedia" -> research, PM/president/capital/World Cup -> search.
+- ANSWER_NOTE (answer from the results, correct a false premise, every part, name the website
+  or URL, offer a next step) is added after the results, where the model reads it.
+- Live: no grounding retries; every answer cited URLs (whitehouse.gov, pmindia.gov.in,
+  Wikipedia, Britannica); "pm of us" -> "The United States does not have a Prime Minister ...
+  Donald J. Trump"; "king of the usa" -> Trump with source (the rewrite to "president" lost
+  the "no king" correction). The next-step offer is mostly left out. Selection 25/25, full
+  eval 25/25 in 687 s; 314 unit tests.

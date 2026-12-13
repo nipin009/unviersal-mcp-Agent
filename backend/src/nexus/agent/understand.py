@@ -102,6 +102,25 @@ def parse_intent(text: str) -> Intent | None:
     return Intent(kind, meaning[:500], ambiguity, assumption[:200], question[:300])
 
 
+# Repeated right after the lookup's results, where a small model reads it: placed only before
+# them (in the note after the user's message), no answer cited a website or offered a next step.
+ANSWER_NOTE = (
+    "[system] Answer from these results now. If they show the question rests on something "
+    "untrue, say so first. Answer every part of the question briefly, name the website or URL "
+    "the facts came from (not the tool), and end with one short offer of a useful next step."
+)
+
+
+def query_argument(schema: dict[str, Any]) -> str | None:
+    """The argument of a search tool that takes the query: its first required string
+    parameter, else its first string parameter."""
+    props = schema.get("properties") or {}
+    strings = [k for k, v in props.items() if isinstance(v, dict) and v.get("type") == "string"]
+    required = [str(k) for k in schema.get("required") or [] if k in strings]
+    found = required or [str(k) for k in strings]
+    return found[0] if found else None
+
+
 def intent_note(intent: Intent | None) -> str | None:
     """Guidance for the answer, added to the note after the user's message."""
     if intent is None:
@@ -116,6 +135,12 @@ def intent_note(intent: Intent | None) -> str | None:
         parts.append(
             "# Facts\nThis asks about facts. Get them with a tool before answering: the tool "
             "that holds this information (a database, document or service you were given) if "
-            "there is one, otherwise a web search. Answer from the results, not from memory."
+            "there is one, otherwise a web search. Answer from the results, not from memory.\n"
+            "Your answer:\n"
+            "- If the results show the question rests on something untrue (an office, person "
+            "or event that doesn't exist), say so first, then give what is true.\n"
+            "- Answer every part of the question, briefly.\n"
+            "- Name the website or URL the facts came from (not the tool).\n"
+            "- End with one short offer of a useful next step."
         )
     return "\n\n".join(parts) or None

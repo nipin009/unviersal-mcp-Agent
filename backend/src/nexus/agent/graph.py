@@ -65,8 +65,8 @@ from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflec
 from nexus.agent.prompts import build_system_prompt, build_turn_context
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
+from nexus.agent.understand import ANSWER_NOTE, Intent, intent_note, parse_intent, query_argument
 from nexus.agent.understand import QUESTION as UNDERSTAND_QUESTION
-from nexus.agent.understand import Intent, intent_note, parse_intent
 from nexus.documents.library import DocumentLibrary
 from nexus.mcp.hub import (
     MCPHub,
@@ -136,7 +136,8 @@ GROUND_QUESTION = (
 )
 GROUND_NUDGE = (
     "[system] Do not answer this from memory: your training data may be out of date or wrong. "
-    "Look it up now with a search tool, then answer from the results and name the source."
+    "Look it up now with a search tool, then answer from the results and name the website or "
+    "URL they came from (not the tool)."
 )
 
 EMPTY_NUDGE = (
@@ -642,10 +643,41 @@ def build_agent(
                 doc_passages=state.get("doc_passages"),
                 guidance=guidance,
             )
+        if intent.kind == "fact" and cfg.ground and (call := await lookup_call(intent, config)):
+            out["messages"] = [AIMessage("", tool_calls=[call])]
         return out
 
-    def after_understand(state: AgentState) -> Literal["agent", "__end__"]:
-        return "__end__" if isinstance(state["messages"][-1], AIMessage) else "agent"
+    async def lookup_call(intent: Intent, config: RunnableConfig) -> dict[str, Any] | None:
+        """A search for a fact no specific tool covers, run before the model answers: asked
+        to look facts up, qwen3:8b answered most from memory first (a second answer after
+        the grounding check, 5-10 s), and searched the user's words ("who is the king of the
+        usa" -> "currently Joe Biden") rather than the meaning."""
+        name = hub.lookup_tool()
+        available = {s.qualified_name: s for s in usable_specs(config)}
+        if name is None or name not in available:
+            return None
+        if selector is not None:
+            ranked = await selector.rank_scored(
+                list(available.values()), intent.meaning, hub.server_descriptions()
+            )
+            specific = selector.clear_matches(ranked) - hub.fallback_tools() - set(selector.pinned)
+            if specific:  # e.g. the demo store's database: the model picks among them
+                return None
+        arg = query_argument(available[name].input_schema)
+        if arg is None:
+            return None
+        return {
+            "name": name,
+            "args": {arg: intent.meaning},
+            "id": f"lookup_{uuid.uuid4().hex[:12]}",
+            "type": "tool_call",
+        }
+
+    def after_understand(state: AgentState) -> Literal["agent", "tools", "__end__"]:
+        last = state["messages"][-1]
+        if isinstance(last, AIMessage):
+            return "tools" if last.tool_calls else "__end__"
+        return "agent"
 
     def compose(
         specs: list[ToolSpec],
@@ -664,11 +696,7 @@ def build_agent(
         servers = {s.server for s in specs}
         system = SystemMessage(
             build_system_prompt(
-                {
-                    k: v
-                    for k, v in hub.server_instructions().items()
-                    if all_servers or k in servers
-                },
+                {k: v for k, v in hub.server_instructions().items() if all_servers or k in servers},
                 timezone=cfg.timezone,
                 partial_tools=partial,
             )
@@ -690,6 +718,13 @@ def build_agent(
         )
         tool_defs, messages = compose(specs, partial, prepared, state.get("turn_context"))
         llm = base.bind_tools(tool_defs) if tool_defs else base
+        intent = Intent.from_state(state.get("intent"))
+        if (
+            intent is not None
+            and intent.kind == "fact"
+            and isinstance(state["messages"][-1], ToolMessage)
+        ):
+            messages.append(note(ANSWER_NOTE))
         if steps >= cfg.max_steps - 1:
             messages.append(
                 note(

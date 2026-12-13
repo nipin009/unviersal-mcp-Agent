@@ -71,11 +71,13 @@ async def test_a_needed_question_is_asked_and_nothing_is_done() -> None:
     assert len(model.seen) == 1  # only the understanding call
 
 
-async def test_a_fact_answered_with_only_the_pinned_clock_is_looked_up() -> None:
-    """ "pm of us" was answered with the time: the always-offered clock is not a lookup."""
+async def test_a_fact_no_tool_covers_is_searched_first_for_its_meaning() -> None:
+    """ "pm of us": the search runs before the model answers, on the meaning (not the words),
+    and the answer is asked for right after the results."""
     from fakes import _spec
     from mcp.types import ToolAnnotations
     from nexus.agent.tool_selection import ToolSelector
+    from nexus.agent.understand import ANSWER_NOTE
 
     hub = FakeHub()
     hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
@@ -84,10 +86,7 @@ async def test_a_fact_answered_with_only_the_pinned_clock_is_looked_up() -> None
     model = ScriptedModel(
         script=[
             intent(meaning="Who is the President of the United States?"),
-            AIMessage("", tool_calls=[call("demo__clock", {"q": "now"}, "c0")]),
-            AIMessage("It is 2 pm."),
-            AIMessage("", tool_calls=[call("demo__lookup", {"q": "us president"}, "c1")]),
-            AIMessage("The President is X (source: example.org)."),
+            AIMessage("The US has no Prime Minister; the President is X (example.org)."),
         ],
         seen=[],
     )
@@ -100,12 +99,33 @@ async def test_a_fact_answered_with_only_the_pinned_clock_is_looked_up() -> None
         selector=ToolSelector(embeddings=None, threshold=100, pinned=["demo__clock"]),
     )
     out = await agent.ainvoke(turn("pm of us"), {"configurable": {"thread_id": "t"}})
-    answers = [m.content for m in out["messages"] if isinstance(m, AIMessage) and m.content]
-    assert answers == ["The President is X (source: example.org)."]
-    assert [m.name for m in out["messages"] if isinstance(m, ToolMessage)] == [
-        "demo__clock",
-        "demo__lookup",
-    ]
+    assert hub.calls == [("demo__lookup", {"q": "Who is the President of the United States?"})]
+    assert out["messages"][-1].content.startswith("The US has no Prime Minister")
+    assert model.seen[-1][-1].content == ANSWER_NOTE  # last thing the model read
+
+
+async def test_a_fact_a_specific_tool_covers_is_left_to_the_model() -> None:
+    from nexus.agent.tool_selection import ToolSelector
+
+    hub = FakeHub()
+    hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
+    model = ScriptedModel(
+        script=[
+            intent(meaning="save the demo note"),  # demo__save matches by name
+            AIMessage("Done."),
+        ],
+        seen=[],
+    )
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(understand=True, ground=False),
+        checkpointer=InMemorySaver(),
+        selector=ToolSelector(embeddings=None, threshold=100),
+    )
+    await agent.ainvoke(turn("save it"), {"configurable": {"thread_id": "t"}})
+    assert hub.calls == []
 
 
 async def test_the_meaning_is_what_tools_are_chosen_for() -> None:

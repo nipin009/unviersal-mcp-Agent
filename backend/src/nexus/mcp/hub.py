@@ -572,6 +572,14 @@ class MCPHub:
             qualify(name, t) for name, s in self._servers.items() for t in s.config.fallback_tools
         }
 
+    def lookup_tool(self) -> str | None:
+        """The first of the servers' `fallback_tools`, in config order: the search the agent
+        runs itself for a fact no specific tool covers."""
+        for name, s in self._servers.items():
+            if s.config.fallback_tools:
+                return qualify(name, s.config.fallback_tools[0])
+        return None
+
     def server_descriptions(self) -> dict[str, str]:
         """Operator-written descriptions from config (used for tool retrieval)."""
         out = {name: s.config.description for name, s in self._servers.items()}
