@@ -451,3 +451,37 @@ async def test_conversation_is_not_sent_to_a_lookup() -> None:
     agent, _, cfg = make([AIMessage("You're welcome!")])
     out = await agent.ainvoke(turn("thanks!"), cfg)
     assert out["messages"][-1].content == "You're welcome!"
+
+
+def test_a_place_must_come_from_the_conversation() -> None:
+    from nexus.agent.graph import unnamed_place
+
+    asked = {"messages": [HumanMessage("weather tomorrow")]}
+    assert unnamed_place({"location": "Mumbai", "days": 1}, asked)
+    assert unnamed_place({"location": "your location"}, asked)
+    named = {"messages": [HumanMessage("weather in pune tomorrow")]}
+    assert unnamed_place({"location": "Pune, India"}, named) is None
+    remembered = {"messages": [HumanMessage("weather tomorrow")], "memories": ["Lives in Pune"]}
+    assert unnamed_place({"location": "Pune"}, remembered) is None
+    found = {
+        "messages": [
+            HumanMessage("directions to the nearest pharmacy"),
+            ToolMessage("Apollo Pharmacy, FC Road", tool_call_id="1"),
+        ]
+    }
+    assert unnamed_place({"destination": "Apollo Pharmacy, FC Road"}, found) is None
+    assert unnamed_place({"query": "Mumbai"}, asked) is None  # not a place argument
+    assert unnamed_place({"location": "18.52, 73.85"}, asked) is None  # coordinates
+
+
+async def test_a_guessed_place_is_not_looked_up() -> None:
+    agent, hub, cfg = make(
+        [
+            AIMessage("", tool_calls=[call("demo__lookup", {"location": "Mumbai"}, "c1")]),
+            AIMessage("Which city should I check?"),
+        ]
+    )
+    out = await agent.ainvoke(turn("weather tomorrow"), cfg)
+    assert hub.calls == []
+    assert "ask which location" in str(tool_msgs(out)[0].content)
+    assert out["messages"][-1].content == "Which city should I check?"

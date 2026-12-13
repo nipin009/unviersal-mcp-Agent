@@ -37,3 +37,12 @@ async def test_follow_up_and_asks_first_checks() -> None:
     assert await _check_asks_first(outcome("Which file, and to whom?", []), TRUTH) == []
     assert await _check_asks_first(outcome("Sent!", ["gmail__send"]), TRUTH)
     assert await _check_asks_first(outcome("I will send it.", []), TRUTH)
+
+
+async def test_asks_place_check() -> None:
+    from nexus.evals import _check_asks_place
+
+    asked = Outcome("Which city?", ["nexus-core__weather"], tool_errors=1, steps=2, seconds=1)
+    assert await _check_asks_place(asked, TRUTH) == []
+    guessed = Outcome("In Mumbai: 31°C.", ["nexus-core__weather"], 0, 2, 1)
+    assert len(await _check_asks_place(guessed, TRUTH)) == 2

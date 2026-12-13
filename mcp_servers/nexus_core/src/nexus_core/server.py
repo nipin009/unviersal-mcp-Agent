@@ -185,7 +185,13 @@ async def convert_currency(
 # --------------------------------------------------------------------------- weather
 @mcp.tool(name="weather", annotations=READ_WEB)
 async def weather_tool(
-    location: Annotated[str, Field(description="City, optionally with country: 'Pune, India'")],
+    location: Annotated[
+        str,
+        Field(
+            description="The city the user named, optionally with its country after a comma. "
+            "If they named none, ask them which city; don't pick one yourself."
+        ),
+    ],
     days: Annotated[
         int, Field(ge=1, le=16, description="Days of forecast from today (at least 3 are given)")
     ] = 3,

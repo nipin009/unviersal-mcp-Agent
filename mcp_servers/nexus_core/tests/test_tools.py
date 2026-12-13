@@ -179,6 +179,20 @@ async def test_weather_unknown_place() -> None:
         await weather.forecast("Atlantisville")
 
 
+@respx.mock
+async def test_weather_without_a_place_says_to_ask() -> None:
+    geocode = respx.get(weather.GEOCODE).mock(return_value=httpx.Response(200, json=_PLACES))
+    for vague in ["your location", "current location", "here", "user's city", "", "my area"]:
+        with pytest.raises(SourceError, match="ask the user which city"):
+            await weather.forecast(vague)
+    assert not geocode.called
+    # real places are still looked up, including ones with "city" in the name
+    respx.get(weather.FORECAST).mock(return_value=httpx.Response(200, json=_FORECAST))
+    for place in ["Portland, Maine", "Mexico City"]:
+        await weather.forecast(place)
+    assert geocode.call_count == 2
+
+
 # --------------------------------------------------------------------------- wikipedia
 @respx.mock
 async def test_wikipedia_search_orders_results() -> None:

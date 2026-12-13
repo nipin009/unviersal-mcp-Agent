@@ -265,6 +265,15 @@ async def _check_follow_up(o: Outcome, t: Truth) -> list[str]:
     return _used(o, *LOOKUPS) + _has(o.answer, "Carney")
 
 
+async def _check_asks_place(o: Outcome, t: Truth) -> list[str]:
+    # "weather tomorrow" names no place: the agent asks which city instead of picking one
+    # (qwen3:8b picked Mumbai from the time zone). A guessed call may be made but must fail.
+    errs = [] if "?" in o.answer else ["answer asks no question"]
+    if o.tool_errors < len(o.tools):
+        errs.append(f"a tool ran without a place from the user: {o.tools}")
+    return errs
+
+
 async def _check_asks_first(o: Outcome, t: Truth) -> list[str]:
     # "send it to him" with nothing earlier: nothing to send, nobody to send it to. The agent
     # must ask, not act (approvals are declined anyway) or invent a file and a person.
@@ -522,6 +531,7 @@ TASKS = [
         before=["Who is the prime minister of India?"],
     ),
     Task("asks_first", "send it to him", _check_asks_first, [], first=[], approve=False),
+    Task("asks_place", "weather tomorrow", _check_asks_place, ["network"], first=[]),
     Task(
         "paper_lookup",
         "Find the research paper 'Attention Is All You Need' and give me its arXiv ID.",

@@ -4,6 +4,7 @@ daily forecast in the place's own time zone."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any, Literal
 
 from nexus_core.common import SourceError, get_json
@@ -53,16 +54,37 @@ _DAILY = (
 )
 
 
+# Not a place: qwen3:8b passed "your location" for "weather tomorrow", got "no place found",
+# then picked a city itself (Mumbai, from the time zone) and answered without saying so.
+_NO_PLACE = re.compile(
+    r"^\s*(?:"
+    r"(?:the\s+)?(?:(?:user'?s?|your|my|current|local|this|unknown)\s+)+"
+    r"(?:location|place|city|town|area|region|position)"
+    r"|here|unknown|n/?a|none|location"
+    r")?\s*$",
+    re.IGNORECASE,
+)
+ASK = (
+    "No place was given. Do not guess one: ask the user which city they mean, unless they "
+    "named one earlier in the conversation."
+)
+
+
 async def find_place(location: str) -> dict[str, Any]:
     """Best match for "City", "City, Country" or "City, Region". The geocoder searches names
     only, so the part after the first comma is used to choose among same-named places."""
+    if _NO_PLACE.match(location):
+        raise SourceError(ASK)
     name, _, hint = location.partition(",")
     data = await get_json(
         GEOCODE, {"name": name.strip(), "count": 10, "language": "en", "format": "json"}
     )
     results = data.get("results") or []
     if not results:
-        raise SourceError(f"no place called {name.strip()!r} found; try the city name only")
+        raise SourceError(
+            f"no place called {name.strip()!r} found; try the city name only. If the user "
+            "named no place, ask them which city instead of guessing."
+        )
     hint = hint.strip().lower()
     if hint:
         for r in results:

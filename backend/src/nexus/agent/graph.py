@@ -300,6 +300,36 @@ def _line_ended(messages: list[AnyMessage]) -> list[AnyMessage]:
     return out
 
 
+# Arguments that name a place. qwen3:8b fills them in when the user named none: "weather
+# tomorrow" -> weather(location="Mumbai") from the time zone, even with the tool description
+# saying to ask. A place must come from the conversation (the user's words, tool results,
+# memories or files), else the call isn't run and the model is told to ask.
+PLACE_ARGS = {"location", "city", "place", "origin", "destination", "address", "near"}
+_WORD = re.compile(r"[^\W\d_]{3,}")
+
+
+def unnamed_place(args: dict[str, Any], state: Any) -> str | None:
+    """The first place argument that appears nowhere in what the user or the tools said."""
+    places = [(k, v) for k, v in args.items() if k.lower() in PLACE_ARGS and isinstance(v, str)]
+    if not places:
+        return None
+    said = [
+        str(m.content)
+        for m in state["messages"]
+        if isinstance(m, HumanMessage | ToolMessage) and not str(m.content).startswith("[system]")
+    ]
+    text = " ".join([*said, *(state.get("memories") or []), *(state.get("documents") or [])])
+    known = {w.lower() for w in _WORD.findall(text)}
+    for key, value in places:
+        words = {w.lower() for w in _WORD.findall(value.partition(",")[0])}
+        if words and not words & known:  # coordinates and the like have no words
+            return (
+                f"Not run: the user has not named {value!r} as the {key}. Don't choose a place "
+                f"for them: ask which {key} they mean, in one short question."
+            )
+    return None
+
+
 def attached_file_tools(state: Any) -> set[str]:
     """With files attached, their tools stay in view whatever the message's words: "how many
     people are there?" matches no file tool, yet is about the attached photo."""
@@ -782,6 +812,8 @@ def build_agent(
                 planned.append(
                     _Planned(call, spec, decision, f"Blocked by policy: {decision.reason}.")
                 )
+            elif guess := unnamed_place(call["args"], state):
+                planned.append(_Planned(call, spec, decision, guess))
             elif seen.get(_call_key(call["name"], call["args"]), 0) >= MAX_IDENTICAL_CALLS:
                 planned.append(
                     _Planned(

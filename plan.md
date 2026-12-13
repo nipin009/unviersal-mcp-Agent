@@ -732,3 +732,20 @@ a question). Each 3/3. With understanding off: false_premise fails ("PM of US re
 President"), follow_up fails ("Justin Trudeau", from Wikipedia memory of an old page),
 asks_first passes (the model asks on its own here).
 Full eval 28/28 (1564 s: the web searches were slow on this run), selection 28/28, 322 unit tests.
+
+**Places the user never named (2026-12-13).** "weather tomorrow" got a city the user never
+gave: first weather(location="your location") then "Mumbai" (from the time zone); with the
+example in the tool description, "Pune, India" every time; with the description saying
+"ask, don't pick one", Mumbai 3/3. Wording doesn't stop it, so the tools node does: a
+place argument (location, city, place, origin, destination, address, near) whose words appear
+nowhere in the user's messages, tool results, memories or files is not run; the model is told
+to ask (3/3 "What city would you like the weather for?"; "I live in Pune." then "weather
+tomorrow" -> Pune without asking; "weather tomorrow" -> "Pune" -> forecast). The weather tool
+also answers a placeholder ("your location", "here") with "ask the user", and its example city
+is gone. New eval task asks_place (3/3); weather, directions, schedule, reminder,
+time_difference 2/2 each.
+Not addressed: "find a pharmacy near me" searches "pharmacy near me" and claims the results
+are near the user (place_search's query is not a place argument).
+Full eval 28/29 (1431 s), selection 29/29, 326 unit tests. The failure was false_premise once
+("The current Prime Minister of the United States is Donald J. Trump", from live search
+results); rerun 3/3. Watch it: the false-premise behaviour depends on what the search returns.
