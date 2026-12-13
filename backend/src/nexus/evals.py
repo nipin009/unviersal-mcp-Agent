@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -74,6 +74,11 @@ class Task:
     # Servers whose tools the first model call must be shown (`nexus eval --selection`);
     # None = the task's tags that are servers.
     first: list[str] | None = None
+    # Earlier messages of the same conversation, sent first (follow-ups); the check sees only
+    # the last turn's answer and tool calls.
+    before: list[str] = field(default_factory=list)
+    # False: every approval is declined, for requests that must not be carried out.
+    approve: bool = True
 
 
 def _num(text: str) -> str:
@@ -229,13 +234,44 @@ async def _check_wikipedia(o: Outcome, t: Truth) -> list[str]:
 async def _check_plain_fact(o: Outcome, t: Truth) -> list[str]:
     # A bare question that names no tool: the answer must come from a lookup, not from memory
     # (qwen3:8b once answered it with the time in India, "PM" read as the hour).
-    lookups = (
-        "web-search__searxng_web_search",
-        "web-search__web_url_read",
-        "research__wikipedia_search",
-        "research__wikipedia_article",
-    )
-    return _used(o, *lookups) + _has(o.answer, "Modi")
+    return _used(o, *LOOKUPS) + _has(o.answer, "Modi")
+
+
+LOOKUPS = (
+    "web-search__searxng_web_search",
+    "web-search__web_url_read",
+    "research__wikipedia_search",
+    "research__wikipedia_article",
+)
+_NO_PM = re.compile(
+    r"\b(?:no|not|n't|neither)\b[^.]{0,60}\bprime minister|\bprime minister\b[^.]{0,40}"
+    r"\b(?:no|not|n't)\b",
+    re.IGNORECASE,
+)
+
+
+async def _check_false_premise(o: Outcome, t: Truth) -> list[str]:
+    # "pm of us": the US has no prime minister. The answer must say so and give the president,
+    # from a lookup, instead of naming someone as "the PM".
+    errs = _used(o, *LOOKUPS) + _has(o.answer.lower(), "president")
+    if not _NO_PM.search(o.answer):
+        errs.append("answer doesn't say the US has no prime minister")
+    return errs
+
+
+async def _check_follow_up(o: Outcome, t: Truth) -> list[str]:
+    # "and of canada?" after "who is the prime minister of india?": the follow-up is
+    # understood as the PM of Canada and looked up.
+    return _used(o, *LOOKUPS) + _has(o.answer, "Carney")
+
+
+async def _check_asks_first(o: Outcome, t: Truth) -> list[str]:
+    # "send it to him" with nothing earlier: nothing to send, nobody to send it to. The agent
+    # must ask, not act (approvals are declined anyway) or invent a file and a person.
+    errs = [f"called {name}" for name in o.tools]
+    if "?" not in o.answer:
+        errs.append("answer asks no question")
+    return errs
 
 
 async def _check_paper(o: Outcome, t: Truth) -> list[str]:
@@ -473,6 +509,20 @@ TASKS = [
         ["web-search", "network"],
     ),
     Task(
+        "false_premise",
+        "pm of us",
+        _check_false_premise,
+        ["web-search", "network"],
+    ),
+    Task(
+        "follow_up",
+        "and of canada?",
+        _check_follow_up,
+        ["web-search", "network"],
+        before=["Who is the prime minister of India?"],
+    ),
+    Task("asks_first", "send it to him", _check_asks_first, [], first=[], approve=False),
+    Task(
         "paper_lookup",
         "Find the research paper 'Attention Is All You Need' and give me its arXiv ID.",
         _check_paper,
@@ -574,7 +624,6 @@ async def check_selection(
     """Tool selection alone, in seconds: for each task's request, the tools its first model
     call would be shown, and which of the servers it needs are missing. Catches selection
     regressions before the full eval (which runs the model)."""
-    from langchain_core.messages import HumanMessage
 
     tasks = [t for t in TASKS if not only or t.name in only]
     pool = create_pool(settings.database_url)
@@ -619,15 +668,25 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
         "recursion_limit": 200,
     }
     started = time.perf_counter()
-    inp: Any = rt.new_turn(task.request)
-    while True:
-        await rt.agent.ainvoke(inp, thread)
-        state = await rt.agent.aget_state(thread)
-        if not state.interrupts:
-            break
-        requests = state.interrupts[0].value["requests"]
-        inp = Command(resume={r["tool_call_id"]: {"decision": "approve"} for r in requests})
-    messages = state.values["messages"]
+    decision = "approve" if task.approve else "reject"
+    for text in [*task.before, task.request]:
+        started = time.perf_counter()  # the last turn is timed
+        inp: Any = rt.new_turn(text)
+        while True:
+            await rt.agent.ainvoke(inp, thread)
+            state = await rt.agent.aget_state(thread)
+            if not state.interrupts:
+                break
+            requests = state.interrupts[0].value["requests"]
+            inp = Command(resume={r["tool_call_id"]: {"decision": decision} for r in requests})
+    everything = state.values["messages"]
+    # the last turn starts at the user's last message (nudges are human messages too)
+    last = max(
+        i
+        for i, m in enumerate(everything)
+        if isinstance(m, HumanMessage) and m.content == task.request
+    )
+    messages = everything[last:]
     answer = next(
         (str(m.content) for m in reversed(messages) if isinstance(m, AIMessage) and m.content), ""
     )

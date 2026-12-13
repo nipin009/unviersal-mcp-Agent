@@ -403,11 +403,12 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
 - **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
   tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
-- **Evaluations:** `uv run nexus eval` runs 24 real tasks (SQL, multi-step SQL to file and to
+- **Evaluations:** `uv run nexus eval` runs 28 real tasks (SQL, multi-step SQL to file and to
   note, time zones, browser, PDF, a receipt picture (OCR), counting shapes in a picture (vision
   model), web search, library docs, interest calculation, currency, weather, Wikipedia, paper
   lookup, YouTube, directions, a CSV file, a chart, a schedule, a reminder, Python, git
-  history) and checks each against ground truth. `uv run nexus eval --selection` checks only
+  history, a bare question ("pm of india"), a false premise ("pm of us"), a follow-up in
+  a conversation, and a vague request that must be asked about, not done) and checks each against ground truth. `uv run nexus eval --selection` checks only
   which tools each task's first model call would be shown (about 15 s, no model calls): run it
   after changing tool descriptions or selection, before the full suite.
 

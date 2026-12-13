@@ -722,3 +722,13 @@ meeting with John were all "assume"; the model then asked in its answer, half-wa
   its notes. A request naming an uploaded or attached file now always sees documents__search
   and read_pages (like the laptop tools for "my desktop"): 3/3. Selection also ranks by the
   rewritten request only when the user's own words match no tool clearly.
+
+**Phase 4: evals for understanding (2026-12-13).** A task can now send earlier messages first
+(`before`, same conversation; the check sees only the last turn) and decline every approval
+(`approve=False`). New tasks: false_premise ("pm of us": must look it up, say there is no
+prime minister and give the president), follow_up ("and of canada?" after "Who is the prime
+minister of India?": must look up Canada's PM, Carney), asks_first ("send it to him": no tool,
+a question). Each 3/3. With understanding off: false_premise fails ("PM of US refers to the
+President"), follow_up fails ("Justin Trudeau", from Wikipedia memory of an old page),
+asks_first passes (the model asks on its own here).
+Full eval 28/28 (1564 s: the web searches were slow on this run), selection 28/28, 322 unit tests.
