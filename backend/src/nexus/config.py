@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     # Answers about the world given without a tool, while lookup tools were offered, are
     # checked and replaced by a lookup (see GROUND_ in agent/graph.py).
     agent_ground_answers: bool = True
+    # Work out what each message means before acting: rewrite it to stand alone (for tool
+    # selection), look up facts, state an assumption, or ask when a guess would be costly.
+    agent_understand: bool = True
     context_budget_tokens: int = 6000  # conversation tokens sent per call (tools/system extra)
     memory_enabled: bool = True
     # Extract memories once a conversation has been quiet this long: on a local model the

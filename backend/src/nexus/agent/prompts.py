@@ -70,6 +70,7 @@ def build_turn_context(
     plan: str | None = None,
     documents: list[str] | None = None,
     doc_passages: list[str] | None = None,
+    guidance: str | None = None,
 ) -> str | None:
     """Per-message context (recalled memories, documents, retrieved passages, plan), sent as a
     note right after the user's message rather than in the system prompt. None when empty."""
@@ -114,4 +115,6 @@ def build_turn_context(
             "# Suggested plan for this request\nFollow it unless results show a better path; "
             "skip steps that turn out to be unnecessary.\n" + plan
         )
+    if guidance:
+        parts.append(guidance)
     return "\n\n".join(parts) if len(parts) > 1 else None

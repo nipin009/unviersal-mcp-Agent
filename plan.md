@@ -638,3 +638,33 @@ its training data, even with a system prompt rule against it.
   model dropped the 2026 filter); restored: 3/3.
 - New eval task plain_fact ("pm of india": a lookup tool and "Modi"). Selection 25/25, full
   eval 25/25 in 666 s; 306 unit tests.
+
+**Understanding a message first, phase 1 (2026-12-13):** "pm of us" got the clock (pinned,
+"pm" as the hour); "i mean prime minister and president" searched India (the timezone); "of
+u.s." answered half. Nothing worked out what a message means before tools were chosen.
+- New node `understand` (agent/understand.py) after `prepare`: one call, a continuation of
+  the conversation's prompt, answers one line of JSON: kind (fact/task/chat/writing/concept),
+  ambiguity (none/assume/ask), meaning (the request rewritten to stand alone), note (the
+  assumption or the question). meaning is ranked for tool selection; fact forces the lookup
+  tools; ask replies with the question and does nothing; assume adds a note to say the
+  reading. Unparsable -> the turn runs as before.
+- Grounding uses it: a fact or task answered with no tool, or only with pinned tools that
+  don't clearly match the meaning (keyword >= need_keyword or semantic >= need_semantic), is
+  sent to a lookup. "what time is it in Tokyo?" (fact, time_now) is not; "pm of us" with
+  only the clock is. No separate classification call any more when understood.
+- Speed: with the raw request's tools on the first message the step took 6-20 s (and the
+  answer then read another tool list); with no tool definitions but the servers'
+  descriptions: 2-6 s; follow-ups (cached prefix) 2-5 s. Short keys, empty fields left out.
+- Live: follow-ups "and of india?" -> "Who is the Prime Minister of India?", "and of canada?"
+  -> "What is the capital of Canada?" (both searched); hi -> chat, haiku -> writing,
+  recursion -> concept (no search); "send it to him" -> ask; "pm of us" -> fact, searched.
+  Without the servers' descriptions "pm of us" came back as a reply ("Please provide more
+  details ..."), and "send it to him" as assume: meaning must be the user's request, and a
+  reference the conversation doesn't identify means ask.
+- Eval found the user's own data classified as fact ("how many customers does the demo
+  store have", "in my uploaded handbook ..."), and the fact note ("look it up with a search
+  tool") sent both to the web (customers_country, pdf_lookup 0/4). The definitions now say
+  the user's documents, files, accounts and databases are task, and the fact note is
+  neutral: the tool that holds the information if there is one, else a web search
+  (customers_country, pdf_lookup, plain_fact 6/6). Eval traces now start with the
+  understanding ("UNDERSTOOD {...}"). Selection 25/25, full eval 25/25 in 678 s; 313 unit tests.

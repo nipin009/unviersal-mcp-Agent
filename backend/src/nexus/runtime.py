@@ -145,6 +145,7 @@ class Runtime:
             "nudges": 0,
             "reflections": 0,
             "grounded": False,
+            "intent": None,
             "plan": None,
             "memories": [],
         }
@@ -200,6 +201,7 @@ async def open_runtime(
             planner=settings.agent_planner,
             reflect=settings.agent_reflect,
             ground=settings.agent_ground_answers,
+            understand=settings.agent_understand,
             context_budget_tokens=settings.context_budget_tokens,
             recall_k=settings.memory_recall_k,
         ),

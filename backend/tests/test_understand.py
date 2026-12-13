@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from fakes import FakeHub, ScriptedModel, call
+from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from nexus.agent.graph import AgentConfig, build_agent
+from nexus.agent.understand import Intent, intent_note, parse_intent
+from nexus.security.policy import PolicyEngine
+
+
+def intent(**kw: str) -> AIMessage:
+    data = {"kind": "fact", "meaning": "", "ambiguity": "none"}
+    return AIMessage(json.dumps({**data, **kw}))
+
+
+def make(script: list[AIMessage], **cfg: Any) -> tuple[Any, FakeHub, ScriptedModel, dict[str, Any]]:
+    hub = FakeHub()
+    hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
+    model = ScriptedModel(script=script, seen=[])
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(understand=True, **cfg),
+        checkpointer=InMemorySaver(),
+    )
+    return agent, hub, model, {"configurable": {"thread_id": str(uuid.uuid4())}}
+
+
+def turn(text: str) -> dict[str, Any]:
+    return {"messages": [{"role": "user", "content": text}], "steps": 0, "intent": None}
+
+
+def test_parse_intent() -> None:
+    got = parse_intent(
+        'Sure: {"kind": "fact", "meaning": "Who leads the United States?", "ambiguity": '
+        '"assume", "assumption": "us = United States", "question": ""}'
+    )
+    assert got == Intent("fact", "Who leads the United States?", "assume", "us = United States")
+    short = parse_intent(
+        '{"kind": "fact", "ambiguity": "assume", "meaning": "m", "note": "us = USA"}'
+    )
+    assert short == Intent("fact", "m", "assume", "us = USA")
+    assert parse_intent("no json here") is None
+    assert parse_intent('{"kind": "weird", "meaning": "x"}') is None  # unknown kind
+    assert parse_intent('{"kind": "fact", "meaning": ""}') is None  # nothing understood
+    # an assumption or question that is missing means there is none
+    assert parse_intent('{"kind": "chat", "meaning": "hi", "ambiguity": "ask"}') == Intent(
+        "chat", "hi"
+    )
+
+
+def test_intent_note() -> None:
+    assert intent_note(Intent("chat", "hi")) is None
+    fact = intent_note(Intent("fact", "who leads the US", "assume", "us = United States"))
+    assert fact is not None
+    assert "Read as: us = United States" in fact and "web search" in fact
+
+
+async def test_a_needed_question_is_asked_and_nothing_is_done() -> None:
+    agent, hub, model, cfg = make(
+        [intent(kind="task", meaning="Send the file", ambiguity="ask", note="Which file?")]
+    )
+    out = await agent.ainvoke(turn("send it to him"), cfg)
+    assert out["messages"][-1].content == "Which file?"
+    assert hub.calls == []
+    assert len(model.seen) == 1  # only the understanding call
+
+
+async def test_a_fact_answered_with_only_the_pinned_clock_is_looked_up() -> None:
+    """ "pm of us" was answered with the time: the always-offered clock is not a lookup."""
+    from fakes import _spec
+    from mcp.types import ToolAnnotations
+    from nexus.agent.tool_selection import ToolSelector
+
+    hub = FakeHub()
+    hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
+    clock = _spec("demo", "clock", ToolAnnotations(read_only_hint=True))
+    hub._tools[clock.qualified_name] = clock
+    model = ScriptedModel(
+        script=[
+            intent(meaning="Who is the President of the United States?"),
+            AIMessage("", tool_calls=[call("demo__clock", {"q": "now"}, "c0")]),
+            AIMessage("It is 2 pm."),
+            AIMessage("", tool_calls=[call("demo__lookup", {"q": "us president"}, "c1")]),
+            AIMessage("The President is X (source: example.org)."),
+        ],
+        seen=[],
+    )
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(understand=True),
+        checkpointer=InMemorySaver(),
+        selector=ToolSelector(embeddings=None, threshold=100, pinned=["demo__clock"]),
+    )
+    out = await agent.ainvoke(turn("pm of us"), {"configurable": {"thread_id": "t"}})
+    answers = [m.content for m in out["messages"] if isinstance(m, AIMessage) and m.content]
+    assert answers == ["The President is X (source: example.org)."]
+    assert [m.name for m in out["messages"] if isinstance(m, ToolMessage)] == [
+        "demo__clock",
+        "demo__lookup",
+    ]
+
+
+async def test_the_meaning_is_what_tools_are_chosen_for() -> None:
+    from fakes import _spec
+    from mcp.types import ToolAnnotations
+    from nexus.agent.tool_selection import ToolSelector
+
+    hub = FakeHub()
+    read = ToolAnnotations(read_only_hint=True)
+    extra = [_spec("filler", f"tool_{i}", read) for i in range(10)]
+    extra.append(_spec("web", "search", read))
+    hub._tools.update({s.qualified_name: s for s in extra})
+    model = ScriptedModel(
+        script=[intent(kind="task", meaning="web search for the weather"), AIMessage("ok")],
+        seen=[],
+    )
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(understand=True),
+        checkpointer=InMemorySaver(),
+        selector=ToolSelector(embeddings=None, top_k=2, threshold=5),
+    )
+    await agent.ainvoke(turn("and then?"), {"configurable": {"thread_id": "t"}})
+    assert "web__search" in model.bound[-1]  # chosen for the meaning, not for "and then?"
+
+
+async def test_an_unparsable_understanding_changes_nothing() -> None:
+    agent, _hub, _model, cfg = make(
+        [
+            AIMessage("I think the user wants..."),
+            AIMessage("", tool_calls=[call("demo__lookup", {"q": "x"}, "c1")]),
+            AIMessage("done"),
+        ]
+    )
+    out = await agent.ainvoke(turn("look up x"), cfg)
+    assert out["messages"][-1].content == "done"
+    assert [m.name for m in out["messages"] if isinstance(m, ToolMessage)] == ["demo__lookup"]
+
+
+async def test_an_always_offered_tool_that_fits_the_meaning_is_enough() -> None:
+    """ "what time is it in Tokyo?" answered with the clock is not sent on to a search."""
+    from fakes import _spec
+    from mcp.types import ToolAnnotations
+    from nexus.agent.tool_selection import ToolSelector
+
+    hub = FakeHub()
+    hub.fallback = {"demo__lookup"}  # type: ignore[attr-defined]
+    clock = _spec("demo", "clock", ToolAnnotations(read_only_hint=True))
+    hub._tools[clock.qualified_name] = clock
+    model = ScriptedModel(
+        script=[
+            intent(meaning="What is the current time on the clock in Tokyo?"),
+            AIMessage("", tool_calls=[call("demo__clock", {"q": "Asia/Tokyo"}, "c0")]),
+            AIMessage("It is 11 pm in Tokyo."),
+        ],
+        seen=[],
+    )
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(understand=True),
+        checkpointer=InMemorySaver(),
+        selector=ToolSelector(embeddings=None, threshold=100, pinned=["demo__clock"]),
+    )
+    out = await agent.ainvoke(turn("time in tokyo"), {"configurable": {"thread_id": "t"}})
+    assert out["messages"][-1].content == "It is 11 pm in Tokyo."

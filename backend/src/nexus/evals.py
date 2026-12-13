@@ -637,7 +637,10 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
         tool_errors=sum(1 for m in messages if isinstance(m, ToolMessage) and m.status == "error"),
         steps=state.values.get("steps", 0),
         seconds=time.perf_counter() - started,
-        trace=_trace(messages),
+        trace=[
+            *([f"UNDERSTOOD {state.values['intent']}"] if state.values.get("intent") else []),
+            *_trace(messages),
+        ],
         calls=[
             (c["name"], c["args"])
             for m in messages

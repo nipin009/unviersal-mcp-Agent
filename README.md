@@ -354,6 +354,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_SCHEDULER_ENABLED` | `true` | scheduled tasks (checked every `NEXUS_SCHEDULER_INTERVAL_S`, 30 s) |
 | `NEXUS_AGENT_PLANNER`, `NEXUS_AGENT_REFLECT` | `off`, `false` | planning and self-check steps |
 | `NEXUS_AGENT_GROUND_ANSWERS` | `true` | answers about the world must come from a lookup tool, not the model's memory |
+| `NEXUS_AGENT_UNDERSTAND` | `true` | work out what each message means first: follow-ups, abbreviations, facts to look up, when to ask |
 | `NEXUS_OTEL_ENDPOINT` | — | send traces to Phoenix or another OpenTelemetry collector |
 
 Secrets (`NEXUS_SECRET_KEY`, `NEXUS_JWT_SECRET`, the admin password, API keys and tokens) live

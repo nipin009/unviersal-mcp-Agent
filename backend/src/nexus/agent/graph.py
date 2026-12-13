@@ -65,6 +65,8 @@ from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflec
 from nexus.agent.prompts import build_system_prompt, build_turn_context
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
+from nexus.agent.understand import QUESTION as UNDERSTAND_QUESTION
+from nexus.agent.understand import Intent, intent_note, parse_intent
 from nexus.documents.library import DocumentLibrary
 from nexus.mcp.hub import (
     MCPHub,
@@ -178,6 +180,7 @@ class AgentState(TypedDict):
     summary: NotRequired[str | None]  # running summary of messages[:summary_upto]
     summary_upto: NotRequired[int]
     turn_context: NotRequired[str | None]  # per-turn note (clock, memories, passages)
+    intent: NotRequired[dict[str, str] | None]  # what the current message means (understand.py)
     shown_tools: NotRequired[list[str]]  # tools bound on the last model call, in order
     pending_inputs: NotRequired[list[dict[str, Any]]]  # calls waiting for the user's answer
 
@@ -243,6 +246,7 @@ class AgentConfig:
     planner: PlannerMode = "off"
     reflect: bool = False
     ground: bool = True  # answers about the world must come from lookup tools (GROUND_)
+    understand: bool = False  # work out what each message means first (understand.py; runtime: on)
     context_budget_tokens: int = 0  # 0 = send the whole conversation
     recall_k: int = 5
     doc_passages_k: int = 4  # passages auto-retrieved per message from attached documents
@@ -487,15 +491,20 @@ def build_agent(
             keep |= LAPTOP_TOOLS
         drop = unwanted_servers(request)
         specs = [s for s in specs if s.server not in drop or s.qualified_name in used]
+        intent = Intent.from_state(state.get("intent"))
+        query = _turn_query(turn)
+        if intent is not None and intent.meaning.strip() != request.strip():
+            query = f"{intent.meaning}\n{query}"
         chosen = await selector.select(
             specs,
-            _turn_query(turn),
+            query,
             keep,
             hub.server_descriptions(),
             hub.core_tools(),
             shown=state.get("shown_tools") or [],
             sticky_max=cfg.sticky_tools_max,
             fallback=hub.fallback_tools(),
+            force_fallback=intent is not None and intent.kind == "fact",
         )
         return chosen, True
 
@@ -508,6 +517,7 @@ def build_agent(
             "memories": [],
             "reflections": 0,
             "grounded": False,
+            "intent": None,
             "documents": [],
             "doc_passages": [],
         }
@@ -577,8 +587,72 @@ def build_agent(
         )
         return out
 
+    async def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        """Once per user turn, before the first model call: what the message means (see
+        understand.py). Asked with the tools of the previous call when there was one, so the
+        prompt starts as the last one did (prompt cache); never fails the run."""
+        turn = current_turn(state["messages"])
+        if not cfg.understand or not turn or not str(turn[0].content).strip():
+            return {}
+        started = time.perf_counter()
+        try:
+            available = {s.qualified_name: s for s in usable_specs(config)}
+            shown = [available[n] for n in state.get("shown_tools") or [] if n in available]
+            # With the previous call's tools the prompt starts as the last one did (cached).
+            # Without one (first message) no tools at all: the answer's own call picks them
+            # from the meaning, so reading a tool list here would be paid twice (measured:
+            # 6-20 s for the first message with the raw request's tools, ~4 s on follow-ups).
+            specs = shown
+            partial = (
+                bool(shown) and selector is not None and selector.active(list(available.values()))
+            )
+            base = chat_model(config)
+            prepared = Prepared(state["messages"], state.get("summary"), {})
+            if window is not None:
+                prepared = await window.prepare(dict(state), base)
+            # Without tools, the servers' descriptions still say what can be looked up or done.
+            tool_defs, messages = compose(
+                specs, partial, prepared, state.get("turn_context"), all_servers=not specs
+            )
+            llm = base.bind_tools(tool_defs) if tool_defs else base
+            reply = await llm.ainvoke(_line_ended([*messages, note(UNDERSTAND_QUESTION)]), config)
+            intent = parse_intent(text_of(reply))
+        except Exception as exc:
+            log.warning("understand_failed", error=str(exc)[:200])
+            return {}
+        log.info(
+            "understood",
+            ms=_ms(started),
+            kind=intent.kind if intent else None,
+            ambiguity=intent.ambiguity if intent else None,
+            meaning=intent.meaning[:120] if intent else None,
+        )
+        if intent is None:
+            return {}
+        out: dict[str, Any] = {"intent": intent.to_state()}
+        if intent.ambiguity == "ask":
+            out["messages"] = [AIMessage(intent.question)]
+            return out
+        guidance = intent_note(intent)
+        if guidance:
+            out["turn_context"] = build_turn_context(
+                memories=state.get("memories"),
+                plan=state.get("plan"),
+                documents=state.get("documents"),
+                doc_passages=state.get("doc_passages"),
+                guidance=guidance,
+            )
+        return out
+
+    def after_understand(state: AgentState) -> Literal["agent", "__end__"]:
+        return "__end__" if isinstance(state["messages"][-1], AIMessage) else "agent"
+
     def compose(
-        specs: list[ToolSpec], partial: bool, prepared: Prepared, context: str | None
+        specs: list[ToolSpec],
+        partial: bool,
+        prepared: Prepared,
+        context: str | None,
+        all_servers: bool = False,
     ) -> tuple[list[dict[str, Any]], list[AnyMessage]]:
         """Tool definitions and messages for a model call. The order is chosen for a local
         model server's prompt cache, which reuses the longest unchanged start of the prompt:
@@ -590,7 +664,11 @@ def build_agent(
         servers = {s.server for s in specs}
         system = SystemMessage(
             build_system_prompt(
-                {k: v for k, v in hub.server_instructions().items() if k in servers},
+                {
+                    k: v
+                    for k, v in hub.server_instructions().items()
+                    if all_servers or k in servers
+                },
                 timezone=cfg.timezone,
                 partial_tools=partial,
             )
@@ -949,17 +1027,44 @@ def build_agent(
         return {"messages": [note(NUDGE)], "nudges": state.get("nudges", 0) + 1}
 
     def wants_grounding(state: AgentState) -> bool:
-        """A tool-less final answer this turn, while lookup tools were offered."""
+        """A final answer this turn made without looking anything up, while lookup tools were
+        offered. With an understood message, only a fact needs it, and the always-offered
+        (pinned) tools don't count as looking up: "pm of us" was answered with the time."""
         if not cfg.ground or state.get("grounded"):
             return False
-        turn = current_turn(state["messages"])
-        if any(isinstance(m, AIMessage) and m.tool_calls for m in turn):
+        if not set(state.get("shown_tools") or []) & hub.fallback_tools():
             return False
-        return bool(set(state.get("shown_tools") or []) & hub.fallback_tools())
+        turn = current_turn(state["messages"])
+        used = {c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls}
+        intent = Intent.from_state(state.get("intent"))
+        if intent is None:
+            return not used
+        pinned = set(selector.pinned) if selector is not None else set()
+        return intent.kind in ("fact", "task") and used <= pinned
 
     async def ground(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-        """Ask the model whether the request is about the world; if so, look it up."""
+        """Ask the model whether the request is about the world; if so, look it up. An
+        understood message already says so (see wants_grounding): no question needed."""
         last = state["messages"][-1]
+        intent = Intent.from_state(state.get("intent"))
+        if intent is not None and last.id:
+            # An always-offered tool (the clock) counts when it fits the meaning: "what time
+            # is it in Tokyo?" was sent on to a web search after time_now had answered it.
+            used = {
+                c["name"]
+                for m in current_turn(state["messages"])
+                if isinstance(m, AIMessage)
+                for c in m.tool_calls
+            }
+            if used and selector is not None:
+                fits = selector.clear_matches(
+                    await selector.rank_scored(usable_specs(config), intent.meaning)
+                )
+                if used & fits:
+                    log.info("ground_check", about_world=True, answer="tool fits")
+                    return {"grounded": True}
+            log.info("ground_check", about_world=True, answer="understood")
+            return {"grounded": True, "messages": [RemoveMessage(id=last.id), note(GROUND_NUDGE)]}
         names = state.get("shown_tools") or []
         available = {s.qualified_name: s for s in usable_specs(config)}
         specs = [available[n] for n in names if n in available]
@@ -1105,7 +1210,9 @@ def build_agent(
     graph.add_node("ground", ground)
     graph.add_node("compact", compact)
     graph.add_edge(START, "prepare")
-    graph.add_edge("prepare", "agent")
+    graph.add_node("understand", understand)
+    graph.add_edge("prepare", "understand")
+    graph.add_conditional_edges("understand", after_understand)
     graph.add_conditional_edges("agent", route)
     graph.add_conditional_edges("tools", after_tools)
     graph.add_conditional_edges("ask_input", after_tools)

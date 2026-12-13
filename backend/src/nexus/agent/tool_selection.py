@@ -161,6 +161,7 @@ class ToolSelector:
         shown: Sequence[str] = (),
         sticky_max: int = 0,
         fallback: set[str] | None = None,
+        force_fallback: bool = False,
     ) -> list[ToolSpec]:
         """The tools to bind for a request.
 
@@ -183,7 +184,8 @@ class ToolSelector:
         ranked = self.relevant(scored)
         by_name = {s.qualified_name: s for s in specs}
         need = self.clear_need(scored)
-        lookup = set() if need else {n for n in fallback or set() if n in by_name}
+        wants_lookup = force_fallback or not need
+        lookup = {n for n in fallback or set() if n in by_name} if wants_lookup else set()
 
         def with_core(names: set[str]) -> set[str]:
             for server in {by_name[n].server for n in names if n in by_name}:
@@ -236,6 +238,15 @@ class ToolSelector:
         if any(r.keyword >= self.need_keyword for r in ranked):
             return True
         return any(r.semantic is not None and r.semantic >= self.need_semantic for r in ranked)
+
+    def clear_matches(self, ranked: Sequence[Ranked]) -> set[str]:
+        """Tools that clearly match the request (the thresholds of clear_need)."""
+        return {
+            r.spec.qualified_name
+            for r in ranked
+            if r.keyword >= self.need_keyword
+            or (r.semantic is not None and r.semantic >= self.need_semantic)
+        }
 
     def relevant(self, ranked: Sequence[Ranked]) -> list[ToolSpec]:
         """The top_k best, minus weak matches. Without embeddings there is no reliable measure
