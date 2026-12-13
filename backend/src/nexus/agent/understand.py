@@ -27,8 +27,9 @@ AMBIGUITY = ("none", "assume", "ask")
 
 # Short keys, empty fields left out: each output token costs qwen3:8b ~50 ms.
 QUESTION = """[system] Before answering, work out what the user's latest message means, \
-in the context of the conversation. Reply with only one line of JSON:
-{"kind": "...", "ambiguity": "...", "meaning": "...", "note": "..."}
+in the context of the conversation. Reply with only one line of JSON, leaving out empty fields:
+{"kind": "...", "changes": false, "ambiguity": "...", "meaning": "...", "assumption": "...", \
+"missing": "...", "question": "..."}
 
 kind, one of:
 - fact: asks about people, who holds an office or title, places, countries, organisations, \
@@ -40,17 +41,24 @@ code, reminders
 - chat: greetings, thanks, small talk
 - writing: write, rewrite, summarise or translate a text
 - concept: explain a general idea, or maths, or code
+changes: true if doing it would send, book, buy, pay, post, delete or change something \
+(a message, an event, a file, an account); false if it only reads, finds or looks up.
 ambiguity, one of:
 - none: one clear reading
 - assume: several readings, but one is clearly the most likely: take it
 - ask: the readings lead to different actions and a wrong guess would be costly or could not \
-be undone (deleting, sending, paying), or the message refers to something ("it", "him", \
-"that file") that the conversation does not identify
+be undone (deleting, sending, paying)
 meaning: the user's request rewritten as one complete request that makes sense on its own \
 (spell out abbreviations, fill in what a short follow-up refers to from the conversation). \
 It is the user's request, not your answer and not a question to the user.
-note: only for assume (the reading you took, in a few words) or ask (one short question to \
-the user); leave it out otherwise."""
+assumption: for assume, the reading you took, in a few words.
+missing: for a task, the details needed to do it that neither the message nor the \
+conversation gives and that you must not guess (which file, which person or address, \
+which place, which date or time, which account or service). Not what a tool can find out \
+(where a file is, a fact to look up): searching is part of the task. Leave it out when \
+nothing is.
+question: when ambiguity is ask or something is missing, one short, friendly question to \
+the user that names what you need, e.g. "Which file should I send, and to whom?"."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,21 @@ class Intent:
     ambiguity: str = "none"
     assumption: str = ""
     question: str = ""
+    missing: str = ""
+    changes: str = ""  # "true" when doing it would send, book, delete, pay or change something
+
+    def needs_question(self) -> bool:
+        """Ask instead of acting: a costly guess, or a missing detail for something that
+        changes the world. qwen3:8b also named details a search finds ("find my resume":
+        "the exact location"; "how many folders on desktop": "the exact path"), so for
+        requests that only read, a missing detail is assumed and said instead."""
+        # Read-only requests are never asked about: qwen3:8b also said "ask" for "according to
+        # the transcript of <url>, what is the singer never gonna do?" (to confirm the video).
+        return (
+            bool(self.question)
+            and self.changes == "true"
+            and (self.ambiguity == "ask" or bool(self.missing))
+        )
 
     def to_state(self) -> dict[str, str]:
         return asdict(self)
@@ -95,11 +118,29 @@ def parse_intent(text: str) -> Intent | None:
     note = str(data.get("note") or "").strip()
     assumption = str(data.get("assumption") or (note if ambiguity == "assume" else "")).strip()
     question = str(data.get("question") or (note if ambiguity == "ask" else "")).strip()
+    missing = str(data.get("missing") or "").strip()
+    if missing.lower() in ("none", "nothing", "n/a"):
+        missing = ""
+    changes = "true" if str(data.get("changes")).strip().lower() == "true" else ""
     if ambiguity == "assume" and not assumption:
         ambiguity = "none"
-    if ambiguity == "ask" and not question:
-        ambiguity = "none"
-    return Intent(kind, meaning[:500], ambiguity, assumption[:200], question[:300])
+    if not question and (ambiguity == "ask" or (changes and missing)):
+        # qwen3:8b often names what is missing but leaves the question out, then goes ahead
+        # ("book a meeting with John" -> a web search for how to book a meeting)
+        if missing.endswith("?"):
+            question = missing
+        else:
+            need = missing.rstrip(". ") or "a little more about what you want"
+            question = f"Before I go ahead, I need to know: {need[0].lower() + need[1:]}."
+    if not changes and ambiguity == "ask":
+        # a read-only request: go ahead on the most likely reading instead of asking
+        ambiguity = "assume" if assumption else "none"
+    # A read-only request with something missing just goes ahead (the tools often find it):
+    # turned into an assumption note ("not given: the specific file or section"), it left
+    # qwen3:8b with an empty reply after one failed document search (pdf_lookup 0/3).
+    return Intent(
+        kind, meaning[:500], ambiguity, assumption[:200], question[:300], missing[:200], changes
+    )
 
 
 # Repeated right after the lookup's results, where a small model reads it: placed only before
@@ -126,10 +167,13 @@ def intent_note(intent: Intent | None) -> str | None:
     if intent is None:
         return None
     parts = []
-    if intent.ambiguity == "assume":
+    # Only for facts (answered after a lookup): for tasks the assumption is mostly trivial and
+    # the model took the note for the answer ("The image contains a cafe receipt ...") or
+    # stopped after restating it ("Taking the demo store database into account, I will ...").
+    if intent.ambiguity == "assume" and intent.kind == "fact":
         parts.append(
-            f"# How the message was read\nRead as: {intent.assumption}. Begin your answer by "
-            "saying so in a few words, then answer that reading."
+            f"# How the message was read\nRead as: {intent.assumption}. Start your answer "
+            'with that reading in a few words (e.g. "Taking Georgia as the country, ...").'
         )
     if intent.kind == "fact":
         parts.append(

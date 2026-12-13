@@ -272,3 +272,15 @@ def test_empty_optional_headers_dropped() -> None:
         env={},
     )[0]
     assert cfg.headers == {"A": "b"} and cfg.available
+
+
+async def test_the_rewritten_request_ranks_only_when_the_words_match_nothing() -> None:
+    sel = ToolSelector(None, top_k=2, threshold=5)
+    # the user's words clearly match the SQL tools: the rewrite does not displace them
+    chosen = await sel.select(
+        CATALOGUE, "run a sql query", alt_query="click the browser button and navigate"
+    )
+    assert {s.server for s in chosen} == {"postgres"}
+    # a follow-up that matches nothing is ranked by its rewrite
+    chosen = await sel.select(CATALOGUE, "and then?", alt_query="click the button in the browser")
+    assert "playwright__browser_click" in {s.qualified_name for s in chosen}

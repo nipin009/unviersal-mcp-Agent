@@ -148,16 +148,19 @@ class DocumentTools:
         k = max(1, min(int(args.get("k") or 6), 12))
         ids: list[str] | None = None
         scope = "all of the user's documents"
-        if ref := str(args.get("document") or "").strip():
-            doc = await self.library.resolve(user_id, ref)
-            if doc is None:
-                return text_result(
-                    f"No document matches {ref!r}. Call documents__list to see them.", True
-                )
+        unknown = ""
+        ref = str(args.get("document") or "").strip()
+        doc = await self.library.resolve(user_id, ref) if ref else None
+        if doc is not None:
             if doc.status != "ready":
                 return text_result(f"{doc.filename} is not searchable: {_state(doc)}.", True)
             ids, scope = [doc.id], doc.filename
-        elif thread_id:
+        elif ref:
+            # A name that matches no file ("Orion Labs handbook" for the uploaded handbook
+            # PDF) searches everything instead: as an error, qwen3:8b gave up with an empty
+            # reply (pdf_lookup 0/3).
+            unknown = f"No document is named {ref!r}; "
+        if doc is None and thread_id:
             attached = [
                 d for d in await self.library.catalog(user_id, thread_id) if d.status == "ready"
             ]
@@ -165,10 +168,11 @@ class DocumentTools:
                 ids = [d.id for d in attached]
                 scope = "documents attached to this conversation"
         hits = await self.library.search(user_id, query, ids, k)
+        searched = f"{unknown}searched {scope} instead" if unknown else f"Searched {scope}"
         if not hits:
-            return text_result(f"No passages found in {scope}.")
+            return text_result(f"{searched}: no passages found.")
         body = "\n\n".join(f"[{h.cite}]\n{h.text}" for h in hits)
-        return text_result(f"{UNTRUSTED}\nSearched {scope}.\n\n{body}")
+        return text_result(f"{UNTRUSTED}\n{searched}.\n\n{body}")
 
     async def _read(self, user_id: str | None, args: dict[str, Any]) -> CallToolResult:
         doc = await self.library.resolve(user_id, str(args.get("document") or ""))

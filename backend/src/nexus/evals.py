@@ -639,6 +639,7 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
         seconds=time.perf_counter() - started,
         trace=[
             *([f"UNDERSTOOD {state.values['intent']}"] if state.values.get("intent") else []),
+            f"SHOWN {', '.join(state.values.get('shown_tools') or [])}",
             *_trace(messages),
         ],
         calls=[

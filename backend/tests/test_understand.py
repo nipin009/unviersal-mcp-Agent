@@ -12,7 +12,7 @@ from nexus.agent.understand import Intent, intent_note, parse_intent
 from nexus.security.policy import PolicyEngine
 
 
-def intent(**kw: str) -> AIMessage:
+def intent(**kw: object) -> AIMessage:
     data = {"kind": "fact", "meaning": "", "ambiguity": "none"}
     return AIMessage(json.dumps({**data, **kw}))
 
@@ -48,10 +48,38 @@ def test_parse_intent() -> None:
     assert parse_intent("no json here") is None
     assert parse_intent('{"kind": "weird", "meaning": "x"}') is None  # unknown kind
     assert parse_intent('{"kind": "fact", "meaning": ""}') is None  # nothing understood
-    # an assumption or question that is missing means there is none
-    assert parse_intent('{"kind": "chat", "meaning": "hi", "ambiguity": "ask"}') == Intent(
+    # an assumption that is missing means there is none
+    assert parse_intent('{"kind": "chat", "meaning": "hi", "ambiguity": "assume"}') == Intent(
         "chat", "hi"
     )
+
+
+def test_missing_details_mean_a_question_only_for_changes() -> None:
+    meeting = parse_intent(
+        '{"kind": "task", "changes": true, "meaning": "book a meeting with John",'
+        ' "missing": "The date and time."}'
+    )
+    assert meeting is not None and meeting.needs_question()
+    assert meeting.question == "Before I go ahead, I need to know: the date and time."
+    send = parse_intent(
+        '{"kind": "task", "changes": true, "meaning": "send it",'
+        ' "missing": "Which file should I send, and to whom?"}'
+    )
+    assert send is not None and send.question == "Which file should I send, and to whom?"
+    # reading only: go ahead, and say what was taken
+    resume = parse_intent(
+        '{"kind": "task", "changes": false, "meaning": "find the resume",'
+        ' "missing": "The exact location."}'
+    )
+    assert resume is not None and not resume.needs_question()
+    assert (resume.ambiguity, resume.assumption) == ("none", "")  # just go and find it
+    # ask is for requests that change something; reading-only ones go ahead
+    assert Intent("task", "m", "ask", question="Which one?", changes="true").needs_question()
+    video = parse_intent(
+        '{"kind": "task", "changes": false, "ambiguity": "ask", "meaning": "read the transcript",'
+        ' "question": "Is it the Rick Astley video?"}'
+    )
+    assert video is not None and not video.needs_question() and video.ambiguity == "none"
 
 
 def test_intent_note() -> None:
@@ -59,11 +87,20 @@ def test_intent_note() -> None:
     fact = intent_note(Intent("fact", "who leads the US", "assume", "us = United States"))
     assert fact is not None
     assert "Read as: us = United States" in fact and "web search" in fact
+    assert "Start your answer with that reading" in fact
 
 
 async def test_a_needed_question_is_asked_and_nothing_is_done() -> None:
     agent, hub, model, cfg = make(
-        [intent(kind="task", meaning="Send the file", ambiguity="ask", note="Which file?")]
+        [
+            intent(
+                kind="task",
+                changes=True,
+                meaning="Send the file",
+                ambiguity="ask",
+                question="Which file?",
+            )
+        ]
     )
     out = await agent.ainvoke(turn("send it to him"), cfg)
     assert out["messages"][-1].content == "Which file?"
@@ -195,3 +232,25 @@ async def test_an_always_offered_tool_that_fits_the_meaning_is_enough() -> None:
     )
     out = await agent.ainvoke(turn("time in tokyo"), {"configurable": {"thread_id": "t"}})
     assert out["messages"][-1].content == "It is 11 pm in Tokyo."
+
+
+async def test_a_task_missing_a_detail_is_asked_about() -> None:
+    agent, hub, _model, cfg = make(
+        [
+            intent(
+                kind="task",
+                changes=True,  # type: ignore[arg-type]
+                meaning="Book the meeting room for tomorrow",
+                missing="which room",
+                question="Which room should I book?",
+            )
+        ]
+    )
+    out = await agent.ainvoke(turn("book it for tomorrow"), cfg)
+    assert out["messages"][-1].content == "Which room should I book?"
+    assert hub.calls == []
+
+
+def test_an_assumption_is_only_stated_for_facts() -> None:
+    task = Intent("task", "total on the receipt", "assume", "the image is a receipt")
+    assert intent_note(task) is None

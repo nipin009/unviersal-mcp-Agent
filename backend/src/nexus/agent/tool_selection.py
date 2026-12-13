@@ -162,6 +162,7 @@ class ToolSelector:
         sticky_max: int = 0,
         fallback: set[str] | None = None,
         force_fallback: bool = False,
+        alt_query: str | None = None,
     ) -> list[ToolSpec]:
         """The tools to bind for a request.
 
@@ -181,6 +182,13 @@ class ToolSelector:
             return list(specs)
         keep = (keep or set()) | set(self.pinned)
         scored = await self.rank_scored(specs, query, context)
+        if alt_query and not self.clear_need(scored):
+            # The request rewritten to stand alone ranks the tools only when the user's own
+            # words match none clearly ("and of canada?", "pm of us"): when they do, they are
+            # the better signal ("In my uploaded handbook ..." ranks the documents tools; its
+            # rewrite "Find the meal allowance for traveling in North America ..." ranked
+            # maps, calendar and notes instead).
+            scored = await self.rank_scored(specs, alt_query, context)
         ranked = self.relevant(scored)
         by_name = {s.qualified_name: s for s in specs}
         need = self.clear_need(scored)

@@ -685,3 +685,40 @@ and no answer cited a website or offered a next step.
   Donald J. Trump"; "king of the usa" -> Trump with source (the rewrite to "president" lost
   the "no king" correction). The next-step offer is mostly left out. Selection 25/25, full
   eval 25/25 in 687 s; 314 unit tests.
+
+**Phase 3: when to ask (2026-12-13):** the understanding almost never said "ask": send it to
+him, delete the old files, email the report to my boss, cancel my subscription, book a
+meeting with John were all "assume"; the model then asked in its answer, half-way ("Assuming
+'it' refers to ..., I need more details"), or said "I will now email it to your boss".
+"weather tomorrow" made up a place ("your location", then Mumbai).
+- New fields: `missing` (details the task needs that the conversation doesn't give) and
+  `changes` (would send, book, buy, pay, post, delete or change something). The code
+  decides: ask when ambiguity is ask, or something is missing for a request that changes
+  something. For a read-only request a missing detail becomes an assumption to find out
+  with a tool or take and say: asked about missing details for every task, qwen3:8b asked
+  "the exact location of the resume" and "the exact path to the desktop".
+- The model often named what was missing and left the question out; a question is made from
+  it (as written if it is one, else "Before I go ahead, I need to know: ...").
+- Full eval 25/25 (801 s), selection 25/25, 320 unit tests.
+- Live: send/email/book/delete -> a question naming what is needed, nothing done; find my
+  resume, desktop folders, weather in Pune, reminder -> done directly; convert 100 dollars ->
+  asked for the currency. Still: "weather tomorrow" takes a place without saying so (the
+  model doesn't mark the place missing).
+- Eval found two more: "ask" for a read-only request (youtube: "confirm it is the Rick Astley
+  video?") -> ask only when the request changes something, read-only ask becomes assume or
+  none (youtube 3/3). And pdf_lookup 0/3: the rewritten request named "the uploaded Orion
+  Labs handbook", the model passed it as documents__search's `document`, the tool errored
+  ("No document matches") and qwen3:8b gave up with an empty reply (2/2 with understanding
+  off). documents__search now searches every document when the name matches none, and says
+  so (pdf_lookup 3/3). Turning a read-only request's missing detail into an assumption
+  note didn't help "weather tomorrow" and is gone.
+- Then sql_revenue and picture_text failed: with the "assume" note the model stopped after
+  restating the reading ("Taking the demo store database into account, I will calculate
+  ...") or gave it as the answer ("The image contains a cafe receipt ..."). The assumption
+  note is now for facts only (answered after a lookup); both 2/2.
+- pdf_lookup then failed 0/4 a different way: the documents tools rank 11th-18th of 140 for
+  "In my uploaded Orion Labs handbook, what is the daily meal allowance ..." and fell out of
+  the list (they were reached before only by chance of the sticky list); the model searched
+  its notes. A request naming an uploaded or attached file now always sees documents__search
+  and read_pages (like the laptop tools for "my desktop"): 3/3. Selection also ranks by the
+  rewritten request only when the user's own words match no tool clearly.

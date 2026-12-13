@@ -399,6 +399,32 @@ async def test_document_writer_not_offered_for_a_markdown_file() -> None:
     assert "reports__write_document" in model.bound[-1]
 
 
+async def test_a_question_about_uploaded_files_sees_the_documents_tools() -> None:
+    from fakes import _spec
+    from mcp.types import ToolAnnotations
+    from nexus.agent.tool_selection import ToolSelector
+
+    hub = FakeHub()
+    ann = ToolAnnotations(read_only_hint=True)
+    extra = [_spec("documents", "search", ann), _spec("documents", "read_pages", ann)]
+    extra += [_spec("filler", f"meal_allowance_{i}", ann) for i in range(10)]
+    hub._tools.update({s.qualified_name: s for s in extra})
+    model = ScriptedModel(script=[AIMessage("ok")], seen=[])
+    agent = build_agent(
+        model,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(),
+        checkpointer=InMemorySaver(),
+        selector=ToolSelector(embeddings=None, top_k=4, threshold=5),
+    )
+    await agent.ainvoke(
+        turn("In my uploaded handbook, what is the meal allowance?"),
+        {"configurable": {"thread_id": str(uuid.uuid4())}},
+    )
+    assert {"documents__search", "documents__read_pages"} <= set(model.bound[-1])
+
+
 async def test_answer_about_the_world_from_memory_is_replaced_by_a_lookup() -> None:
     agent, hub, cfg = make(
         [

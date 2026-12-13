@@ -327,6 +327,7 @@ REPORTS_SERVER = "reports"
 # view qwen3:8b announced a search without calling either (pdf_lookup eval 0/3; 2/2 without).
 _UPLOADED = re.compile(r"\b(?:upload(?:ed|s)?|attach(?:ed|ment|ments)?)\b", re.IGNORECASE)
 LAPTOP_SERVER = "laptop"
+UPLOADED_TOOLS = {"documents__search", "documents__read_pages"}
 
 
 # A request about the user's own files on this computer ("search my downloads for ...", "on
@@ -490,12 +491,17 @@ def build_agent(
             keep.add(schedule_tools.CREATE)
         if wants_laptop_files(request):
             keep |= LAPTOP_TOOLS
+        if _UPLOADED.search(request):
+            # "In my uploaded handbook, what is ...": the documents tools ranked 11th-18th of
+            # 140 and fell out of the list (qwen3:8b then searched its notes; pdf_lookup 0/4)
+            keep |= UPLOADED_TOOLS
         drop = unwanted_servers(request)
         specs = [s for s in specs if s.server not in drop or s.qualified_name in used]
         intent = Intent.from_state(state.get("intent"))
         query = _turn_query(turn)
+        alt = None
         if intent is not None and intent.meaning.strip() != request.strip():
-            query = f"{intent.meaning}\n{query}"
+            alt = f"{intent.meaning}\n{query}"
         chosen = await selector.select(
             specs,
             query,
@@ -506,6 +512,7 @@ def build_agent(
             sticky_max=cfg.sticky_tools_max,
             fallback=hub.fallback_tools(),
             force_fallback=intent is not None and intent.kind == "fact",
+            alt_query=alt,
         )
         return chosen, True
 
@@ -626,12 +633,14 @@ def build_agent(
             ms=_ms(started),
             kind=intent.kind if intent else None,
             ambiguity=intent.ambiguity if intent else None,
+            missing=intent.missing[:60] if intent else None,
+            changes=bool(intent.changes) if intent else None,
             meaning=intent.meaning[:120] if intent else None,
         )
         if intent is None:
             return {}
         out: dict[str, Any] = {"intent": intent.to_state()}
-        if intent.ambiguity == "ask":
+        if intent.needs_question():
             out["messages"] = [AIMessage(intent.question)]
             return out
         guidance = intent_note(intent)
