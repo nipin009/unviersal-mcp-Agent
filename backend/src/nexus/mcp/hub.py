@@ -713,8 +713,9 @@ class MCPHub:
         return result
 
 
-def result_to_text(result: CallToolResult, max_chars: int) -> str:
-    """Flatten a CallToolResult to text for the LLM (text blocks, else structured JSON)."""
+def result_to_text(result: CallToolResult, max_chars: int, *, images_shown: bool = False) -> str:
+    """Flatten a CallToolResult to text for the LLM (text blocks, else structured JSON).
+    `images_shown`: the result's images were saved and are shown to the user in the chat."""
     import json
 
     parts: list[str] = []
@@ -726,6 +727,8 @@ def result_to_text(result: CallToolResult, max_chars: int) -> str:
             resource = getattr(block, "resource", None)
             if resource is not None and getattr(resource, "text", None):
                 parts.append(str(resource.text))
+            elif images_shown and btype in ("image", "resource"):
+                parts.append("[image: shown to the user in the chat]")
             elif btype == "resource_link":
                 parts.append(f"[resource link: {getattr(block, 'uri', '')}]")
             else:

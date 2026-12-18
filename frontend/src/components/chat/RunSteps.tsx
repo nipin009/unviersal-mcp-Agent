@@ -1,6 +1,5 @@
-import { Ban, Check, ChevronRight, CircleAlert, Clock, Download, Layers } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleAlert, Clock, Layers } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../../api/client";
 import { fmtMs } from "../../lib/format";
 import { serverName } from "../../lib/serverMeta";
 import { RiskBadge, ServerTile, Spinner } from "../ui";
@@ -110,7 +109,6 @@ export function StepRow({ step, last, onInspect }: { step: Step; last: boolean; 
         )}
         <ChevronRight size={13} className={`shrink-0 text-fg-subtle opacity-0 transition-[transform,opacity] group-hover/row:opacity-100 ${open ? "rotate-90 opacity-100" : ""}`} />
       </button>
-      {step.server === "reports" && step.result?.status === "success" && <ReportPreview content={step.result.content} />}
       {open && (
         <div className="animate-fade-in border-t border-border bg-surface-2/40 px-3 py-3">
           <StepDetail step={step} />
@@ -172,73 +170,6 @@ function Block({ label, text, note, tone }: { label: string; text: string; note?
         </button>
       )}
       {note && <p className="mt-1 text-[11px] text-fg-subtle">{note}</p>}
-    </div>
-  );
-}
-
-/** The file a reports tool made: a chart is shown, other files get a download button. */
-function ReportPreview({ content }: { content: string }) {
-  let path: string | undefined;
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (parsed && typeof parsed === "object" && typeof (parsed as { path?: unknown }).path === "string") path = (parsed as { path: string }).path;
-  } catch {
-    /* not JSON: nothing to show */
-  }
-  const isImage = path?.toLowerCase().endsWith(".png") ?? false;
-  const [url, setUrl] = useState<string>();
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!path || !isImage) return;
-    let revoked = false;
-    let objectUrl: string | undefined;
-    api
-      .reportFile(path)
-      .then((u) => {
-        if (revoked) URL.revokeObjectURL(u);
-        else setUrl((objectUrl = u));
-      })
-      .catch(() => setFailed(true));
-    return () => {
-      revoked = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [path, isImage]);
-
-  if (!path) return null;
-  const name = path.split("/").pop() ?? path;
-  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toUpperCase() : "FILE";
-  const download = async () => {
-    try {
-      const u = await api.reportFile(path);
-      const a = document.createElement("a");
-      a.href = u;
-      a.download = name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(u), 10_000);
-    } catch {
-      setFailed(true);
-    }
-  };
-
-  return (
-    <div className="space-y-2 border-t border-border px-3 py-3" data-testid="report-preview">
-      {isImage && url && <img src={url} alt={name} className="max-h-[28rem] animate-fade-in rounded-lg border border-border bg-white" />}
-      {isImage && !url && !failed && <div className="skeleton h-56 w-full max-w-lg" />}
-      <button
-        type="button"
-        onClick={download}
-        className="flex items-center gap-2.5 rounded-lg border border-border bg-surface-2 py-1.5 pr-3 pl-1.5 text-left transition-colors hover:border-border-strong"
-      >
-        <span className="flex size-8 items-center justify-center rounded-md bg-accent-soft font-mono text-[9.5px] font-semibold text-accent-fg">{ext}</span>
-        <span>
-          <span className="block text-[12.5px] font-medium text-fg">{name}</span>
-          <span className="block text-[11px] text-fg-subtle">Download</span>
-        </span>
-        <Download size={14} className="ml-2 text-fg-subtle" />
-      </button>
-      {failed && <span className="ml-2 text-[11.5px] text-danger">file not available</span>}
     </div>
   );
 }

@@ -56,6 +56,7 @@ class FakeHub:
         # tool -> confirmation rounds the "server" asks for before running (form elicitation)
         self.asks: dict[str, int] = {}
         self.answers: list[tuple[str, dict[str, Any], str | None]] = []
+        self.results: dict[str, CallToolResult] = {}  # tool -> what it returns (default: text)
         self._tools = {
             s.qualified_name: s
             for s in [
@@ -127,6 +128,8 @@ class FakeHub:
             self.asks[name] -= 1
             raise ToolInputRequired(name, f"state-{len(self.answers)}", {"approval_choice": ASK})
         self.calls.append((name, args))
+        if name in self.results:
+            return self.results[name]
         return CallToolResult(content=[TextContent(type="text", text=f"{name} ok {args}")])
 
 

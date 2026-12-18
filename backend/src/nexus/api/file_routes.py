@@ -1,5 +1,6 @@
 """Files the agent made (the `reports` MCP server): charts shown in the chat, and spreadsheets and
-documents to download. Only files under workspace/reports are served."""
+documents to download; also images tools returned (reports/images). Only files under
+workspace/reports are served."""
 
 from __future__ import annotations
 
@@ -15,6 +16,9 @@ router = APIRouter(prefix="/files", tags=["files"])
 
 MEDIA = {
     ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".pdf": "application/pdf",
@@ -39,6 +43,6 @@ async def get_report(path: str, user: CurrentUser, request: Request) -> FileResp
         file,
         media_type=media,
         filename=file.name,
-        content_disposition_type="inline" if media == "image/png" else "attachment",
-        headers={"Cache-Control": "private, max-age=3600"},
+        content_disposition_type="inline" if media.startswith("image/") else "attachment",
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
     )

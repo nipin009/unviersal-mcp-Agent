@@ -133,6 +133,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
                 status: e.status,
                 content: e.content,
                 truncated: e.truncated,
+                images: e.images,
               },
             ],
           };

@@ -763,8 +763,8 @@ could you tell me the target currency?". New eval task asks_unclear ("convert 10
   desktop folders, Tokyo weather, 250 USD in euros, recursion, "and of canada?", youtube.
   Wrong: asked for "pm of us" and "find my resume"; "population of georgia" answered for the
   country (said so). Fixes: the "ask" definition names both cases; the file-location guard.
-- Not yet measured after the fixes (testing on the local model stopped at the user's
-  request): rerun the probes, then the full eval (30 tasks). Selection 30/30, 327 unit tests.
+- Measured 2026-12-18: full eval 30/30 (881 s), selection 30/30, 327 unit tests. The
+  qwen3:8b probes above were not rerun.
 
 **Files page, open uploads (2026-12-13):** a Files page (sidebar, ⌘K, #/files) lists every upload
 in the database (type, size, pages, indexed passages, date, conversation; search, filter by
@@ -776,3 +776,15 @@ from them (`GET /documents/{id}/text`). Chat attachment chips open the same way.
 files listed, policy-manual.pdf opens as its pages' text. Integration: test_documents covers the
 new endpoints and privacy (another user gets 404). test_chat_with_uploaded_pdf already failed
 before this (its scripted model runs out of replies since the understand step was added).
+
+**Charts and images in the answer (2026-12-18):** a turn's outputs now show in the answer
+itself, below the reply text, not inside the tool-step card: charts and other pictures inline
+(open full size, download), spreadsheets and documents as download buttons
+(`components/chat/Outputs.tsx`). Images that any MCP tool returns (image content, or an
+embedded image resource) were dropped before ("[image omitted]"); now `mcp/images.py` saves
+them under workspace/reports/images (PNG, JPEG, WebP, GIF; ≤10 MB, ≤8 per result, named by
+hash), the ToolMessage artifact keeps their paths, and both the live `tool_result` event and
+stored messages carry `images`. The model sees only "[image: shown to the user in the chat]".
+`/files/reports` serves those types inline with nosniff. Checked live: "Make a bar chart of
+sales per region: North 120, …" shows the chart under the answer, still there after reload.
+332 unit tests. Not changed: charts are still static PNGs (no hover values or theming).

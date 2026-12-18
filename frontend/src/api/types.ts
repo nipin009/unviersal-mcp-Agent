@@ -49,6 +49,7 @@ export type Message =
       status: "success" | "error";
       content: string;
       truncated: boolean;
+      images?: string[]; // images the tool returned, shown in the answer
     };
 
 export type ToolMessage = Extract<Message, { role: "tool" }>;
@@ -270,7 +271,7 @@ export type RunEvent =
   | { type: "phase"; phase: RunPhase }
   | { type: "token"; text: string; message_id: string | null }
   | { type: "tool_call"; id: string; name: string; args: Record<string, unknown>; server: string | null; risk: Risk | null }
-  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean }
+  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean; images?: string[] }
   | { type: "message"; message: Message }
   | { type: "approval_required"; requests: ApprovalRequestItem[] }
   | { type: "error"; message: string }

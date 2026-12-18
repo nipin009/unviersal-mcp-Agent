@@ -31,6 +31,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -49,6 +50,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, interrupt
+from mcp.types import CallToolResult
 
 from nexus.agent.context import (
     AT_KEY,
@@ -76,6 +78,7 @@ from nexus.mcp.hub import (
     elicit_responses,
     result_to_text,
 )
+from nexus.mcp.images import save_images
 from nexus.mcp.local import ToolContext, tool_context
 from nexus.memory.store import MemoryStore
 from nexus.observability.logging import get_logger
@@ -259,6 +262,16 @@ class AgentConfig:
     # Keep earlier turns' tools bound (up to this many) so the prompt prefix stays identical
     # and the model server can reuse its cache of the conversation. 0 = select afresh each call.
     sticky_tools_max: int = 24
+    # Where images that tools return are saved for the chat to show (None: not saved).
+    workspace_dir: Path | None = None
+
+
+def _result_text(
+    result: CallToolResult, cap: int, workspace: Path | None
+) -> tuple[str, list[str]]:
+    """The result as text for the model, and the paths of its images saved for the chat."""
+    images = save_images(result, workspace) if workspace is not None else []
+    return result_to_text(result, cap, images_shown=bool(images)), images
 
 
 @dataclass
@@ -944,7 +957,7 @@ def build_agent(
                 return ToolMessage(
                     f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
-            text = result_to_text(result, result_cap(config))
+            text, images = _result_text(result, result_cap(config), cfg.workspace_dir)
             await _audit(
                 p,
                 args,
@@ -958,7 +971,7 @@ def build_agent(
                 tool_call_id=call_id,
                 name=name,
                 status="error" if result.is_error else "success",
-                artifact={"structured": result.structured_content, "args": args},
+                artifact={"structured": result.structured_content, "args": args, "images": images},
             )
 
         async def _audit(
@@ -1034,7 +1047,7 @@ def build_agent(
                     f"Tool call failed: {error}", tool_call_id=call_id, name=name, status="error"
                 )
             else:
-                text = result_to_text(result, result_cap(config))
+                text, images = _result_text(result, result_cap(config), cfg.workspace_dir)
                 if result.is_error:
                     status, error = "error", text[:500]
                 message = ToolMessage(
@@ -1042,7 +1055,11 @@ def build_agent(
                     tool_call_id=call_id,
                     name=name,
                     status="error" if result.is_error else "success",
-                    artifact={"structured": result.structured_content, "args": args},
+                    artifact={
+                        "structured": result.structured_content,
+                        "args": args,
+                        "images": images,
+                    },
                 )
             if audit is not None:
                 await audit(

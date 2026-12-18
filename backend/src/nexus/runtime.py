@@ -204,6 +204,7 @@ async def open_runtime(
             understand=settings.agent_understand,
             context_budget_tokens=settings.context_budget_tokens,
             recall_k=settings.memory_recall_k,
+            workspace_dir=settings.workspace_dir,
         ),
         checkpointer=checkpointer,
         audit=audit,

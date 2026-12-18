@@ -10,6 +10,7 @@ import { StepGroup } from "./RunSteps";
 import { buildStep } from "./steps";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
+import { Outputs, outputsOf } from "./Outputs";
 
 type Assistant = Extract<Message, { role: "assistant" }>;
 type User = Extract<Message, { role: "user" }>;
@@ -115,6 +116,7 @@ export function MessageList({
                       />
                     ),
                   )}
+                  <Outputs paths={outputsOf(turn.replies.flatMap((r) => r.m.tool_calls.map((c) => results.get(c.id)).filter((t) => t !== undefined)))} />
                   {last && pending && <ApprovalPanel key={pending.requests[0]?.tool_call_id} request={pending} onSubmit={onAnswer} />}
                   {live && draft && (
                     <div className="streaming">

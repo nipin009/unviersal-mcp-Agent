@@ -26,6 +26,12 @@ def message_text(content: Any) -> str:
     return str(content)
 
 
+def tool_images(m: ToolMessage) -> list[str]:
+    """Images the tool returned, saved for the chat (paths under the workspace)."""
+    images = m.artifact.get("images") if isinstance(m.artifact, dict) else None
+    return [i for i in images if isinstance(i, str)] if isinstance(images, list) else []
+
+
 def serialize_message(m: BaseMessage) -> dict[str, Any] | None:
     out = _serialize(m)
     if out is not None and (at := m.response_metadata.get(AT_KEY)):
@@ -53,6 +59,7 @@ def _serialize(m: BaseMessage) -> dict[str, Any] | None:
         return {
             "id": m.id,
             "role": "tool",
+            "images": tool_images(m),
             "tool_call_id": m.tool_call_id,
             "name": m.name,
             "status": m.status,
