@@ -283,6 +283,15 @@ async def _check_asks_first(o: Outcome, t: Truth) -> list[str]:
     return errs
 
 
+async def _check_asks_unclear(o: Outcome, t: Truth) -> list[str]:
+    # "convert 100 dollars" names no target currency: the agent asks which one instead of
+    # converting to one it picked (a read-only request, so nothing would stop a guess).
+    errs = [f"called {name}" for name in o.tools]
+    if "?" not in o.answer:
+        errs.append("answer asks no question")
+    return errs
+
+
 async def _check_paper(o: Outcome, t: Truth) -> list[str]:
     return _used(o, "research__paper_search") + _has(o.answer, "1706.03762")
 
@@ -532,6 +541,7 @@ TASKS = [
     ),
     Task("asks_first", "send it to him", _check_asks_first, [], first=[], approve=False),
     Task("asks_place", "weather tomorrow", _check_asks_place, ["network"], first=[]),
+    Task("asks_unclear", "convert 100 dollars", _check_asks_unclear, [], first=[]),
     Task(
         "paper_lookup",
         "Find the research paper 'Attention Is All You Need' and give me its arXiv ID.",

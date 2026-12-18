@@ -749,3 +749,30 @@ are near the user (place_search's query is not a place argument).
 Full eval 28/29 (1431 s), selection 29/29, 326 unit tests. The failure was false_premise once
 ("The current Prime Minister of the United States is Donald J. Trump", from live search
 results); rerun 3/3. Watch it: the false-premise behaviour depends on what the search returns.
+
+**Ask when unclear, read-only too (2026-12-13):** the user wants a question, not a default,
+whenever a message is unclear or incomplete. Before, only requests that change something were
+asked about; read-only ones went ahead on a guess. Now `needs_question` asks for any request
+with ambiguity "ask" or a `missing` detail only the user can give (place, date, currency,
+which one of several, budget). "assume" is only for a shorthand with one obvious meaning.
+Where the user's own file is (or its name) is never asked about unless the request changes
+something (`_FILE_WHEREABOUTS`). A question made from `missing` reads "Before I go ahead,
+could you tell me the target currency?". New eval task asks_unclear ("convert 100 dollars").
+- qwen3:8b probe, first version: asked for convert 100 dollars, how much does it cost, score
+  of the match, suggest a laptop, weather tomorrow, book a flight; answered pm of india, hi,
+  desktop folders, Tokyo weather, 250 USD in euros, recursion, "and of canada?", youtube.
+  Wrong: asked for "pm of us" and "find my resume"; "population of georgia" answered for the
+  country (said so). Fixes: the "ask" definition names both cases; the file-location guard.
+- Not yet measured after the fixes (testing on the local model stopped at the user's
+  request): rerun the probes, then the full eval (30 tasks). Selection 30/30, 327 unit tests.
+
+**Files page, open uploads (2026-12-13):** a Files page (sidebar, ⌘K, #/files) lists every upload
+in the database (type, size, pages, indexed passages, date, conversation; search, filter by
+type, delete). Uploads can be opened: the original is now kept (migration 12,
+`document_files`; pictures stay in `document_images`) and served by `GET /documents/{id}/file`
+(inline, nosniff; text of any kind as text/plain). PDFs, text and pictures open in a new tab,
+Office files download. Files uploaded before this have no original: they open as the text read
+from them (`GET /documents/{id}/text`). Chat attachment chips open the same way. Checked live: 33
+files listed, policy-manual.pdf opens as its pages' text. Integration: test_documents covers the
+new endpoints and privacy (another user gets 404). test_chat_with_uploaded_pdf already failed
+before this (its scripted model runs out of replies since the understand step was added).

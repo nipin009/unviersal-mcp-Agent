@@ -59,3 +59,23 @@ test("attach a picture, see its preview, ask about it", async ({ page }) => {
   await expect(answer).toContainText("400.50");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/10-picture-answer.png` });
 });
+
+test("the Files page lists uploads and opens their conversation", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
+  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "New chat" }).first().click();
+  await page.getByTestId("file-input").setInputFiles(HANDBOOK);
+  const chip = page.getByTestId("attachment").filter({ hasText: "orion-handbook.pdf" });
+  await expect(chip).toHaveAttribute("data-status", "ready", { timeout: 120_000 });
+
+  await page.getByRole("button", { name: "Files" }).first().click();
+  await expect(page.getByTestId("files-panel")).toBeVisible();
+  await expect(page.getByTestId("files-totals")).toContainText("Indexed passages");
+  const row = page.getByTestId("file-row").filter({ hasText: "orion-handbook.pdf" }).first();
+  await expect(row).toContainText("5 pages");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/11-files.png` });
+  await page.getByLabel("Search files").fill("no-such-file");
+  await expect(page.getByText("No files match.")).toBeVisible();
+});

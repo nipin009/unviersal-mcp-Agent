@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { Activity, Blocks, Brain, CalendarClock, Cloud, Cpu, KeyRound, MessageSquare, Monitor, Moon, PanelLeft, Search, SquarePen, Sun } from "lucide-react";
+import { Activity, Blocks, Brain, CalendarClock, Cloud, Cpu, FolderOpen, KeyRound, MessageSquare, Monitor, Moon, PanelLeft, Search, SquarePen, Sun } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { ModelOption, ServerStatus, Thread } from "../../api/types";
@@ -130,6 +130,9 @@ export function CommandPalette({
           </Item>
           <Item icon={<Brain size={15} />} onSelect={run(() => onNav("memory"))}>
             Memory
+          </Item>
+          <Item icon={<FolderOpen size={15} />} onSelect={run(() => onNav("files"))}>
+            Files
           </Item>
         </Command.Group>
 

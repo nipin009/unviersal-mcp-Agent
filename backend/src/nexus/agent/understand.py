@@ -9,8 +9,10 @@ means:
 - meaning: the request rewritten to stand alone (abbreviations spelled out, follow-ups filled
   in from the conversation). Tool selection ranks tools against it: "pm of us" matched the
   clock tools ("pm" as the hour) and "of u.s." matched nothing.
-- ambiguity: none | assume | ask. "assume" answers the most likely reading and says which;
-  "ask" replies with one clarifying question and acts on nothing.
+- ambiguity: none | assume | ask. "assume" is for a shorthand with one obvious meaning and
+  says the reading; "ask" replies with one clarifying question and acts on nothing.
+- missing: details only the user can give (a place, a date, which one of several). The user
+  gets a question instead of an answer built on a value the model picked.
 
 A reply that does not parse leaves the turn as it would be without this step.
 """
@@ -45,20 +47,43 @@ changes: true if doing it would send, book, buy, pay, post, delete or change som
 (a message, an event, a file, an account); false if it only reads, finds or looks up.
 ambiguity, one of:
 - none: one clear reading
-- assume: several readings, but one is clearly the most likely: take it
-- ask: the readings lead to different actions and a wrong guess would be costly or could not \
-be undone (deleting, sending, paying)
+- assume: only a shorthand with one obvious meaning (an abbreviation, a short follow-up the \
+conversation explains): anyone asking would want the same answer
+- ask: the message can reasonably mean different things that need different answers or \
+actions (which Georgia, which match, which account), or it is too vague to act on. Not when \
+a tool settles it: a question that may rest on something untrue ("pm of us": look it up, the \
+US has a president) or the user's own file or item ("find my resume": search for it)
 meaning: the user's request rewritten as one complete request that makes sense on its own \
 (spell out abbreviations, fill in what a short follow-up refers to from the conversation). \
 It is the user's request, not your answer and not a question to the user.
 assumption: for assume, the reading you took, in a few words.
-missing: for a task, the details needed to do it that neither the message nor the \
-conversation gives and that you must not guess (which file, which person or address, \
-which place, which date or time, which account or service). Not what a tool can find out \
-(where a file is, a fact to look up): searching is part of the task. Leave it out when \
-nothing is.
+missing: the details needed to answer or do it that neither the message nor the \
+conversation gives and that only the user can tell you (which place, which date or time, \
+which person or address, which file or item of several, an amount, a currency, a budget). \
+If you would have to pick a value yourself (a city, a currency, a date, a default), it is \
+missing: don't pick one. Not what a tool can find out (where a file is, what a folder holds, \
+a fact to look up): searching is part of the task. Leave it out when nothing is.
 question: when ambiguity is ask or something is missing, one short, friendly question to \
 the user that names what you need, e.g. "Which file should I send, and to whom?"."""
+
+
+# A missing detail that is only where the user's own file or folder is, or its name.
+_FILE_WHEREABOUTS = re.compile(
+    r"\b(?:location|path|where|name|called)\b.*\b(?:file|document|folder|directory|resume|cv)s?\b"
+    r"|\b(?:file|document|folder|directory|resume|cv)s?\b.*\b(?:location|path|name)\b",
+    re.IGNORECASE,
+)
+_DETERMINERS = ("the ", "a ", "an ", "which ", "what ", "where ", "when ", "who ", "how ", "your ")
+
+
+def _need(missing: str) -> str:
+    """A missing detail as the object of "could you tell me ...": "Target currency." ->
+    "the target currency"."""
+    need = missing.strip().rstrip(".?! ")
+    if not need:
+        return "a little more about what you want"
+    need = need[0].lower() + need[1:]
+    return need if need.startswith(_DETERMINERS) else f"the {need}"
 
 
 @dataclass(frozen=True)
@@ -72,17 +97,10 @@ class Intent:
     changes: str = ""  # "true" when doing it would send, book, delete, pay or change something
 
     def needs_question(self) -> bool:
-        """Ask instead of acting: a costly guess, or a missing detail for something that
-        changes the world. qwen3:8b also named details a search finds ("find my resume":
-        "the exact location"; "how many folders on desktop": "the exact path"), so for
-        requests that only read, a missing detail is assumed and said instead."""
-        # Read-only requests are never asked about: qwen3:8b also said "ask" for "according to
-        # the transcript of <url>, what is the singer never gonna do?" (to confirm the video).
-        return (
-            bool(self.question)
-            and self.changes == "true"
-            and (self.ambiguity == "ask" or bool(self.missing))
-        )
+        """Ask instead of acting when the message is unclear or a detail only the user knows
+        is missing, whether the request changes something or only reads: an answer built on a
+        guessed city, currency or reading is not what the user asked for."""
+        return bool(self.question) and (self.ambiguity == "ask" or bool(self.missing))
 
     def to_state(self) -> dict[str, str]:
         return asdict(self)
@@ -122,22 +140,21 @@ def parse_intent(text: str) -> Intent | None:
     if missing.lower() in ("none", "nothing", "n/a"):
         missing = ""
     changes = "true" if str(data.get("changes")).strip().lower() == "true" else ""
+    if not changes and _FILE_WHEREABOUTS.search(missing or question):
+        # where the user's own file is, or what it is called, is what the search finds:
+        # qwen3:8b asked "the specific location or name of the resume file" for "find my resume"
+        missing = question = ""
+        if ambiguity == "ask":
+            ambiguity = "none"
     if ambiguity == "assume" and not assumption:
         ambiguity = "none"
-    if not question and (ambiguity == "ask" or (changes and missing)):
+    if not question and (ambiguity == "ask" or missing):
         # qwen3:8b often names what is missing but leaves the question out, then goes ahead
         # ("book a meeting with John" -> a web search for how to book a meeting)
         if missing.endswith("?"):
             question = missing
         else:
-            need = missing.rstrip(". ") or "a little more about what you want"
-            question = f"Before I go ahead, I need to know: {need[0].lower() + need[1:]}."
-    if not changes and ambiguity == "ask":
-        # a read-only request: go ahead on the most likely reading instead of asking
-        ambiguity = "assume" if assumption else "none"
-    # A read-only request with something missing just goes ahead (the tools often find it):
-    # turned into an assumption note ("not given: the specific file or section"), it left
-    # qwen3:8b with an empty reply after one failed document search (pdf_lookup 0/3).
+            question = f"Before I go ahead, could you tell me {_need(missing)}?"
     return Intent(
         kind, meaning[:500], ambiguity, assumption[:200], question[:300], missing[:200], changes
     )

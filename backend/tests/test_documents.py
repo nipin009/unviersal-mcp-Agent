@@ -213,6 +213,13 @@ async def test_documents_are_private_and_deletable(test_settings: Settings) -> N
     async with app_with(test_settings, []) as (client, _):
         h = await login(client)
         doc = await upload(client, h, REPORT, "private.pdf", None)
+        # The PDF is kept as uploaded, to open in the browser, and its text page by page.
+        f = await client.get(f"/documents/{doc['id']}/file", headers=h)
+        assert f.status_code == 200 and f.content == REPORT
+        assert f.headers["content-type"] == "application/pdf"
+        assert f.headers["content-disposition"].startswith("inline;")
+        text = (await client.get(f"/documents/{doc['id']}/text", headers=h)).json()
+        assert len(text["pages"]) == 3 and "48 million" in text["pages"][1]
         bad = await client.post(
             "/documents",
             headers=h,
@@ -229,6 +236,9 @@ async def test_documents_are_private_and_deletable(test_settings: Settings) -> N
         await pool.close()
         other = await login(client, email, "another long password")
         assert (await client.get(f"/documents/{doc['id']}", headers=other)).status_code == 404
+        for part in ("file", "text"):
+            r = await client.get(f"/documents/{doc['id']}/{part}", headers=other)
+            assert r.status_code == 404
         assert (await client.delete(f"/documents/{doc['id']}", headers=other)).status_code == 404
         assert (await client.get("/documents", headers=other)).json() == []
 
@@ -239,7 +249,7 @@ async def test_documents_are_private_and_deletable(test_settings: Settings) -> N
         me = (await client.get("/auth/me", headers=other)).json()
         tool_context.set(ToolContext(me["id"], None))
         r = await rt.hub.call_tool("documents__search", {"query": "warranty"})
-        assert "No passages found" in r.content[0].text
+        assert "no passages found" in r.content[0].text.lower()
         admin = (await client.get("/auth/me", headers=h)).json()
         tool_context.set(ToolContext(admin["id"], None))
         r = await rt.hub.call_tool(

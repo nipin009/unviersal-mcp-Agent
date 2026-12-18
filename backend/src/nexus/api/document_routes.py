@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 
@@ -77,6 +78,35 @@ async def get_image(doc_id: uuid.UUID, user: CurrentUser, request: Request) -> R
     return Response(
         data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
     )
+
+
+@router.get("/{doc_id}/file")
+async def get_file(doc_id: uuid.UUID, user: CurrentUser, request: Request) -> Response:
+    """The file as uploaded, to open (PDF, text) or download (Office)."""
+    lib = _library(request)
+    doc = await lib.get(str(user.id), str(doc_id))
+    found = await lib.original(str(user.id), str(doc_id)) if doc is not None else None
+    if doc is None or found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the original file is not kept")
+    content_type, data = found
+    return Response(
+        data,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(doc.filename)}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@router.get("/{doc_id}/text")
+async def get_text(doc_id: uuid.UUID, user: CurrentUser, request: Request) -> dict[str, Any]:
+    """The text read from the file, page by page (for files whose original isn't kept)."""
+    pages = await _library(request).page_texts(str(user.id), str(doc_id))
+    if pages is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "document not found")
+    return {"pages": pages}
 
 
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)

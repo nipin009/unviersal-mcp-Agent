@@ -6,7 +6,8 @@ export type Route =
   | { view: "integrations"; server: string | null }
   | { view: "activity" }
   | { view: "schedules" }
-  | { view: "memory" };
+  | { view: "memory" }
+  | { view: "files" };
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#/, "");
@@ -20,6 +21,7 @@ export function parseHash(hash: string): Route {
     case "activity":
     case "schedules":
     case "memory":
+    case "files":
       return { view: parts[0] };
     default:
       return { view: "chat", threadId: null };

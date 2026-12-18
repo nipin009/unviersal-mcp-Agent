@@ -172,6 +172,12 @@ class DocumentLibrary:
                     ),
                 )
             ).fetchone()
+            if kind != "image":  # a picture is kept as a normalized JPEG once it is read
+                await conn.execute(
+                    "INSERT INTO document_files (document_id, content_type, data) "
+                    "VALUES (%s, %s, %s)",
+                    (doc_id, CONTENT_TYPES.get(kind, "application/octet-stream"), data),
+                )
         assert row is not None
         task = asyncio.create_task(self._ingest(doc_id, filename, data), name=f"ingest:{doc_id}")
         self._tasks.add(task)
@@ -416,6 +422,45 @@ class DocumentLibrary:
                 )
             ).fetchone()
         return bytes(row["data"]) if row else None
+
+
+    async def original(self, user_id: str | None, doc_id: str) -> tuple[str, bytes] | None:
+        """The file as uploaded (content type, bytes); None for pictures (see `image`) and
+        for files uploaded before originals were kept."""
+        if await self.get(user_id, doc_id) is None:
+            return None
+        async with self.pool.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT content_type, data FROM document_files WHERE document_id = %s",
+                    (doc_id,),
+                )
+            ).fetchone()
+        return (str(row["content_type"]), bytes(row["data"])) if row else None
+
+    async def page_texts(self, user_id: str | None, doc_id: str) -> list[str] | None:
+        """The text read from each page, slide or part, in order."""
+        if await self.get(user_id, doc_id) is None:
+            return None
+        async with self.pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT text FROM document_pages WHERE document_id = %s ORDER BY page",
+                    (doc_id,),
+                )
+            ).fetchall()
+        return [str(r["text"]) for r in rows]
+
+
+# How a kept original is served. Text of any kind (HTML, code, ...) is served as plain text,
+# never rendered.
+CONTENT_TYPES = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "text": "text/plain; charset=utf-8",
+}
 
 
 def _vec(v: list[float]) -> str:

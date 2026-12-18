@@ -4,6 +4,7 @@ import {
   Brain,
   CalendarClock,
   Check,
+  FolderOpen,
   LogOut,
   Monitor,
   Moon,
@@ -25,7 +26,7 @@ import type { ThemePref } from "../lib/theme";
 import { Logo } from "./shell/Logo";
 import { IconButton, Kbd, Menu, MenuContent, MenuItem, MenuLabel, MenuRadio, MenuSeparator, MenuTrigger, Skeleton, StatusDot, Tooltip, useConfirm, type Tone } from "./ui";
 
-export type NavKey = "integrations" | "schedules" | "activity" | "memory";
+export type NavKey = "integrations" | "schedules" | "activity" | "memory" | "files";
 
 export function Sidebar({
   threads,
@@ -129,6 +130,7 @@ export function Sidebar({
         <RailItem icon={<CalendarClock size={16} />} label="Scheduled tasks" active={current === "schedules"} onClick={() => onNav("schedules")} />
         <RailItem icon={<Activity size={16} />} label="Activity" active={current === "activity"} onClick={() => onNav("activity")} />
         <RailItem icon={<Brain size={16} />} label="Memory" active={current === "memory"} onClick={() => onNav("memory")} />
+        <RailItem icon={<FolderOpen size={16} />} label="Files" active={current === "files"} onClick={() => onNav("files")} />
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -246,6 +248,7 @@ export function Sidebar({
         <NavItem icon={<CalendarClock size={15} />} label="Scheduled tasks" active={current === "schedules"} onClick={() => onNav("schedules")} />
         <NavItem icon={<Activity size={15} />} label="Activity" active={current === "activity"} onClick={() => onNav("activity")} />
         <NavItem icon={<Brain size={15} />} label="Memory" active={current === "memory"} onClick={() => onNav("memory")} />
+        <NavItem icon={<FolderOpen size={15} />} label="Files" active={current === "files"} onClick={() => onNav("files")} />
       </div>
 
       <div className="border-t border-border p-2">

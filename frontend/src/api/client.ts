@@ -133,6 +133,14 @@ export const api = {
     if (!res.ok) throw await errorFrom(res);
     return URL.createObjectURL(await res.blob());
   },
+  /** An uploaded file as uploaded (PDF, text, Office), as an object URL; 404 when not kept. */
+  documentFile: async (id: string): Promise<string> => {
+    const res = await fetch(BASE + `/documents/${id}/file`, { headers: headers(false) });
+    if (!res.ok) throw await errorFrom(res);
+    return URL.createObjectURL(await res.blob());
+  },
+  /** The text read from an uploaded file, page by page. */
+  documentText: (id: string) => request<{ pages: string[] }>("GET", `/documents/${id}/text`),
   /** A file the agent made (reports server), e.g. "reports/sales.png", as an object URL. */
   reportFile: async (path: string): Promise<string> => {
     const res = await fetch(BASE + `/files/reports?path=${encodeURIComponent(path)}`, { headers: headers(false) });

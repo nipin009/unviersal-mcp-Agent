@@ -137,8 +137,10 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 ## Using the app
 
 The web app (`make web`, http://localhost:5173) has a sidebar with your conversations (grouped
-by date, searchable) and four pages: **Integrations** (every MCP server, its sign-in, usage and
-tools), **Scheduled tasks**, **Activity** and **Memory**.
+by date, searchable) and five pages: **Integrations** (every MCP server, its sign-in, usage and
+tools), **Scheduled tasks**, **Activity**, **Memory** and **Files** (every uploaded file stored in
+the database: type, size, pages, indexed passages, the conversation it came from; search,
+filter by type, delete).
 
 - **Chat.** Answers stream in; the tools the agent uses appear as steps with their arguments,
   result and timing, and a status line says what it is doing (getting ready, thinking, using
@@ -351,6 +353,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_AGENT_MAX_STEPS` | `15` | model calls per message |
 | `NEXUS_MEMORY_ENABLED` | `true` | long-term memory |
 | `NEXUS_DOCUMENTS_MAX_MB` | `25` | largest upload |
+| `NEXUS_DOCUMENTS_MAX_PAGES` | `500` | longest PDF accepted (pages) |
 | `NEXUS_SCHEDULER_ENABLED` | `true` | scheduled tasks (checked every `NEXUS_SCHEDULER_INTERVAL_S`, 30 s) |
 | `NEXUS_AGENT_PLANNER`, `NEXUS_AGENT_REFLECT` | `off`, `false` | planning and self-check steps |
 | `NEXUS_AGENT_GROUND_ANSWERS` | `true` | answers about the world must come from a lookup tool, not the model's memory |
@@ -403,7 +406,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
 - **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
   tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
-- **Evaluations:** `uv run nexus eval` runs 29 real tasks (SQL, multi-step SQL to file and to
+- **Evaluations:** `uv run nexus eval` runs 30 real tasks (SQL, multi-step SQL to file and to
   note, time zones, browser, PDF, a receipt picture (OCR), counting shapes in a picture (vision
   model), web search, library docs, interest calculation, currency, weather, Wikipedia, paper
   lookup, YouTube, directions, a CSV file, a chart, a schedule, a reminder, Python, git

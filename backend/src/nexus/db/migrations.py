@@ -216,6 +216,17 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         "one-time scheduled tasks (reminders): days = 'once' on a local date",
         "ALTER TABLE schedules ADD COLUMN on_date DATE;",
     ),
+    (
+        12,
+        "uploaded files kept as uploaded, so the user can open them (pictures: document_images)",
+        """
+        CREATE TABLE document_files (
+            document_id   UUID PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+            content_type  TEXT NOT NULL,
+            data          BYTEA NOT NULL
+        );
+        """,
+    ),
 ]
 
 

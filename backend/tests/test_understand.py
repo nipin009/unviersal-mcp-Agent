@@ -54,32 +54,52 @@ def test_parse_intent() -> None:
     )
 
 
-def test_missing_details_mean_a_question_only_for_changes() -> None:
+def test_missing_details_or_an_unclear_message_mean_a_question() -> None:
     meeting = parse_intent(
         '{"kind": "task", "changes": true, "meaning": "book a meeting with John",'
         ' "missing": "The date and time."}'
     )
     assert meeting is not None and meeting.needs_question()
-    assert meeting.question == "Before I go ahead, I need to know: the date and time."
+    assert meeting.question == "Before I go ahead, could you tell me the date and time?"
+    currency = parse_intent('{"kind": "task", "meaning": "convert", "missing": "Target currency."}')
+    assert currency is not None
+    assert currency.question == "Before I go ahead, could you tell me the target currency?"
     send = parse_intent(
         '{"kind": "task", "changes": true, "meaning": "send it",'
         ' "missing": "Which file should I send, and to whom?"}'
     )
     assert send is not None and send.question == "Which file should I send, and to whom?"
-    # reading only: go ahead, and say what was taken
+    # reading only, too: no answer built on a currency the model picked
+    convert = parse_intent(
+        '{"kind": "task", "changes": false, "meaning": "convert 100 US dollars",'
+        ' "missing": "the target currency", "question": "Which currency should I convert to?"}'
+    )
+    assert convert is not None and convert.needs_question()
+    assert convert.question == "Which currency should I convert to?"
+    georgia = parse_intent(
+        '{"kind": "fact", "ambiguity": "ask", "meaning": "population of Georgia",'
+        ' "question": "The country or the US state?"}'
+    )
+    assert georgia is not None and georgia.needs_question() and georgia.ambiguity == "ask"
+    # a shorthand with one obvious reading goes ahead and says it
+    pm = parse_intent(
+        '{"kind": "fact", "ambiguity": "assume", "meaning": "Who is the PM of India?",'
+        ' "assumption": "pm = prime minister"}'
+    )
+    assert pm is not None and not pm.needs_question()
+    # where the user's own file is: the search finds it
     resume = parse_intent(
-        '{"kind": "task", "changes": false, "meaning": "find the resume",'
-        ' "missing": "The exact location."}'
+        '{"kind": "task", "ambiguity": "ask", "meaning": "find the resume",'
+        ' "missing": "The specific location or name of the resume file."}'
     )
-    assert resume is not None and not resume.needs_question()
-    assert (resume.ambiguity, resume.assumption) == ("none", "")  # just go and find it
-    # ask is for requests that change something; reading-only ones go ahead
-    assert Intent("task", "m", "ask", question="Which one?", changes="true").needs_question()
-    video = parse_intent(
-        '{"kind": "task", "changes": false, "ambiguity": "ask", "meaning": "read the transcript",'
-        ' "question": "Is it the Rick Astley video?"}'
+    assert resume is not None and not resume.needs_question() and resume.ambiguity == "none"
+    sent = parse_intent(  # unless it is about to be sent somewhere
+        '{"kind": "task", "changes": true, "meaning": "send my resume",'
+        ' "missing": "the name of the file and the recipient"}'
     )
-    assert video is not None and not video.needs_question() and video.ambiguity == "none"
+    assert sent is not None and sent.needs_question()
+    # nothing to ask without a question or a reason for one
+    assert not Intent("task", "find my resume").needs_question()
 
 
 def test_intent_note() -> None:
@@ -106,6 +126,24 @@ async def test_a_needed_question_is_asked_and_nothing_is_done() -> None:
     assert out["messages"][-1].content == "Which file?"
     assert hub.calls == []
     assert len(model.seen) == 1  # only the understanding call
+
+
+async def test_an_unclear_question_that_only_reads_is_asked_about_too() -> None:
+    """"population of georgia": a fact, so normally searched first; unclear, so asked."""
+    agent, hub, model, cfg = make(
+        [
+            intent(
+                kind="fact",
+                meaning="What is the population of Georgia?",
+                ambiguity="ask",
+                question="Do you mean the country Georgia or the US state?",
+            )
+        ]
+    )
+    out = await agent.ainvoke(turn("population of georgia"), cfg)
+    assert out["messages"][-1].content == "Do you mean the country Georgia or the US state?"
+    assert hub.calls == []  # no search on a guessed reading
+    assert len(model.seen) == 1
 
 
 async def test_a_fact_no_tool_covers_is_searched_first_for_its_meaning() -> None:

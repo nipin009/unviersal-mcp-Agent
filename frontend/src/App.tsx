@@ -17,6 +17,7 @@ import { LoginPage } from "./views/LoginPage";
 const ActivityView = lazy(() => import("./views/ActivityView").then((m) => ({ default: m.ActivityView })));
 const IntegrationsView = lazy(() => import("./views/IntegrationsView").then((m) => ({ default: m.IntegrationsView })));
 const MemoryView = lazy(() => import("./views/MemoryView").then((m) => ({ default: m.MemoryView })));
+const FilesView = lazy(() => import("./views/FilesView").then((m) => ({ default: m.FilesView })));
 const SchedulesView = lazy(() => import("./views/SchedulesView").then((m) => ({ default: m.SchedulesView })));
 const CommandPalette = lazy(() => import("./components/shell/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 
@@ -217,6 +218,8 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
               <SchedulesView onOpenThread={(id) => void loadThreads().then(() => openThread(id))} />
             ) : route.view === "memory" ? (
               <MemoryView />
+            ) : route.view === "files" ? (
+              <FilesView threads={threads} onOpenThread={(id) => openThread(id)} />
             ) : active ? (
               <ChatView
                 key={active.id}

@@ -2,6 +2,7 @@ import { AlertCircle, FileSpreadsheet, FileText, Image as ImageIcon, Presentatio
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { DocumentInfo } from "../api/types";
+import { useDocumentOpener } from "./DocumentOpener";
 import { Spinner } from "./ui";
 
 /** What can be attached: PDFs, pictures, Office files and text (the server checks the content). */
@@ -90,9 +91,11 @@ export function AttachmentBar({
   onRemove: (id: string) => void;
   onDismissError: () => void;
 }) {
+  const opener = useDocumentOpener();
   if (!docs.length && !error) return null;
   return (
     <div className="flex flex-wrap gap-2 px-3 pt-3" data-testid="attachments">
+      {opener.viewer}
       {docs.map((d) => (
         <div
           key={d.id}
@@ -111,11 +114,19 @@ export function AttachmentBar({
             ) : d.kind === "image" ? (
               <Thumbnail id={d.id} name={d.filename} />
             ) : (
-              <KindIcon kind={d.kind} />
+              <button type="button" className="flex size-full items-center justify-center" onClick={() => void opener.open(d)} aria-label={`Open ${d.filename}`}>
+                <KindIcon kind={d.kind} />
+              </button>
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12.5px] font-medium text-fg">{d.filename}</div>
+            {d.status === "ready" ? (
+              <button type="button" onClick={() => void opener.open(d)} className="block max-w-full truncate text-left text-[12.5px] font-medium text-fg hover:text-accent-fg hover:underline" title={`Open ${d.filename}`}>
+                {d.filename}
+              </button>
+            ) : (
+              <div className="truncate text-[12.5px] font-medium text-fg">{d.filename}</div>
+            )}
             <div className={`truncate text-[11px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
               {d.status === "processing" ? (
                 <span className="text-shimmer">{d.kind === "image" ? "Looking at the picture…" : "Reading and indexing…"}</span>
@@ -164,13 +175,13 @@ const KIND: Record<DocumentInfo["kind"], string> = {
   text: "text",
 };
 
-function sizeLabel(d: DocumentInfo): string {
+export function sizeLabel(d: DocumentInfo): string {
   const kind = KIND[d.kind] ?? d.kind;
   if (d.unit === "image" || (d.unit === "part" && d.pages === 1)) return kind;
   return `${kind}, ${d.pages} ${d.unit}${d.pages === 1 ? "" : "s"}`;
 }
 
-function KindIcon({ kind }: { kind: DocumentInfo["kind"] }) {
+export function KindIcon({ kind }: { kind: DocumentInfo["kind"] }) {
   const cls = "shrink-0 text-accent-fg";
   if (kind === "xlsx") return <FileSpreadsheet size={15} className={cls} aria-hidden />;
   if (kind === "pptx") return <Presentation size={15} className={cls} aria-hidden />;
@@ -178,7 +189,7 @@ function KindIcon({ kind }: { kind: DocumentInfo["kind"] }) {
 }
 
 /** A small preview of an uploaded picture (fetched with the session's token). */
-function Thumbnail({ id, name }: { id: string; name: string }) {
+export function Thumbnail({ id, name }: { id: string; name: string }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
