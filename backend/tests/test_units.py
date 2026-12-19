@@ -92,6 +92,64 @@ def test_clean_schema_and_llm_tool() -> None:
     assert clean_schema(union) == union  # real unions are kept
 
 
+def test_number_enums_become_text_gemini_accepts() -> None:
+    from langchain_google_genai._function_utils import convert_to_genai_function_declarations
+
+    veg = {"type": "number", "description": "Veg filter flag.", "enum": [0, 1]}
+    assert clean_schema(veg) == {
+        "type": "number",
+        "description": "Veg filter flag. Allowed values: 0, 1.",
+    }
+    assert clean_schema({"type": "boolean", "enum": [True]}) == {
+        "type": "boolean",
+        "description": "Allowed values: true.",
+    }
+    words = {"type": "string", "enum": ["a", "b"]}
+    assert clean_schema(words) == words
+    spec = ToolSpec(
+        "swiggy-food",
+        "search_menu",
+        "swiggy-food__search_menu",
+        "Search dishes.",
+        {"type": "object", "properties": {"vegFilter": veg}},
+        None,
+    )
+    convert_to_genai_function_declarations([to_llm_tool(spec)])  # raised ValidationError before
+
+
+def test_required_choices_move_to_description() -> None:
+    from langchain_google_genai._function_utils import convert_to_genai_function_declarations
+
+    schema = {  # Swiggy search_restaurants
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "addressId": {"type": "string"},
+            "latitude": {"type": "number"},
+            "longitude": {"type": "number"},
+        },
+        "required": ["query"],
+        "anyOf": [{"required": ["addressId"]}, {"required": ["latitude", "longitude"]}],
+    }
+    spec = ToolSpec(
+        "swiggy-food",
+        "search_restaurants",
+        "swiggy-food__search_restaurants",
+        "Search.",
+        schema,
+        None,
+    )
+    tool = to_llm_tool(spec)["function"]
+    assert "anyOf" not in tool["parameters"] and tool["parameters"]["required"] == ["query"]
+    assert tool["description"] == "Search. Give addressId, or latitude and longitude."
+    [decl] = convert_to_genai_function_declarations([to_llm_tool(spec)])[0].function_declarations
+    assert decl.parameters is not None and decl.parameters.type == "OBJECT"  # was typeless
+    # a real union of shapes is left alone
+    shapes = {**schema, "anyOf": [{"type": "object", "required": ["addressId"]}]}
+    kept = ToolSpec("s", "t", "s__t", "d", shapes, None)
+    assert "anyOf" in to_llm_tool(kept)["function"]["parameters"]
+
+
 def test_result_to_text() -> None:
     r = CallToolResult(
         content=[

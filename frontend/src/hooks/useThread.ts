@@ -134,6 +134,9 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
                 content: e.content,
                 truncated: e.truncated,
                 images: e.images,
+                payment: e.payment,
+                cards: e.cards,
+                map: e.map,
               },
             ],
           };

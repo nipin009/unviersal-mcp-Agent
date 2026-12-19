@@ -151,6 +151,7 @@ export function ChatView({
             now={now}
             onAnswer={answer}
             onInspect={(id) => setSelectedStep(id)}
+            onPick={(line) => composer.current?.insert(line)}
             status={<StatusLine phase={phase} tools={tools} />}
             onRetry={(content) => {
               follow.current = true;

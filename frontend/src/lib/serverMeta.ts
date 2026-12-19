@@ -19,6 +19,10 @@ const NAMES: Record<string, string> = {
   drive: "Drive",
   documents: "Documents",
   schedules: "Schedules",
+  "swiggy-food": "Swiggy Food",
+  "swiggy-instamart": "Instamart",
+  "swiggy-dineout": "Dineout",
+  "swiggy-scenes": "Swiggy Scenes",
 };
 
 export function serverName(name: string): string {
@@ -54,10 +58,14 @@ export const SUGGESTIONS: Record<string, string[]> = {
   "nexus-core": ["What time is it in Tokyo and New York right now?", "What's the weather in Pune this week?"],
   filesystem: ["List the files in my workspace and summarize them"],
   analysis: ["Compound 2,500 at 6.5% for 7 years, monthly"],
+  "swiggy-food": ["Show my recent Swiggy food orders"],
+  "swiggy-instamart": ["What's in my Instamart cart?"],
+  "swiggy-dineout": ["Find a place to book a table for 4 this Saturday evening"],
+  "swiggy-scenes": ["Any comedy shows near me this weekend?"],
 };
 
 export function suggestionsFor(connected: string[], max = 4): { server: string; text: string }[] {
-  const order = ["gmail", "calendar", "web-search", "nexus-core", "maps", "github", "research", "reports", "notion", "drive", "postgres", "filesystem", "analysis"];
+  const order = ["gmail", "calendar", "web-search", "nexus-core", "maps", "github", "research", "reports", "notion", "drive", "postgres", "filesystem", "analysis", "swiggy-food", "swiggy-dineout", "swiggy-scenes", "swiggy-instamart"];
   const out: { server: string; text: string }[] = [];
   for (const s of order) {
     if (!connected.includes(s)) continue;

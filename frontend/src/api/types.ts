@@ -50,9 +50,53 @@ export type Message =
       content: string;
       truncated: boolean;
       images?: string[]; // images the tool returned, shown in the answer
+      payment?: Payment | null; // a pending UPI payment the tool started (QR card)
+      cards?: ResultCards | null; // what a search or menu found, with photos
+      map?: MapData | null; // places or a route to draw on a map
     };
 
 export type ToolMessage = Extract<Message, { role: "tool" }>;
+
+/** Places or a route a maps tool found, drawn on an OpenStreetMap map in the chat. */
+export interface MapData {
+  kind: "places" | "route";
+  points: { lat: number; lon: number; label: string; detail: string | null; google_url: string | null }[];
+  route: [number, number][] | null; // [lat, lon] along the route
+  mode?: string;
+  summary?: string | null; // "12.4 km · 31 min"
+  google_url: string | null; // the route in Google Maps
+}
+
+/** What a search or menu tool found (Swiggy restaurants, dishes, products), with photos. */
+export interface ResultCards {
+  kind: "restaurants" | "dishes" | "products";
+  items: ResultCard[];
+}
+
+export interface ResultCard {
+  id: string | null;
+  title: string;
+  subtitle: string | null;
+  image: string | null;
+  rating: string | null;
+  price: string | null;
+  meta: string[];
+  veg: boolean | null;
+  badge: string | null;
+  available: boolean;
+  pick: string; // the line put in the message box when the card is clicked
+}
+
+/** A UPI payment a tool started and is waiting for (Swiggy: status PENDING_PAYMENT). */
+export interface Payment {
+  upi_url: string | null; // upi://pay link: scannable by any UPI app
+  app_url: string; // the link as the server sent it (opens a UPI app on a phone)
+  bridge_url: string | null; // the server's own payment page
+  amount: string | number | null;
+  order_id: string | number | null;
+  status: string | null;
+  qr: string | null; // QR code image (path under the workspace, like report files)
+}
 
 export interface ApprovalRequestItem {
   tool_call_id: string;
@@ -271,7 +315,7 @@ export type RunEvent =
   | { type: "phase"; phase: RunPhase }
   | { type: "token"; text: string; message_id: string | null }
   | { type: "tool_call"; id: string; name: string; args: Record<string, unknown>; server: string | null; risk: Risk | null }
-  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean; images?: string[] }
+  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean; images?: string[]; payment?: Payment | null; cards?: ResultCards | null; map?: MapData | null }
   | { type: "message"; message: Message }
   | { type: "approval_required"; requests: ApprovalRequestItem[] }
   | { type: "error"; message: string }

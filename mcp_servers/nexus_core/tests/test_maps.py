@@ -85,6 +85,9 @@ async def test_route_by_foot_with_readable_steps() -> None:
                     {
                         "distance": 2210.0,
                         "duration": 1800.0,
+                        "geometry": {
+                            "coordinates": [[72.83, 18.92], [72.831, 18.93], [72.83, 18.94]]
+                        },
                         "legs": [
                             {
                                 "steps": [
@@ -122,6 +125,33 @@ async def test_route_by_foot_with_readable_steps() -> None:
         "Arrive at the destination",
     ]
     assert "note" not in out  # the traffic caveat is for driving only
+    # the chat's map: end points and the route line as [lat, lon]
+    assert out[maps.MAP_KEY] == {
+        "from": [18.92, 72.83],
+        "to": [18.94, 72.83],
+        "route": [[18.92, 72.83], [18.93, 72.831], [18.94, 72.83]],
+    }
+    assert osrm.calls.last.request.url.params["overview"] == "full"
+
+
+def test_thin_keeps_ends_and_spacing() -> None:
+    pts = list(range(10_001))
+    out = maps._thin(pts, 1500)
+    assert len(out) == 1500 and out[0] == 0 and out[-1] == 10_000
+    assert maps._thin([1, 2, 3], 1500) == [1, 2, 3]
+
+
+def test_map_data_is_kept_out_of_the_model_text() -> None:
+    import json
+
+    from nexus_core.maps_server import _result
+
+    data = {"from": "A", "distance_km": 2.2, maps.MAP_KEY: {"route": [[1.0, 2.0]]}}
+    r = _result(data)
+    assert r.structured_content == data
+    text = r.content[0].text  # type: ignore[union-attr]
+    assert json.loads(text) == {"from": "A", "distance_km": 2.2}
+    assert text == '{\n  "from": "A",\n  "distance_km": 2.2\n}'  # as a plain dict return
 
 
 def test_duration_format() -> None:

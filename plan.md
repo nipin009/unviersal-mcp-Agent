@@ -788,3 +788,67 @@ stored messages carry `images`. The model sees only "[image: shown to the user i
 `/files/reports` serves those types inline with nosniff. Checked live: "Make a bar chart of
 sales per region: North 120, …" shows the chart under the answer, still there after reload.
 332 unit tests. Not changed: charts are still static PNGs (no hover values or theming).
+
+**Swiggy (2026-12-18):** four official Swiggy MCP servers added (`swiggy-food` /food,
+`swiggy-instamart` /im, `swiggy-dineout` /dineout, `swiggy-scenes` /scenes; 62 tools upstream),
+OAuth with dynamic client registration like Notion. Chosen over Zomato, whose OAuth only
+accepts Claude/ChatGPT/VS Code/Postman redirect URIs and bars third-party apps; no movie
+booking MCP exists (BookMyShow, District). Swiggy documents `http://localhost` as allowed for
+development without approval, but its allowlist is exact-match and does not list
+`http://localhost:8000/oauth/callback`; registration and /auth/authorize accept it (302 to the
+OTP page), the token exchange is untested until someone signs in. If it fails: email
+builders@swiggy.in, or serve the callback on an allowlisted URI. Policy: place_food_order,
+checkout, book_table, place_event_order, confirm_order destructive/always; cart changes
+write/ask; lookups read. Excluded: report_error (mailto), render_restaurants_dineout (UI
+widget), get_event_cart, create/delete_address. Selection eval 30/30 with the servers
+unconnected (their tools are not listed until signed in); measure again after connecting:
+62 more tools is the risk for qwen3:8b.
+
+**UPI QR for Swiggy payments (2026-12-18):** Swiggy's paid flows (place_food_order, Instamart
+checkout, paid Dineout deals, Scenes tickets) return status PENDING_PAYMENT with a
+`upiIntentUrl`; Claude and ChatGPT render Swiggy's payment widget, Nexus did nothing with it.
+Now `mcp/payments.py` finds the pending payment in the structured result (or the JSON text
+when structuredContent is missing), draws a QR code of the `upi://pay` link with segno (PNG under
+workspace/reports/images) and attaches `payment` {qr, amount, order_id, app/bridge links} to the
+tool message; the chat shows a payment card (QR, "Open in UPI app", Swiggy's payment page,
+order number) and the model is told not to paste the link or call the order placed. Server
+option `upi_qr: true` makes every UPI call a QR call (generateUPIQR=true, no intentApp: an app
+intent cannot be scanned from a desktop browser), and `hide_params` hides both options from the
+model. Checked: unit tests on a response shaped like Swiggy's documented one; the card rendered
+in the browser from a mocked message. Not checked end to end: that needs a real paid order.
+Not built yet: polling check_payment_status from the card; the user says "I've paid" and the
+model checks (check_payment_status is a read; confirm_order asks every time).
+
+**Photo cards for Swiggy results (2026-12-18):** Swiggy's search and menu tools return a photo
+URL per restaurant, dish and product (media-assets.swiggy.com); the model only read them as
+text. `mcp/cards.py` builds cards from the structured result (food restaurants, dishes from
+search_restaurants / search_menu / get_restaurant_menu with photo dishes first, Instamart
+products, Dineout restaurants; Scenes strips images, so none), max 12, only https photos, and
+only when at least one card has a photo; "(Ad)" in a name becomes an Ad badge. The ToolMessage
+artifact keeps `cards`; the chat shows the last card set of a turn as a photo grid (veg mark,
+price, rating, badges). Clicking a card adds its `pick` line to the message box ("Add Margherita
+Pizza (₹131) from Domino's Pizza to my cart"; a restaurant: "Show me the menu of ..."), several
+clicks add several lines, nothing is sent until the user does. The model's text is unchanged.
+Photos load from Swiggy's CDN in the browser (no-referrer). Checked live (Gemini, read-only):
+pizza search at Harlur -> 10 restaurant cards, all with photos; Domino's menu -> 12 dish cards;
+two clicks -> two lines in the message box. 349 unit tests.
+
+**Maps in the chat (2026-12-18), free only:** the maps server's results are drawn on an
+OpenStreetMap map (Leaflet, loaded on demand; OSM standard tiles, attribution shown): numbered
+pins for place_search / nearby_places (numbers match the answer), the road route with A/B pins
+for directions, and "Open in Google Maps" links (Google's documented Maps URLs, free, no key)
+for each place and for the route. Google's own map in the chat was ruled out: the Maps Embed
+API needs a key and a billing account, and the keyless `output=embed` iframe is unofficial.
+`directions` now asks OSRM for the full route shape (thinned to 1,500 points) and returns it,
+with both end points, under `_map` in the structured content only: the text the model reads
+is byte-identical (`maps_server._result` serializes like a plain dict return). Built by
+`mcp/mapview.py`; the chat shows the last map of a turn. Checked live: Haralur -> Koramangala
+by bike, 270-point route, map and Google link correct; nearby cafes, one pin.
+qwen3:8b answered "Find cafes near Haralur" with place_search instead of nearby_places (model
+choice, text unchanged by this work).
+
+**Background reconnects (2026-12-18):** a server that fails to connect is retried after 30 s,
+1, 2, 5 and 10 min (`ServerConnection.retry_delays`), then left failed until restarted; stop()
+cancels a pending retry. Found because Swiggy answered 429 Too Many Requests (no Retry-After)
+to initialize with the user's token after repeated API reloads during this work, and every
+Swiggy server stayed "failed" until a manual restart.

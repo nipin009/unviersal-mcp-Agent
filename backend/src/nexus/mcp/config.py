@@ -82,6 +82,10 @@ class ServerConfig(BaseModel):
     # tool glob -> seconds to reuse a result for the same arguments (read-only tools over
     # public data only; see mcp/cache.py). Empty = no caching.
     cache: dict[str, float] = Field(default_factory=dict)
+    # UPI payments by QR code (Swiggy): a call with paymentMethod "UPI" gets generateUPIQR=true
+    # and no intentApp, so the server returns a upi://pay link that Nexus shows as a QR code
+    # (a phone app intent cannot be scanned from a desktop browser).
+    upi_qr: bool = False
 
     # filled by the loader
     missing_env: list[str] = Field(default_factory=list)

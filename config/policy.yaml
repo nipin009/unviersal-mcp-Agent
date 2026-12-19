@@ -91,3 +91,23 @@ rules:
     tool: [apply_sensitive_thread_label, apply_sensitive_message_label]
     approval: deny
     reason: "sensitive labels are not needed by the assistant"
+
+  # ---------------------------------------------------------------- swiggy
+  # The user's real Swiggy account. Anything that commits them (an order, a booking, a payment)
+  # asks every time; cart changes ask once per conversation; looking things up runs freely.
+  - server: "swiggy-*"
+    tool: [place_food_order, checkout, book_table, place_event_order, confirm_order]
+    risk: destructive
+    approval: always
+    reason: "places a real order or booking on the user's Swiggy account"
+  - server: "swiggy-*"
+    tool: [update_food_cart, flush_food_cart, apply_food_coupon, update_cart, clear_cart,
+           create_cart, create_event_cart]
+    risk: write
+    approval: ask
+    reason: "changes the user's Swiggy cart (nothing is ordered)"
+  - server: "swiggy-*"
+    tool: ["search_*", "get_*", "discover_*", "list_*", "fetch_*", "track_*",
+           your_go_to_items, check_payment_status]
+    risk: read
+    reason: "looks up the user's Swiggy account data"

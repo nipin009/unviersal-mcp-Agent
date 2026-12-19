@@ -70,6 +70,7 @@ from nexus.agent.tools import to_llm_tool
 from nexus.agent.understand import ANSWER_NOTE, Intent, intent_note, parse_intent, query_argument
 from nexus.agent.understand import QUESTION as UNDERSTAND_QUESTION
 from nexus.documents.library import DocumentLibrary
+from nexus.mcp.cards import cards_for
 from nexus.mcp.hub import (
     MCPHub,
     ToolInputRequired,
@@ -80,6 +81,9 @@ from nexus.mcp.hub import (
 )
 from nexus.mcp.images import save_images
 from nexus.mcp.local import ToolContext, tool_context
+from nexus.mcp.mapview import map_for
+from nexus.mcp.payments import NOTE as PAYMENT_NOTE
+from nexus.mcp.payments import payment_for
 from nexus.memory.store import MemoryStore
 from nexus.observability.logging import get_logger
 from nexus.schedules import tools as schedule_tools
@@ -267,11 +271,28 @@ class AgentConfig:
 
 
 def _result_text(
-    result: CallToolResult, cap: int, workspace: Path | None
-) -> tuple[str, list[str]]:
-    """The result as text for the model, and the paths of its images saved for the chat."""
+    result: CallToolResult, cap: int, workspace: Path | None, tool: str
+) -> tuple[str, dict[str, Any]]:
+    """The result as text for the model, and what the chat shows besides the answer (kept in
+    the ToolMessage artifact): images the tool returned, a pending UPI payment (QR card),
+    result cards with photos and a map."""
     images = save_images(result, workspace) if workspace is not None else []
-    return result_to_text(result, cap, images_shown=bool(images)), images
+    text = result_to_text(result, cap, images_shown=bool(images))
+    payment = cards = map_ = None
+    if not result.is_error:
+        structured: Any = result.structured_content
+        if structured is None:  # some servers send the JSON envelope as text only
+            try:
+                structured = json.loads(result_to_text(result, 200_000))
+            except ValueError:
+                structured = None
+        payment = payment_for(structured, workspace)
+        if payment is not None:
+            text = f"{text}\n{PAYMENT_NOTE}"
+        server = tool.split("__", 1)[0]
+        cards = cards_for(server, structured)
+        map_ = map_for(server, structured)
+    return text, {"images": images, "payment": payment, "cards": cards, "map": map_}
 
 
 @dataclass
@@ -957,7 +978,7 @@ def build_agent(
                 return ToolMessage(
                     f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
-            text, images = _result_text(result, result_cap(config), cfg.workspace_dir)
+            text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
             await _audit(
                 p,
                 args,
@@ -971,7 +992,7 @@ def build_agent(
                 tool_call_id=call_id,
                 name=name,
                 status="error" if result.is_error else "success",
-                artifact={"structured": result.structured_content, "args": args, "images": images},
+                artifact={"structured": result.structured_content, "args": args, **shown},
             )
 
         async def _audit(
@@ -1047,7 +1068,7 @@ def build_agent(
                     f"Tool call failed: {error}", tool_call_id=call_id, name=name, status="error"
                 )
             else:
-                text, images = _result_text(result, result_cap(config), cfg.workspace_dir)
+                text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
                 if result.is_error:
                     status, error = "error", text[:500]
                 message = ToolMessage(
@@ -1055,11 +1076,7 @@ def build_agent(
                     tool_call_id=call_id,
                     name=name,
                     status="error" if result.is_error else "success",
-                    artifact={
-                        "structured": result.structured_content,
-                        "args": args,
-                        "images": images,
-                    },
+                    artifact={"structured": result.structured_content, "args": args, **shown},
                 )
             if audit is not None:
                 await audit(

@@ -6,7 +6,7 @@ result (or the pending approval). One run per thread at a time.
 
 Event types (each a dict with "type"):
   run_started · token{text, message_id} · tool_call{id, name, args, server, risk}
-  tool_result{tool_call_id, name, status, content, images} · message{message}
+  tool_result{tool_call_id, name, status, content, images, payment, cards, map} · message{message}
   approval_required{requests} · error{message} · done{status}
   phase{phase}: what the agent is doing (preparing · thinking · tools · checking ·
   compacting), sent when it changes; a truer status before the first token
@@ -31,7 +31,14 @@ from opentelemetry.trace import Status, StatusCode
 
 from nexus.agent.context import is_user_message, text_of
 from nexus.agent.graph import AgentState
-from nexus.api.serialize import message_text, serialize_message, tool_images
+from nexus.api.serialize import (
+    message_text,
+    serialize_message,
+    tool_cards,
+    tool_images,
+    tool_map,
+    tool_payment,
+)
 from nexus.mcp.hub import MCPHub, ToolNotFoundError
 from nexus.observability.logging import get_logger
 from nexus.observability.tracing import RunMetrics, content, run_span
@@ -356,6 +363,9 @@ class RunManager:
                         "content": text[:TOOL_RESULT_PREVIEW],
                         "truncated": len(text) > TOOL_RESULT_PREVIEW,
                         "images": tool_images(m),
+                        "payment": tool_payment(m),
+                        "cards": tool_cards(m),
+                        "map": tool_map(m),
                     }
                 )
         return events

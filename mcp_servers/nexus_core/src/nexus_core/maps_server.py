@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
+import pydantic_core
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
 from nexus_core import __version__, maps
@@ -21,6 +23,21 @@ mcp = MCPServer(
         "from the tool's result; never estimate them yourself."
     ),
 )
+
+
+def _result(data: dict[str, Any]) -> CallToolResult:
+    """The result as the model reads it (the same JSON text as a plain dict return), with the
+    map data (route line, end points) only in the structured content the chat draws from."""
+    text = {k: v for k, v in data.items() if k != maps.MAP_KEY}
+    return CallToolResult(
+        content=[
+            TextContent(
+                type="text", text=pydantic_core.to_json(text, fallback=str, indent=2).decode()
+            )
+        ],
+        structured_content=data,
+    )
+
 
 Location = Annotated[
     str,
@@ -63,11 +80,11 @@ async def directions(
     origin: Location,
     destination: Location,
     mode: Annotated[maps.Mode, Field(description="'car' (default), 'bike' or 'foot'")] = "car",
-) -> dict[str, Any]:
+) -> CallToolResult:
     """Route between two places: road distance, travel time and turn-by-turn steps, by car,
     bike or foot. Use it for "how far" and "how long does it take" questions."""
     try:
-        return await maps.route(origin, destination, mode)
+        return _result(await maps.route(origin, destination, mode))
     except SourceError as exc:
         raise ToolError(str(exc)) from exc
 

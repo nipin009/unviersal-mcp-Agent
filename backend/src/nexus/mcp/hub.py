@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import fnmatch
 import hashlib
 import re
@@ -153,6 +154,10 @@ class CircuitBreaker:
             self.opened_at = time.monotonic()
 
 
+# Set inside a background retry, so a failed retry does not schedule another loop.
+_retrying: contextvars.ContextVar[bool] = contextvars.ContextVar("mcp_retrying", default=False)
+
+
 @dataclass
 class ServerConnection:
     config: ServerConfig
@@ -173,6 +178,10 @@ class ServerConnection:
     _ready: asyncio.Event = field(default_factory=asyncio.Event)
     _stop: asyncio.Event = field(default_factory=asyncio.Event)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _retry: asyncio.Task[None] | None = None
+    # After a failed connect (a rate limit, a server briefly down), try again in the
+    # background after these many seconds, then give up until restarted by hand.
+    retry_delays: tuple[float, ...] = (30, 60, 120, 300, 600)
 
     @property
     def name(self) -> str:
@@ -222,8 +231,34 @@ class ServerConnection:
             )
         else:
             log.warning("mcp_server_failed", server=self.name, error=self.error)
+            if self.state == "failed" and self.retry_delays and not _retrying.get():
+                self._schedule_retry()
+
+    def _schedule_retry(self) -> None:
+        if self._retry is not None and not self._retry.done():
+            return
+        self._retry = asyncio.create_task(self._retry_loop(), name=f"mcp-retry:{self.name}")
+
+    async def _retry_loop(self) -> None:
+        token = _retrying.set(True)
+        try:
+            for delay in self.retry_delays:
+                await asyncio.sleep(delay)
+                if self.state != "failed":  # connected, stopped, or needs sign-in meanwhile
+                    return
+                log.info("mcp_server_retry", server=self.name, after_s=delay)
+                await self.start()
+                if self.is_connected:
+                    return
+        finally:
+            _retrying.reset(token)
 
     async def stop(self) -> None:
+        if self._retry is not None and self._retry is not asyncio.current_task():
+            self._retry.cancel()
+            with contextlib.suppress(BaseException):
+                await self._retry
+            self._retry = None
         async with self._lock:
             await self._stop_task()
             if self.state not in ("disabled", "unavailable", "needs_auth"):
@@ -675,6 +710,8 @@ class MCPHub:
         qualified_name = spec.qualified_name
         conn = self._servers[spec.server]
         timeout = timeout or conn.config.call_timeout_s
+        if conn.config.upi_qr:
+            arguments = upi_by_qr(arguments)
         started = time.perf_counter()
         try:
             try:
@@ -711,6 +748,15 @@ class MCPHub:
             ms=round((time.perf_counter() - started) * 1000),
         )
         return result
+
+
+def upi_by_qr(arguments: dict[str, Any]) -> dict[str, Any]:
+    """A UPI payment asked for as a scannable QR code (see ServerConfig.upi_qr)."""
+    if str(arguments.get("paymentMethod", "")).upper() != "UPI":
+        return arguments
+    out = {k: v for k, v in arguments.items() if k != "intentApp"}
+    out["generateUPIQR"] = True
+    return out
 
 
 def result_to_text(result: CallToolResult, max_chars: int, *, images_shown: bool = False) -> str:

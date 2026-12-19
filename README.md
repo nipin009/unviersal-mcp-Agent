@@ -184,6 +184,7 @@ On a phone the sidebar opens from the menu button at the top left.
 | Context7 (library documentation) | works out of the box | optional `CONTEXT7_API_KEY` raises its rate limits |
 | Documents (uploads: PDF, pictures, Word, PowerPoint, Excel, text) | built in | optional vision model (`ollama pull qwen3-vl:8b-instruct`) |
 | Notion | needs sign-in | click **Connect account** on its Integrations page |
+| Swiggy Food, Instamart, Dineout, Scenes (India: food delivery, groceries, table bookings, events; official Swiggy servers) | needs sign-in | **Connect account** on each one's Integrations page (Swiggy phone number + OTP). Orders, bookings and payments always ask you first; food and groceries are cash on delivery only. Free for local use; a public deployment needs Swiggy's approval ([builders](https://mcp.swiggy.com/builders/)) |
 | GitHub | needs a token | `GITHUB_PERSONAL_ACCESS_TOKEN` (free) |
 | Gmail, Calendar, Drive | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 

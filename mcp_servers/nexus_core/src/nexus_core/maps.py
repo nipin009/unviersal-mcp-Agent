@@ -20,6 +20,7 @@ NOMINATIM = "https://nominatim.openstreetmap.org/search"
 ROUTER = "https://routing.openstreetmap.de/routed-{profile}/route/v1/driving/{coords}"
 PROFILES = {"car": "car", "bike": "bike", "foot": "foot"}
 SOURCE = "OpenStreetMap contributors (ODbL)"
+MAP_KEY = "_map"  # structured-only data for drawing the map in the chat
 
 Mode = Literal["car", "bike", "foot"]
 _COORDS = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
@@ -117,6 +118,14 @@ async def nearby(what: str, location: str, radius_m: int = 1500, limit: int = 8)
     return {"near": label, "radius_m": radius_m, "places": places, "source": SOURCE}
 
 
+def _thin(points: list[Any], limit: int) -> list[Any]:
+    """At most `limit` points, evenly spaced, keeping both ends (long routes)."""
+    if len(points) <= limit:
+        return points
+    step = (len(points) - 1) / (limit - 1)
+    return [points[round(i * step)] for i in range(limit)]
+
+
 def _duration(seconds: float) -> str:
     minutes = round(seconds / 60)
     if minutes < 60:
@@ -151,7 +160,7 @@ async def route(origin: str, destination: str, mode: Mode = "car") -> dict[str, 
     a = await locate(origin)
     b = await locate(destination)
     url = ROUTER.format(profile=PROFILES[mode], coords=f"{a[1]},{a[0]};{b[1]},{b[0]}")
-    data = await get_json(url, {"overview": "false", "steps": "true"})
+    data = await get_json(url, {"overview": "full", "geometries": "geojson", "steps": "true"})
     routes = data.get("routes") or []
     if data.get("code") != "Ok" or not routes:
         raise SourceError(f"no {mode} route found between these places")
@@ -170,6 +179,13 @@ async def route(origin: str, destination: str, mode: Mode = "car") -> dict[str, 
         "straight_line_km": round(distance_m(a[:2], b[:2]) / 1000, 1),
         "steps": steps,
         "source": SOURCE,
+    }
+    # For the chat's map only (kept out of the text the model reads, see maps_server.py).
+    line = (r.get("geometry") or {}).get("coordinates") or []
+    out[MAP_KEY] = {
+        "from": [round(a[0], 6), round(a[1], 6)],
+        "to": [round(b[0], 6), round(b[1], 6)],
+        "route": [[round(lat, 5), round(lon, 5)] for lon, lat in _thin(line, 1500)],
     }
     if mode == "car":
         out["note"] = (

@@ -295,3 +295,68 @@ servers:
       <<: *google
       scopes: [https://www.googleapis.com/auth/drive.readonly,
                https://www.googleapis.com/auth/drive.file]
+
+  # Swiggy official MCP servers (India; https://mcp.swiggy.com/builders). One Swiggy sign-in
+  # (phone + OTP, dynamic client registration) per server; connect each from Integrations.
+  # Local use works on http://localhost without approval; a public deployment needs Swiggy's
+  # production review and its redirect URI allowlisted (builders@swiggy.in). Ordering,
+  # booking and payment always ask first (config/policy.yaml). Left out: error-report mailto
+  # links, UI-widget tools, and adding/deleting saved addresses.
+  swiggy-food:
+    description: >-
+      Swiggy Food delivery in India (the user's Swiggy account): order food delivered from
+      restaurants. Saved delivery addresses (get_addresses gives the addressId other tools
+      need), search restaurants and dishes, menus, cart, coupons, place the order (cash on
+      delivery or UPI), past orders, track an order. Not for table reservations or groceries.
+      To pay by UPI: get_payment_options, then place_food_order with paymentMethod "UPI";
+      the user gets a QR code to scan in the chat.
+    transport: http
+    url: https://mcp.swiggy.com/food
+    auth: oauth          # dynamic client registration: no setup needed
+    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
+    hide_params: {place_food_order: [intentApp, generateUPIQR]}
+    exclude_tools: [report_error, create_address, delete_address]
+    core_tools: [get_addresses, search_restaurants, search_menu]
+
+  swiggy-instamart:
+    description: >-
+      Swiggy Instamart grocery delivery in India (the user's Swiggy account): groceries and
+      household essentials delivered in minutes (milk, eggs, fruit, vegetables, snacks).
+      Saved addresses (get_addresses gives the addressId), search products, the user's usual
+      items, cart, checkout (cash on delivery or UPI), past orders, track an order. To pay by
+      UPI: get_payment_options, then checkout with paymentMethod "UPI"; the user gets a QR code
+      to scan in the chat.
+    transport: http
+    url: https://mcp.swiggy.com/im
+    auth: oauth
+    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
+    hide_params: {checkout: [intentApp, generateUPIQR]}
+    exclude_tools: [report_error, create_address, delete_address]
+    core_tools: [get_addresses, search_products, get_cart]
+
+  swiggy-dineout:
+    description: >-
+      Swiggy Dineout table reservations in India (the user's Swiggy account): find restaurants
+      to eat out at, their deals, ratings and timings, check free time slots and book a table.
+      Not for food delivery. Paid deals are paid by UPI (the user gets a QR code to scan).
+    transport: http
+    url: https://mcp.swiggy.com/dineout
+    auth: oauth
+    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
+    hide_params: {book_table: [intentApp, generateUPIQR]}
+    exclude_tools: [report_error, render_restaurants_dineout]
+    core_tools: [search_restaurants_dineout, get_available_slots]
+
+  swiggy-scenes:
+    description: >-
+      Swiggy Scenes events and shows in India (the user's Swiggy account): comedy shows,
+      concerts, music, theatre, open mics and other live events near a city; show times,
+      ticket types and prices, book tickets (paid by UPI: the user gets a QR code to scan).
+      Not movies.
+    transport: http
+    url: https://mcp.swiggy.com/scenes
+    auth: oauth
+    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
+    hide_params: {place_event_order: [intentApp, generateUPIQR]}
+    exclude_tools: [report_error, get_event_cart]
+    core_tools: [discover_events, search_events, get_event_details]

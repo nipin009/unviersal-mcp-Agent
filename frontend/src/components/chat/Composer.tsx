@@ -5,6 +5,8 @@ import { IconButton, Kbd, Tooltip } from "../ui";
 
 export interface ComposerHandle {
   focus: () => void;
+  /** Add a line to the message (a picked result card); several picks make several lines. */
+  insert: (line: string) => void;
 }
 
 /** The message box: grows with its text; attachments above, controls in its footer. */
@@ -32,7 +34,22 @@ export const Composer = forwardRef<
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const blocked = running || awaitingApproval;
-  useImperativeHandle(ref, () => ({ focus: () => area.current?.focus() }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => area.current?.focus(),
+      insert: (line: string) => {
+        setText((t) => (t.trim() ? `${t.replace(/\s+$/, "")}\n${line}` : line));
+        requestAnimationFrame(() => {
+          const el = area.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        });
+      },
+    }),
+    [],
+  );
 
   // Grow with the text, up to 40% of the window; then scroll inside.
   useLayoutEffect(() => {

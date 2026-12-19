@@ -10,7 +10,7 @@ import { StepGroup } from "./RunSteps";
 import { buildStep } from "./steps";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
-import { Outputs, outputsOf } from "./Outputs";
+import { Outputs } from "./Outputs";
 
 type Assistant = Extract<Message, { role: "assistant" }>;
 type User = Extract<Message, { role: "user" }>;
@@ -47,6 +47,7 @@ export function MessageList({
   onRetry,
   onAnswer,
   onInspect,
+  onPick,
 }: {
   messages: Message[];
   draft: string;
@@ -60,6 +61,7 @@ export function MessageList({
   onRetry?: (content: string | null) => void; // null: same message again
   onAnswer: (decisions: Record<string, ApprovalDecision>) => void;
   onInspect: (callId: string) => void;
+  onPick?: (line: string) => void; // a result card was clicked: add it to the message box
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const results = new Map<string, ToolMessage>();
@@ -116,7 +118,7 @@ export function MessageList({
                       />
                     ),
                   )}
-                  <Outputs paths={outputsOf(turn.replies.flatMap((r) => r.m.tool_calls.map((c) => results.get(c.id)).filter((t) => t !== undefined)))} />
+                  <Outputs onPick={onPick} results={turn.replies.flatMap((r) => r.m.tool_calls.map((c) => results.get(c.id)).filter((t) => t !== undefined))} />
                   {last && pending && <ApprovalPanel key={pending.requests[0]?.tool_call_id} request={pending} onSubmit={onAnswer} />}
                   {live && draft && (
                     <div className="streaming">

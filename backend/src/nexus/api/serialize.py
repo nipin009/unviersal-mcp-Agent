@@ -32,6 +32,24 @@ def tool_images(m: ToolMessage) -> list[str]:
     return [i for i in images if isinstance(i, str)] if isinstance(images, list) else []
 
 
+def tool_payment(m: ToolMessage) -> dict[str, Any] | None:
+    """A pending UPI payment the tool started (QR card in the chat), if any."""
+    payment = m.artifact.get("payment") if isinstance(m.artifact, dict) else None
+    return payment if isinstance(payment, dict) else None
+
+
+def tool_cards(m: ToolMessage) -> dict[str, Any] | None:
+    """Result cards with photos (restaurants, dishes, products) the chat shows, if any."""
+    cards = m.artifact.get("cards") if isinstance(m.artifact, dict) else None
+    return cards if isinstance(cards, dict) else None
+
+
+def tool_map(m: ToolMessage) -> dict[str, Any] | None:
+    """Places or a route to draw on a map in the chat, if any."""
+    map_ = m.artifact.get("map") if isinstance(m.artifact, dict) else None
+    return map_ if isinstance(map_, dict) else None
+
+
 def serialize_message(m: BaseMessage) -> dict[str, Any] | None:
     out = _serialize(m)
     if out is not None and (at := m.response_metadata.get(AT_KEY)):
@@ -60,6 +78,9 @@ def _serialize(m: BaseMessage) -> dict[str, Any] | None:
             "id": m.id,
             "role": "tool",
             "images": tool_images(m),
+            "payment": tool_payment(m),
+            "cards": tool_cards(m),
+            "map": tool_map(m),
             "tool_call_id": m.tool_call_id,
             "name": m.name,
             "status": m.status,
