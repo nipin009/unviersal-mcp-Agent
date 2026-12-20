@@ -76,6 +76,15 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  # `make demo` (public demo, see README "Public demo"): Ollama in a container, only for the
+  # small embedding model (chat uses a hosted model). Reachable from the API only.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["demo"]
+    restart: unless-stopped
+    volumes:
+      - ollamadata:/root/.ollama
+
   # Optional LLM trace viewer (Arize Phoenix, open source). Started only with
   # `make phoenix` / `docker compose --profile observability up -d phoenix`.
   # Then set NEXUS_OTEL_ENDPOINT=http://localhost:6006/v1/traces and open http://localhost:6006
@@ -97,3 +106,4 @@ volumes:
   pgdata:
   appdata:
   phoenixdata:
+  ollamadata:

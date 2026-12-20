@@ -852,3 +852,33 @@ choice, text unchanged by this work).
 cancels a pending retry. Found because Swiggy answered 429 Too Many Requests (no Retry-After)
 to initialize with the user's token after repeated API reloads during this work, and every
 Swiggy server stayed "failed" until a manual restart.
+
+**Public demo and Sign in with Google (2026-12-19):** goal: a free public demo anyone can try.
+Google sign-in is OpenID Connect, authorization code + PKCE, done by the API
+(`security/google.py`, `api/google_routes.py`): `/auth/google/start` sets a signed 10-minute
+HttpOnly cookie (state, nonce, verifier; path /oauth/google, SameSite=Lax) and redirects to
+Google; `/oauth/google/callback` (under /oauth/ so nginx already proxies it) checks the state
+against the cookie, exchanges the code at Google's token endpoint and checks the ID token's
+issuer, audience, expiry, nonce and email_verified (signature not checked: received directly
+from the token endpoint over TLS, OIDC Core 3.1.3.7); then a one-time 2-minute `login_code`
+goes to the app in the URL, which trades it for the usual JWT at `/auth/google/exchange`, so the
+token itself never appears in a URL. Users are found by Google `sub`, else linked by verified
+email, else created (migration 13: password_hash nullable, google_sub); the email
+NEXUS_ADMIN_EMAIL is the admin. Options: allowed emails/domains, `NEXUS_PASSWORD_LOGIN=false`.
+Demo limits: `NEXUS_USER_DAILY_MESSAGES` (non-admins, runs in the last 24 h except approval
+answers; 429) and `NEXUS_UPLOAD_RETENTION_HOURS` (hourly sweep of non-admins' documents).
+Why a separate server list (`config/mcp_servers.demo.yaml`): OAuth grants are one per server,
+not per user (`oauth_grants` is keyed by server), so a public instance with Gmail, Drive,
+GitHub or Swiggy connected would let every visitor act on the owner's accounts; laptop,
+filesystem and git read the host; playwright and searxng's web_url_read can reach the
+server's own network (fetch_url refuses private addresses); notes and tasks are one shared
+list. `make demo` adds an Ollama container for nomic-embed-text only (Gemini embeddings work but
+are 3,072-dimensional; not tried with the memory store's index). Checked live: demo config
+connects 8 servers + documents (33 tools); start redirect and cookie correct; a Gemini
+conversation answered the Bengaluru weather in 5.8 s via nexus-core__weather. 20 new tests
+(unit: token checks, PKCE RFC 7636 vector, allow lists, one-time codes; integration: create
+then find the user, admin linking, CSRF/expired/denied callbacks, password off, daily limit,
+upload sweep). Not checked: a real Google sign-in (needs an OAuth client with the redirect URI
+registered), the ARM Docker build, the Cloudflare tunnel. 8 integration tests in test_api,
+test_documents, test_retry and test_schedules fail on main before this change too (scripted
+replies run out: StopIteration / wrong final status); not addressed here.

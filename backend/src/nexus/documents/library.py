@@ -233,6 +233,18 @@ class DocumentLibrary:
             )
         return cur.rowcount > 0
 
+    async def delete_older_than(self, hours: int, *, admins: bool) -> int:
+        """Delete documents uploaded more than `hours` ago (by admins too if `admins`);
+        their pages, chunks and images go with them (ON DELETE CASCADE)."""
+        who = "" if admins else ("AND user_id IN (SELECT id FROM users WHERE NOT is_admin) ")
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM documents WHERE created_at < now() - make_interval(hours => %s) "
+                + who,
+                (hours,),
+            )
+        return cur.rowcount
+
     async def close_stale(self) -> None:
         """Ingestions interrupted by a restart can't resume (the upload isn't kept)."""
         async with self.pool.connection() as conn:
@@ -422,7 +434,6 @@ class DocumentLibrary:
                 )
             ).fetchone()
         return bytes(row["data"]) if row else None
-
 
     async def original(self, user_id: str | None, doc_id: str) -> tuple[str, bytes] | None:
         """The file as uploaded (content type, bytes); None for pictures (see `image`) and

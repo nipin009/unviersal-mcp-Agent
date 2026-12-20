@@ -12,6 +12,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Where the login page sends the browser to sign in with Google. */
+export const GOOGLE_SIGNIN_URL = `${BASE}/auth/google/start`;
+
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
@@ -91,6 +94,9 @@ export const api = {
   login: (email: string, password: string) =>
     request<{ access_token: string; user: User }>("POST", "/auth/login", { email, password }),
   me: () => request<User>("GET", "/auth/me"),
+  authProviders: () => request<{ password: boolean; google: boolean }>("GET", "/auth/providers"),
+  googleExchange: (code: string) =>
+    request<{ access_token: string; user: User }>("POST", "/auth/google/exchange", { code }),
 
   threads: (q?: string) => request<Thread[]>("GET", q ? `/threads?q=${encodeURIComponent(q)}` : "/threads"),
   createThread: (model: string | null = null) => request<Thread>("POST", "/threads", model ? { model } : {}),

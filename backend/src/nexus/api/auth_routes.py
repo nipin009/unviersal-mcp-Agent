@@ -34,6 +34,8 @@ class TokenOut(BaseModel):
 
 @router.post("/login")
 async def login(body: LoginRequest, request: Request) -> TokenOut:
+    if not request.app.state.settings.password_login:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in with Google")
     throttle = request.app.state.login_throttle
     client = request.client.host if request.client else "unknown"
     if wait := throttle.retry_after(body.email, client):

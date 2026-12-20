@@ -32,6 +32,22 @@ class Settings(BaseSettings):
     # Bootstrap admin, created at startup if no user with this email exists.
     admin_email: str | None = None
     admin_password: SecretStr | None = None
+    # Sign in with Google (OpenID Connect). On when both are set; the redirect URI to register
+    # in Google Cloud is {public_url}/oauth/google/callback. A Google account becomes a Nexus
+    # user on first sign-in; it is an admin only if its email is NEXUS_ADMIN_EMAIL.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    # Who may sign in with Google: any account when both are empty, else accounts whose email
+    # is listed or whose domain (the part after @) is listed.
+    google_allowed_emails: list[str] = []
+    google_allowed_domains: list[str] = []
+    # The email + password form. Off for a public demo where everyone signs in with Google.
+    password_login: bool = True
+    # Messages a non-admin user may send per 24 hours (0 = unlimited): a public demo shares one
+    # model API key between everyone.
+    user_daily_messages: int = 0
+    # Files non-admin users upload are deleted after this many hours (0 = kept).
+    upload_retention_hours: int = 0
 
     database_url: str = "postgresql://nexus:nexus@localhost:5433/nexus"
 

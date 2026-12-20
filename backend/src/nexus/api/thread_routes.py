@@ -23,7 +23,7 @@ from nexus.api.deps import owned_thread, pool, runs, runtime
 from nexus.api.serialize import serialize_messages
 from nexus.db import threads as store
 from nexus.runtime import Runtime
-from nexus.security.auth import CurrentUser
+from nexus.security.auth import CurrentUser, User
 
 router = APIRouter(prefix="/threads", tags=["threads"])
 
@@ -124,6 +124,7 @@ async def send_message(
     thread_id: uuid.UUID, body: MessageIn, user: CurrentUser, request: Request
 ) -> EventSourceResponse:
     thread = await owned_thread(request, user, thread_id)
+    await check_daily_limit(request, user)
     rt: Runtime = runtime(request)
     tid = str(thread_id)
     if await pending_approval(rt.agent, tid):
@@ -174,6 +175,7 @@ async def retry_last(
     tid = str(thread_id)
     if runs(request).is_running(tid):
         raise HTTPException(status.HTTP_409_CONFLICT, "a run is in progress")
+    await check_daily_limit(request, user)
     model = _checked_model(request, thread.get("model")) if thread.get("model") else None
     text = await rewind_last_turn(rt.agent, tid)
     if text is None:
@@ -192,6 +194,27 @@ async def stop_run(thread_id: uuid.UUID, user: CurrentUser, request: Request) ->
 
 
 KEEPALIVE_S = 15.0
+
+
+async def check_daily_limit(request: Request, user: User) -> None:
+    """429 when a non-admin user has used NEXUS_USER_DAILY_MESSAGES in the last 24 hours
+    (every run but approval answers counts: messages, retries, scheduled tasks)."""
+    limit = request.app.state.settings.user_daily_messages
+    if limit <= 0 or user.is_admin:
+        return
+    async with pool(request).connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) AS n FROM runs WHERE user_id = %s "
+            "AND kind <> 'approval' AND started_at > now() - interval '24 hours'",
+            (user.id,),
+        )
+        row = await cur.fetchone()
+    if row and row["n"] >= limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"You have used all {limit} messages of this demo for the last 24 hours. "
+            "Please come back later.",
+        )
 
 
 def _checked_model(request: Request, model: str | None) -> str | None:

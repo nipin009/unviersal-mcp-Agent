@@ -17,6 +17,7 @@ from nexus.api import (
     auth_routes,
     document_routes,
     file_routes,
+    google_routes,
     health,
     memory_routes,
     metrics_routes,
@@ -37,6 +38,7 @@ from nexus.observability.tracing import configure_tracing, shutdown_tracing
 from nexus.runtime import Runtime, open_document_library, open_memory_store, open_runtime
 from nexus.schedules.runner import Scheduler
 from nexus.security.auth import ensure_admin
+from nexus.security.google import LoginCodes
 from nexus.security.hardening import LoginThrottle, production_problems, security_headers
 
 log = get_logger(__name__)
@@ -49,6 +51,18 @@ async def _cancel(task: asyncio.Task[None]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+
+
+async def sweep_uploads(documents: Any, hours: int, every_s: float = 3600) -> None:
+    """Delete files non-admin users uploaded more than `hours` ago, now and then hourly."""
+    while True:
+        try:
+            removed = await documents.delete_older_than(hours, admins=False)
+            if removed:
+                log.info("uploads_swept", removed=removed, hours=hours)
+        except Exception as exc:  # a failed sweep must not stop the next one
+            log.warning("upload_sweep_failed", error=str(exc)[:200])
+        await asyncio.sleep(every_s)
 
 
 def _default_factory(settings: Settings, **kwargs: Any) -> AbstractAsyncContextManager[Runtime]:
@@ -96,6 +110,10 @@ def create_app(
         documents = open_document_library(pool, settings)
         if documents is not None:
             await documents.close_stale()
+            if settings.upload_retention_hours > 0:
+                hours = settings.upload_retention_hours
+                sweeper = asyncio.create_task(sweep_uploads(documents, hours), name="sweeper")
+                stack.push_async_callback(_cancel, sweeper)
         await checkpointer.setup()
         tokens = PostgresTokenStore(pool, settings.secret_key.get_secret_value())
         app.state.oauth = OAuthManager(tokens, f"{settings.public_url.rstrip('/')}/oauth/callback")
@@ -132,6 +150,7 @@ def create_app(
         raise RuntimeError("unsafe production settings:\n- " + "\n- ".join(problems))
     app = FastAPI(title="Nexus", version=__version__, lifespan=lifespan)
     app.state.login_throttle = LoginThrottle()
+    app.state.login_codes = LoginCodes()
     app.middleware("http")(security_headers)
     app.add_middleware(
         CORSMiddleware,
@@ -142,6 +161,7 @@ def create_app(
     )
     app.include_router(health.router)
     app.include_router(auth_routes.router)
+    app.include_router(google_routes.router)
     app.include_router(thread_routes.router)
     app.include_router(model_routes.router)
     app.include_router(server_routes.router)

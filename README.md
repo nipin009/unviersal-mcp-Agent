@@ -35,6 +35,7 @@ by default (Ollama), so your data stays on your machine.
 - [How it works](#how-it-works)
 - [Quick start (development)](#quick-start-development)
 - [Run everything in Docker](#run-everything-in-docker)
+- [Public demo](#public-demo)
 - [Using the app](#using-the-app)
 - [Integrations](#integrations)
 - [Uploads and pictures](#uploads-and-pictures)
@@ -133,6 +134,64 @@ or content capture in traces.
 To serve it beyond localhost, put a TLS proxy in front of the `web` service and set
 `NEXUS_PUBLIC_URL_PROD=https://your-host` in `.env`. OAuth providers then redirect to
 `https://your-host/oauth/callback`.
+
+## Public demo
+
+A setup anyone can try: visitors sign in with their Google account, chat runs on a hosted model
+(no GPU needed), and only servers that are safe for strangers are connected. It runs on one
+free VM, for example Oracle Cloud's Always Free ARM instance (4 cores, 24 GB), behind a free
+Cloudflare Tunnel for HTTPS.
+
+**What is different from your own instance.** Integrations connect once per server and every
+user shares them, so the demo leaves out everything tied to an account or to the host:
+Gmail, Calendar, Drive, Notion, GitHub, Swiggy, the laptop, filesystem and git tools,
+Playwright and searxng's `web_url_read` (they can open addresses inside the server's network;
+`fetch_url` refuses those), and the shared notes and tasks.
+[`config/mcp_servers.demo.yaml`](config/mcp_servers.demo.yaml) lists what stays: web search,
+Wikipedia and papers, maps, charts and reports, Python, the sample store database, weather,
+currency, time and library docs.
+
+1. **Google sign-in.** In [Google Cloud Console](https://console.cloud.google.com/apis/credentials)
+   create an OAuth client ("Web application") with the redirect URI
+   `https://<your-host>/oauth/google/callback`, and publish the consent screen (Testing mode
+   allows only listed test users).
+2. **A Gemini key** from [AI Studio](https://aistudio.google.com/apikey). Check Google's
+   current free-tier terms: limits are per key, shared by all visitors, and prompts on the free
+   tier may be used by Google.
+3. **On the server** (Docker installed), clone the repository and write `.env` from
+   `.env.example`, with at least:
+
+   ```bash
+   NEXUS_SECRET_KEY=...            # python -c "import secrets; print(secrets.token_urlsafe(48))"
+   NEXUS_JWT_SECRET=...            # another one
+   NEXUS_ADMIN_EMAIL=you@gmail.com # your Google account becomes the admin
+   NEXUS_ADMIN_PASSWORD=...        # 12+ characters (unused when password login is off)
+   NEXUS_PUBLIC_URL_PROD=https://<your-host>
+   NEXUS_GOOGLE_CLIENT_ID=...
+   NEXUS_GOOGLE_CLIENT_SECRET=...
+   NEXUS_PASSWORD_LOGIN=false
+   GOOGLE_API_KEY=...
+   NEXUS_LLM_PROVIDER=google_genai
+   NEXUS_LLM_MODEL=gemini-3.1-flash-lite
+   NEXUS_LLM_ALTERNATIVES=[]
+   NEXUS_VISION_MODEL=google_genai:gemini-3.1-flash-lite
+   NEXUS_OLLAMA_BASE_URL_DOCKER=http://ollama:11434   # embeddings only (nomic-embed-text)
+   NEXUS_MCP_CONFIG_PATH=/app/config/mcp_servers.demo.yaml
+   NEXUS_SCHEDULER_ENABLED=false
+   NEXUS_USER_DAILY_MESSAGES=30
+   NEXUS_UPLOAD_RETENTION_HOURS=24
+   ```
+
+4. `make demo` builds and starts everything, including an Ollama container that serves only
+   the small embedding model. The site listens on `127.0.0.1:8080`.
+5. **HTTPS:** `cloudflared tunnel --url http://localhost:8080` gives a temporary
+   `https://….trycloudflare.com` address (a named tunnel keeps a fixed one on your own
+   domain). Use that address in `NEXUS_PUBLIC_URL_PROD` and in Google's redirect URI, then
+   `make demo` again.
+
+Admins (your account) have no message limit and keep their uploads. Each user's
+conversations, uploads and memories are their own; charts and reports are files in one shared
+folder, served to any signed-in user who has the link.
 
 ## Using the app
 
@@ -359,6 +418,12 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_AGENT_PLANNER`, `NEXUS_AGENT_REFLECT` | `off`, `false` | planning and self-check steps |
 | `NEXUS_AGENT_GROUND_ANSWERS` | `true` | answers about the world must come from a lookup tool, not the model's memory |
 | `NEXUS_AGENT_UNDERSTAND` | `true` | work out what each message means first: follow-ups, abbreviations, facts to look up, when to ask |
+| `NEXUS_GOOGLE_CLIENT_ID`, `NEXUS_GOOGLE_CLIENT_SECRET` | — | Sign in with Google (see [Public demo](#public-demo)) |
+| `NEXUS_GOOGLE_ALLOWED_EMAILS`, `NEXUS_GOOGLE_ALLOWED_DOMAINS` | `[]`, `[]` | who may sign in with Google; both empty = anyone |
+| `NEXUS_PASSWORD_LOGIN` | `true` | the email + password sign-in form |
+| `NEXUS_USER_DAILY_MESSAGES` | `0` | messages a non-admin may send per 24 hours (0 = unlimited) |
+| `NEXUS_UPLOAD_RETENTION_HOURS` | `0` | non-admins' uploads are deleted after this many hours (0 = kept) |
+| `NEXUS_MCP_CONFIG_PATH` | `config/mcp_servers.yaml` | the server list (`config/mcp_servers.demo.yaml` for a public demo) |
 | `NEXUS_OTEL_ENDPOINT` | — | send traces to Phoenix or another OpenTelemetry collector |
 
 Secrets (`NEXUS_SECRET_KEY`, `NEXUS_JWT_SECRET`, the admin password, API keys and tokens) live

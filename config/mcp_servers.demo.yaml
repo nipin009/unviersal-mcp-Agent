@@ -1,0 +1,126 @@
+# Servers for a public demo (NEXUS_MCP_CONFIG_PATH=config/mcp_servers.demo.yaml).
+#
+# Everyone who signs in shares these servers, so this list keeps only what is safe for
+# strangers: public data, computation, and per-request output. Left out on purpose:
+# - gmail, calendar, drive, notion, github, swiggy-*: one sign-in per server, shared by every
+#   user (they would all act on the owner's accounts);
+# - filesystem, laptop, git: read the host's files;
+# - playwright and searxng's web_url_read: open any address, including the server's own
+#   network (fetch_url below refuses private and internal addresses);
+# - nexus-core notes and tasks: one list shared by all users.
+# Same format as mcp_servers.yaml; see the comments there.
+
+servers:
+  nexus-core:
+    description: >-
+      Timezone math, meeting-slot finding, web page reading (fetch_url), exact arithmetic
+      (calculate), unit and currency conversion, and weather forecasts.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.server"]
+    env:
+      NEXUS_CORE_DATABASE_URL: ${NEXUS_DATABASE_URL:-postgresql://nexus:nexus@localhost:5433/nexus}
+      NEXUS_CORE_TIMEZONE: ${NEXUS_AGENT_TIMEZONE:-UTC}
+    include_tools: [time_now, time_convert, find_common_slots, fetch_url, calculate,
+                    convert_units, convert_currency, weather]
+    cache: {fetch_url: 600, weather: 900, convert_currency: 3600}
+    fallback_tools: [fetch_url]
+
+  research:
+    description: >-
+      Reference sources: Wikipedia articles (any language), research papers (arXiv, with
+      OpenAlex as fallback) and YouTube video transcripts. Prefer these to general web search
+      for encyclopedic facts, papers and videos; cite the URL.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.research_server"]
+    env:
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+    cache: {"*": 21600}
+
+  analysis:
+    description: >-
+      Exact computation, read-only: run_python runs Python (standard library only) in a
+      secure sandbox.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.analysis_server"]
+    env:
+      NEXUS_ANALYSIS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
+    include_tools: [run_python]   # the data-file tools read the workspace all users share
+    call_timeout_s: 60
+    core_tools: [run_python]
+
+  maps:
+    description: >-
+      Maps and directions (OpenStreetMap): find a place or address, nearby places of a kind
+      (cafes, restaurants, pharmacies, ATMs, hotels, hospitals), and routes between two places
+      with road distance and travel time by car, bike or foot.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.maps_server"]
+    cache: {"*": 21600}
+    core_tools: [place_search]
+
+  reports:
+    description: >-
+      Make files for the user: charts (bar, line, pie, scatter; PNG shown in the chat), Excel
+      spreadsheets, and Word or PDF documents such as reports and summaries.
+    transport: stdio
+    command: python
+    args: ["-m", "nexus_core.reports_server"]
+    env:
+      NEXUS_REPORTS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
+    call_timeout_s: 60
+
+  web-search:
+    description: >-
+      Private web search through the self-hosted SearXNG metasearch engine (Google, Bing,
+      DuckDuckGo, ... merged). Snippets can be stale or misleading: for factual questions,
+      open the 1-3 most relevant results with fetch_url before answering, and cite the URLs
+      you used.
+    transport: stdio
+    command: npx
+    args: ["-y", "mcp-searxng@2.12.0"]
+    env:
+      SEARXNG_URL: ${SEARXNG_URL:-http://localhost:8888}
+    exclude_tools: [web_url_read]
+    cache: {"*": 600}
+    fallback_tools: [searxng_web_search]
+
+  postgres:
+    description: >-
+      Read-only SQL over PostgreSQL (Postgres MCP Pro, restricted mode, read-only DB role).
+      Sample store in schema `demo` (always schema-qualify):
+      demo.customers(id, name, email, country, segment, signed_up),
+      demo.products(id, sku, name, category, unit_price),
+      demo.orders(id, customer_id, ordered_at, status in paid|shipped|delivered|refunded),
+      demo.order_items(order_id, product_id, quantity, unit_price).
+      Revenue = sum(order_items.quantity * order_items.unit_price); a product's category is
+      demo.products.category (join order_items to products to group by it).
+      execute_sql returns only the LAST statement's result: send one statement per call.
+    transport: stdio
+    command: uv
+    args:
+      - tool
+      - run
+      - --quiet
+      - --python=3.12
+      - --overrides=infra/mcp/postgres-mcp-overrides.txt
+      - postgres-mcp==0.3.0
+      - --access-mode=restricted
+    cwd: ${REPO_ROOT}
+    env:
+      DATABASE_URI: ${NEXUS_MCP_DATABASE_URL:-postgresql://nexus_readonly:nexus_readonly@localhost:5433/nexus}
+    connect_timeout_s: 120
+    core_tools: [execute_sql, list_objects]
+    exclude_tools: [analyze_workload_indexes, analyze_query_indexes, analyze_db_health,
+                    get_top_queries]
+
+  context7:
+    description: Up-to-date, version-specific documentation and code examples for libraries and frameworks.
+    transport: http
+    url: https://mcp.context7.com/mcp
+    headers:
+      CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:-}
+    cache: {"*": 3600}

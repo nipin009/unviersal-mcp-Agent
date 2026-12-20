@@ -129,7 +129,7 @@ async def test_a_needed_question_is_asked_and_nothing_is_done() -> None:
 
 
 async def test_an_unclear_question_that_only_reads_is_asked_about_too() -> None:
-    """"population of georgia": a fact, so normally searched first; unclear, so asked."""
+    """ "population of georgia": a fact, so normally searched first; unclear, so asked."""
     agent, hub, model, cfg = make(
         [
             intent(

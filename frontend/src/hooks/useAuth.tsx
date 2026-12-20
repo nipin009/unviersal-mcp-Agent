@@ -7,6 +7,8 @@ interface AuthState {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  /** Why the last Google sign-in failed (shown on the login page). */
+  loginError: string | null;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -14,6 +16,7 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const logout = useCallback(() => {
     tokenStore.clear();
@@ -22,6 +25,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(logout);
+    // Back from Google: ?login_code=... (or ?login_error=...) on the app's URL.
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("login_code");
+    const error = params.get("login_error");
+    if (code || error) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+    }
+    if (error) setLoginError(error);
+    if (code) {
+      api
+        .googleExchange(code)
+        .then((res) => {
+          tokenStore.set(res.access_token);
+          setUser(res.user);
+        })
+        .catch((err) => setLoginError(err instanceof Error ? err.message : "Sign-in failed"))
+        .finally(() => setLoading(false));
+      return;
+    }
     if (!tokenStore.get()) {
       setLoading(false);
       return;
@@ -39,7 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.user);
   }, []);
 
-  return <AuthContext value={{ user, loading, login, logout }}>{children}</AuthContext>;
+  return <AuthContext value={{ user, loading, login, logout, loginError }}>{children}</AuthContext>;
 }
 
 export function useAuth(): AuthState {

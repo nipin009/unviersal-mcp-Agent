@@ -227,6 +227,14 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        13,
+        "sign in with Google: users without a password, linked by Google's account id",
+        """
+        ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+        ALTER TABLE users ADD COLUMN google_sub TEXT UNIQUE;
+        """,
+    ),
 ]
 
 

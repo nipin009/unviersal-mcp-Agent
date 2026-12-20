@@ -32,7 +32,9 @@ def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
 
-def verify_password(password: str, password_hash: str) -> bool:
+def verify_password(password: str, password_hash: str | None) -> bool:
+    if not password_hash:  # Google-only account: no password sign-in
+        return False
     try:
         return _hasher.verify(password, password_hash)
     except Exception:
@@ -73,7 +75,7 @@ def _row_to_user(row: dict[str, Any]) -> User:
     return User(row["id"], row["email"], row["display_name"], row["is_admin"])
 
 
-async def get_user_by_email(pool: Pool, email: str) -> tuple[User, str] | None:
+async def get_user_by_email(pool: Pool, email: str) -> tuple[User, str | None] | None:
     async with pool.connection() as conn:
         cur = await conn.execute(
             "SELECT id, email, display_name, is_admin, password_hash FROM users "
@@ -96,6 +98,38 @@ async def create_user(
         row = await cur.fetchone()
     assert row is not None
     return _row_to_user(row)
+
+
+async def google_user(
+    pool: Pool, sub: str, email: str, name: str, admin_email: str | None
+) -> User | None:
+    """The user for a Google account: found by its Google id, else linked to the user with
+    the same (Google-verified) email, else created. None if that user is deactivated or the
+    email already belongs to another Google account."""
+    select = "SELECT id, email, display_name, is_admin, is_active, google_sub FROM users "
+    async with pool.connection() as conn:
+        cur = await conn.execute(select + "WHERE google_sub = %s", (sub,))
+        row = await cur.fetchone()
+        if row is None:
+            cur = await conn.execute(select + "WHERE lower(email) = lower(%s)", (email,))
+            row = await cur.fetchone()
+            if row is not None and row["google_sub"] is None:
+                await conn.execute(
+                    "UPDATE users SET google_sub = %s WHERE id = %s", (sub, row["id"])
+                )
+            elif row is not None:
+                return None  # the email moved to another Google account
+        if row is None:
+            is_admin = bool(admin_email) and email.lower() == (admin_email or "").lower()
+            cur = await conn.execute(
+                "INSERT INTO users (email, password_hash, display_name, is_admin, google_sub) "
+                "VALUES (%s, NULL, %s, %s, %s) "
+                "RETURNING id, email, display_name, is_admin, is_active",
+                (email, name or email.split("@")[0], is_admin, sub),
+            )
+            row = await cur.fetchone()
+    assert row is not None
+    return _row_to_user(row) if row["is_active"] else None
 
 
 async def ensure_admin(pool: Pool, settings: Settings) -> None:
