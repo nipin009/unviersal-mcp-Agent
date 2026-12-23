@@ -21,6 +21,7 @@ import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from nexus.config import REPO_ROOT
+from nexus.mcp.backup import BackupConfig
 from nexus.mcp.oauth import OAuthClientConfig
 
 # ${VAR} or ${VAR:-default}; the default may itself contain one level of ${OTHER}.
@@ -82,6 +83,10 @@ class ServerConfig(BaseModel):
     # tool glob -> seconds to reuse a result for the same arguments (read-only tools over
     # public data only; see mcp/cache.py). Empty = no caching.
     cache: dict[str, float] = Field(default_factory=dict)
+    # tool -> the tool of another server that stands in when it fails (see mcp/backup.py).
+    backup: dict[str, BackupConfig] = Field(default_factory=dict)
+    # Only stands in for other servers' tools: its own tools are never shown to the model.
+    backup_only: bool = False
     # UPI payments by QR code (Swiggy): a call with paymentMethod "UPI" gets generateUPIQR=true
     # and no intentApp, so the server returns a upi://pay link that Nexus shows as a QR code
     # (a phone app intent cannot be scanned from a desktop browser).

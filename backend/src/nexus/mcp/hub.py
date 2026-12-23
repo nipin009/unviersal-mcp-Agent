@@ -39,6 +39,7 @@ from mcp.types import (
 from opentelemetry.trace import Status, StatusCode
 
 from nexus import __version__
+from nexus.mcp.backup import BackupConfig, readable
 from nexus.mcp.cache import ResultCache, cache_key, ttl_for
 from nexus.mcp.config import ServerConfig
 from nexus.mcp.local import LocalToolset
@@ -537,7 +538,7 @@ class MCPHub:
         return [
             spec
             for s in self._servers.values()
-            if s.state == "connected"
+            if s.state == "connected" and not s.config.backup_only
             for spec in s.tools.values()
         ] + [spec for t in self._local.values() for spec in t.tools()]
 
@@ -624,7 +625,7 @@ class MCPHub:
         """Config description (operator-written, e.g. sandbox roots) + server's own instructions."""
         out: dict[str, str] = {}
         for s in self._servers.values():
-            if s.state != "connected":
+            if s.state != "connected" or s.config.backup_only:
                 continue
             parts = [
                 p.strip()
@@ -688,16 +689,73 @@ class MCPHub:
         ttl = ttl_for(conn.config.cache, spec.name) if conn and not input_responses else 0.0
         if ttl <= 0:
             return (
-                await self._call(spec, arguments, timeout, input_responses, request_state),
+                await self._call_or_backup(
+                    spec, arguments, timeout, input_responses, request_state
+                ),
                 False,
             )
         key = cache_key(spec.qualified_name, arguments)
         if (hit := self.cache.get(key)) is not None:
             log.info("mcp_call", tool=spec.qualified_name, is_error=False, ms=0, cached=True)
             return hit, True
-        result = await self._call(spec, arguments, timeout, input_responses, request_state)
+        result = await self._call_or_backup(
+            spec, arguments, timeout, input_responses, request_state
+        )
         self.cache.put(key, result, ttl)
         return result, False
+
+    async def _call_or_backup(
+        self,
+        spec: ToolSpec,
+        arguments: dict[str, Any],
+        timeout: float | None,
+        input_responses: dict[str, Any] | None,
+        request_state: str | None,
+    ) -> CallToolResult:
+        """Call the tool; if it fails and has a working `backup`, use that. When the backup
+        can't help either, the original result or error stands."""
+        conn = self._servers.get(spec.server)
+        backup = conn.config.backup.get(spec.name) if conn else None
+        if backup is None:
+            return await self._call(spec, arguments, timeout, input_responses, request_state)
+        result: CallToolResult | None = None
+        error: Exception | None = None
+        try:
+            result = await self._call(spec, arguments, timeout, input_responses, request_state)
+        except (AuthorizationRequired, ToolInputRequired):
+            raise
+        except Exception as exc:
+            error = exc
+        else:
+            text = result_to_text(result, backup.min_chars + 1)
+            if not result.is_error and len(text.strip()) >= backup.min_chars:
+                return result
+        if (other := await self._backup(backup, arguments, timeout)) is not None:
+            log.info("mcp_backup_used", tool=spec.qualified_name, backup=backup.tool)
+            return other
+        if error is not None:
+            raise error
+        assert result is not None
+        return result
+
+    async def _backup(
+        self, backup: BackupConfig, arguments: dict[str, Any], timeout: float | None
+    ) -> CallToolResult | None:
+        args = backup.arguments(arguments)
+        if args is None:
+            return None
+        try:
+            spec = self.get_tool(backup.tool)
+        except ToolNotFoundError:  # not configured (no key) or not connected
+            return None
+        if not spec.read_only:
+            log.warning("mcp_backup_not_read_only", tool=backup.tool)
+            return None
+        try:
+            result = await self._call(spec, args, timeout)
+        except Exception:  # already logged by _call
+            return None
+        return readable(result, result_to_text(result, 1_000_000))
 
     async def _call(
         self,

@@ -882,3 +882,19 @@ upload sweep). Not checked: a real Google sign-in (needs an OAuth client with th
 registered), the ARM Docker build, the Cloudflare tunnel. 8 integration tests in test_api,
 test_documents, test_retry and test_schedules fail on main before this change too (scripted
 replies run out: StopIteration / wrong final status); not addressed here.
+
+**Firecrawl as a backup for web search (2026-12-23):** SearXNG search works well, but page reads
+fail on some sites: g2.com answers 403, reddit.com returns only `<!DOCTYPE html>` marked as a
+success, and a search can come back empty while an engine shows a CAPTCHA. Firecrawl's hosted
+MCP server now stands in for `searxng_web_search`, `web_url_read` and `fetch_url` when they
+fail (`mcp/backup.py`; `backup:` and `backup_only:` in the YAML). It is not offered to the
+model: its two tools carry ~13k characters of schema, they duplicate tools qwen3:8b already
+has, and each use costs credits (free plan: 1,000 a month; search 2, page 1). So the prompt is
+unchanged and credits are spent only on failures; results are cached under the original call.
+Rules: only read-only tools may stand in; private addresses and URLs with a password are never
+sent; if the backup fails too, the original error stands. Searches use `lane: instant` (flat
+price). Firecrawl advertises keyless use, but every keyless call was refused here, so it needs
+`FIRECRAWL_API_KEY`; without it the server is skipped. Left out of the demo config: visitors
+would spend the owner's credits. Checked: 382 unit tests, selection 30/30, live fail-over with
+an invalid key (original errors kept). Not checked: a successful Firecrawl reply, whose format
+`readable()` takes from the documented shape; that needs a real key.

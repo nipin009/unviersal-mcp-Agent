@@ -238,6 +238,7 @@ On a phone the sidebar opens from the menu button at the top left.
 | Git (official reference server; this repository by default) | works out of the box | optional `NEXUS_GIT_REPOSITORY` |
 | Filesystem (sandboxed `workspace/` folder) | works out of the box | — |
 | Web search (self-hosted SearXNG) | works out of the box | — |
+| Firecrawl (backup when a search finds nothing or a page can't be read; those queries and addresses go to Firecrawl) | needs a key | optional `FIRECRAWL_API_KEY` (free: 1,000 credits a month, no card) |
 | Browser (Playwright, headless and isolated) | works out of the box | — |
 | PostgreSQL (read-only role, demo schema) | works out of the box | — |
 | Context7 (library documentation) | works out of the box | optional `CONTEXT7_API_KEY` raises its rate limits |

@@ -19,6 +19,12 @@ servers:
       NEXUS_CORE_DATABASE_URL: ${NEXUS_DATABASE_URL:-postgresql://nexus:nexus@localhost:5433/nexus}
       NEXUS_CORE_TIMEZONE: ${NEXUS_AGENT_TIMEZONE:-UTC}
     cache: {fetch_url: 600, weather: 900, convert_currency: 3600}
+    backup:   # see firecrawl below
+      fetch_url: &firecrawl_page
+        tool: firecrawl__firecrawl_scrape
+        args: {url: url}
+        fixed: {objective: Read a public web page, formats: [markdown], onlyMainContent: true}
+        min_chars: 80   # pages that need JavaScript come back almost empty
 
   filesystem:
     description: >-
@@ -132,6 +138,28 @@ servers:
     # source. Not wikipedia_search: its summary of "Prime Minister of India" describes the
     # office and names no one; search results name the current holder.
     fallback_tools: [searxng_web_search, web_url_read]
+    backup:   # see firecrawl below
+      searxng_web_search:
+        tool: firecrawl__firecrawl_search
+        args: {query: query}
+        # lane instant: the flat price (2 credits); the default lane can cost more.
+        fixed: {objective: Find public web pages, limit: 5, lane: instant, sources: [web],
+                domainTools: false}
+      web_url_read: *firecrawl_page
+
+  # Firecrawl (official hosted server; 1,000 free credits a month, no card). Only a backup: it
+  # runs when SearXNG finds nothing or a page can't be read (blocked, needs JavaScript), so
+  # credits are spent only then (2 per search, 1 per page). That query or address is sent to
+  # Firecrawl. Not shown to the model. Without a key it is skipped.
+  firecrawl:
+    description: Backup for web search and page reading when the built-in tools fail.
+    transport: http
+    url: https://mcp.firecrawl.dev/v2/mcp
+    headers:
+      Authorization: Bearer ${FIRECRAWL_API_KEY}
+    include_tools: [firecrawl_search, firecrawl_scrape]
+    backup_only: true
+    call_timeout_s: 60
 
   playwright:
     description: >-
