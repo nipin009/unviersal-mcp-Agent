@@ -69,6 +69,7 @@ from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_defi
 from nexus.agent.tools import to_llm_tool
 from nexus.agent.understand import ANSWER_NOTE, Intent, intent_note, parse_intent, query_argument
 from nexus.agent.understand import QUESTION as UNDERSTAND_QUESTION
+from nexus.agent.visuals import visuals_note, wants_pictures
 from nexus.documents.library import DocumentLibrary
 from nexus.mcp.cards import cards_for
 from nexus.mcp.hub import (
@@ -575,7 +576,8 @@ def build_agent(
             shown=state.get("shown_tools") or [],
             sticky_max=cfg.sticky_tools_max,
             fallback=hub.fallback_tools(),
-            force_fallback=intent is not None and intent.kind == "fact",
+            force_fallback=wants_pictures(f"{request}\n{intent.meaning if intent else ''}")
+            or (intent is not None and intent.kind == "fact"),
             alt_query=alt,
         )
         return chosen, True
@@ -656,6 +658,7 @@ def build_agent(
             plan=out["plan"],
             documents=out["documents"],
             doc_passages=out["doc_passages"],
+            guidance=visuals_note(request),
         )
         return out
 
@@ -707,7 +710,9 @@ def build_agent(
         if intent.needs_question():
             out["messages"] = [AIMessage(intent.question)]
             return out
-        guidance = intent_note(intent)
+        # With the meaning: "its posters" or "show me" name what to show only there.
+        asked = f"{turn[0].content}\n{intent.meaning}"
+        guidance = "\n\n".join(p for p in (intent_note(intent), visuals_note(asked)) if p)
         if guidance:
             out["turn_context"] = build_turn_context(
                 memories=state.get("memories"),
@@ -716,7 +721,9 @@ def build_agent(
                 doc_passages=state.get("doc_passages"),
                 guidance=guidance,
             )
-        if intent.kind == "fact" and cfg.ground and (call := await lookup_call(intent, config)):
+        # A plain lookup would find pages; for pictures the model searches images itself.
+        look_up = intent.kind == "fact" and not wants_pictures(asked)
+        if look_up and cfg.ground and (call := await lookup_call(intent, config)):
             out["messages"] = [AIMessage("", tool_calls=[call])]
         return out
 

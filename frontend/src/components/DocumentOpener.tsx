@@ -77,10 +77,10 @@ export function useDocumentOpener() {
         ) : (
           text?.pages?.map((p, i) => (
             <section key={i} className="border-b border-border px-4 py-3 last:border-b-0">
-              <h3 className="mb-1.5 text-[11.5px] font-medium tracking-wide text-fg-subtle uppercase">
+              <h3 className="mb-1.5 text-[13.5px] font-medium tracking-wide text-fg-subtle uppercase">
                 {text.doc.unit} {i + 1}
               </h3>
-              <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-fg">{p}</p>
+              <p className="text-[15px] leading-relaxed whitespace-pre-wrap text-fg">{p}</p>
             </section>
           ))
         )}

@@ -1,4 +1,4 @@
-import { ArrowRight, Blocks, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, GOOGLE_SIGNIN_URL } from "../api/client";
 import { Logo } from "../components/shell/Logo";
@@ -32,38 +32,30 @@ export function LoginPage() {
   }
 
   const input =
-    "h-10 w-full rounded-lg border border-border-strong bg-surface-1 px-3 text-[14px] text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-subtle focus:border-accent focus:shadow-[0_0_0_4px_var(--c-accent-soft)]";
+    "h-11 w-full rounded-xl border-[1.5px] border-border-strong bg-surface-1 px-3 text-[14px] text-fg outline-none transition-colors placeholder:text-fg-subtle focus:border-accent";
 
   return (
-    <div className="relative flex h-full items-center justify-center overflow-hidden p-6">
-      {/* Quiet backdrop: a soft accent glow over a faint grid. */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-[0.35] [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_70%)]"
-        style={{
-          backgroundImage: "linear-gradient(var(--c-border) 1px, transparent 1px), linear-gradient(90deg, var(--c-border) 1px, transparent 1px)",
-          backgroundSize: "44px 44px",
-        }}
-        aria-hidden
-      />
-      <div className="pointer-events-none absolute top-[-20%] left-1/2 h-[520px] w-[820px] -translate-x-1/2 rounded-full bg-accent/20 blur-[120px]" aria-hidden />
-
+    <div className="relative flex h-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto p-6">
+      <svg viewBox="0 0 1000 230" preserveAspectRatio="none" className="absolute inset-x-0 top-[6vh] h-[180px] w-full max-md:hidden" aria-hidden>
+        <path d="M0 70C50 70 80 130 140 130S260 56 320 56 430 140 500 140 610 62 680 62 790 126 860 126 950 80 1000 80" fill="none" stroke="var(--c-accent)" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+      </svg>
       <div className="relative w-full max-w-[380px] animate-rise-in">
         <div className="mb-8 flex flex-col items-center text-center">
-          <Logo size={44} />
-          <h1 className="mt-5 text-[24px] font-semibold tracking-[-0.025em] text-fg">Sign in to Nexus</h1>
+          <Logo size={56} className="bg-bg" />
+          <h1 className="display-type mt-4 text-[38px] leading-tight text-fg">Sign in to Nexus</h1>
           <p className="mt-1.5 text-[14px] text-fg-muted">Your self-hosted agent workspace</p>
         </div>
-        <div className="space-y-4 rounded-2xl border border-border-strong bg-surface-1/80 p-6 shadow-[var(--shadow-pop)] backdrop-blur-xl">
+        <div className="space-y-4 rounded-[18px] bg-surface-1 p-6">
           {providers.google && (
             <a
               href={GOOGLE_SIGNIN_URL}
-              className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-border-strong bg-surface-0 text-[14px] font-medium text-fg transition-colors hover:bg-surface-2"
+              className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl bg-surface-2 text-[16px] font-semibold text-fg transition-colors hover:bg-surface-3"
             >
               <GoogleMark /> Continue with Google
             </a>
           )}
           {providers.google && providers.password && (
-            <div className="flex items-center gap-3 text-[11.5px] text-fg-subtle" aria-hidden>
+            <div className="flex items-center gap-3 text-[13.5px] text-fg-subtle" aria-hidden>
               <span className="h-px flex-1 bg-border" /> or with email <span className="h-px flex-1 bg-border" />
             </div>
           )}
@@ -71,11 +63,11 @@ export function LoginPage() {
           {providers.password && (
         <form onSubmit={submit} className="space-y-4">
           <label className="block space-y-1.5">
-            <span className="text-[12.5px] font-medium text-fg-muted">Email</span>
+            <span className="text-[14px] font-medium text-fg-muted">Email</span>
             <input className={input} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-[12.5px] font-medium text-fg-muted">Password</span>
+            <span className="text-[14px] font-medium text-fg-muted">Password</span>
             <input className={input} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
           </label>
           {shownError && <ErrorNote text={shownError} />}
@@ -85,17 +77,7 @@ export function LoginPage() {
         </form>
           )}
         </div>
-        <ul className="mt-8 grid grid-cols-3 gap-2 text-center text-[11.5px] text-fg-subtle">
-          <li className="flex flex-col items-center gap-1.5">
-            <Blocks size={15} className="text-fg-muted" /> Works through MCP
-          </li>
-          <li className="flex flex-col items-center gap-1.5">
-            <ShieldCheck size={15} className="text-fg-muted" /> Asks before acting
-          </li>
-          <li className="flex flex-col items-center gap-1.5">
-            <Sparkles size={15} className="text-fg-muted" /> Runs on your machine
-          </li>
-        </ul>
+        <p className="mt-6 text-center text-[15px] text-fg-muted">Runs on your machine and asks before it acts.</p>
       </div>
     </div>
   );
@@ -103,7 +85,7 @@ export function LoginPage() {
 
 function ErrorNote({ text }: { text: string }) {
   return (
-    <p className="animate-fade-in rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger" role="alert">
+    <p className="animate-fade-in rounded-lg bg-danger-soft px-3 py-2 text-[15px] text-danger" role="alert">
       {text}
     </p>
   );

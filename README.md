@@ -24,7 +24,7 @@ by default (Ollama), so your data stays on your machine.
   file and page, slide or sheet.
 - **Scheduled tasks and reminders:** "every weekday at 8, give me the top tech news" runs by
   itself, and so does "remind me tomorrow at 9 to call the bank"; each answer opens as a new,
-  unread conversation (Scheduled tasks panel, or just ask in the chat).
+  unread conversation (Schedules page, or just ask in the chat).
 - **Chat controls:** stop a reply, regenerate the last answer, edit your last message, and
   search past conversations (titles, messages and answers).
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
@@ -197,19 +197,24 @@ folder, served to any signed-in user who has the link.
 
 The web app (`make web`, http://localhost:5173) has a sidebar with your conversations (grouped
 by date, searchable) and five pages: **Integrations** (every MCP server, its sign-in, usage and
-tools), **Scheduled tasks**, **Activity**, **Memory** and **Files** (every uploaded file stored in
+tools), **Schedules**, **Activity**, **Memory** and **Files** (every uploaded file stored in
 the database: type, size, pages, indexed passages, the conversation it came from; search,
-filter by type, delete).
+filter by type, delete). Drag the sidebar's edge to resize it; drag it far left, or press ⌘B, to
+fold it to icons. In a new chat, pick an app on the thread to put an idea in the message box.
 
-- **Chat.** Answers stream in; the tools the agent uses appear as steps with their arguments,
-  result and timing, and a status line says what it is doing (getting ready, thinking, using
+- **Chat.** Answers stream in; each tool the agent uses is a bead on the thread that leads to
+  the answer (raspberry when it changed something); click it for arguments, result and timing, and a status line says what it is doing (getting ready, thinking, using
   a tool, checking the answer). Messages show when they were sent. Anything that
   changes data stops at an approval card in the conversation: approve, edit the arguments,
   allow the tool for the rest of the conversation, or reject with a reason.
+- **Pictures and diagrams.** Ask for pictures ("show me photos of the Taj Mahal") and they appear
+  under the answer; click one to enlarge it. Ask for a flowchart, mind map or other diagram and it
+  is drawn in the chat, to open full size or download. Web pages an answer cites show their preview
+  picture when the search found one. Your browser loads these pictures from the sites they are on.
 - **Inspector** (the panel button at the top right, or ⌘.): every tool call of the
   conversation with timing bars, the full arguments and results, and the attached files.
-- **Model** for each conversation: the menu in the message box.
-- **Theme:** System, Light or Dark, in the account menu at the bottom of the sidebar.
+- **Model** for each conversation: the menu under the message box.
+- **Theme:** Dark mode / Light mode in the sidebar; System is in the account menu below it.
 
 | Shortcut | Does |
 |---|---|
@@ -270,7 +275,7 @@ Charts appear in the chat under the tool call, and spreadsheets and documents ge
 button. The reports tools only ever add files (a taken name gets a numbered suffix), so they
 run without asking.
 
-Scheduled tasks are set up on the Scheduled tasks page (in the sidebar) or by
+Scheduled tasks are set up on the Schedules page (in the sidebar) or by
 asking in a chat; creating one from the chat asks for your approval. They repeat (daily,
 weekdays, weekends or chosen days) or run once: "remind me tomorrow at 9 to ...", "in 20
 minutes", "on Friday at 5 pm" (one-time tasks switch themselves off after running). Each run is

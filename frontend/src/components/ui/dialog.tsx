@@ -35,7 +35,7 @@ export function Dialog({
             <div className="min-w-0 flex-1">
               <D.Title className="text-[15px] font-semibold text-fg">{title}</D.Title>
               {description ? (
-                <D.Description className="mt-1 text-[13px] text-fg-muted">{description}</D.Description>
+                <D.Description className="mt-1 text-[15px] text-fg-muted">{description}</D.Description>
               ) : (
                 <D.Description className="sr-only">{title}</D.Description>
               )}
@@ -86,7 +86,7 @@ export function Sheet({
             <div className="min-w-0 flex-1">
               <D.Title className="text-[15px] font-semibold text-fg">{title}</D.Title>
               {description ? (
-                <D.Description className="mt-0.5 text-[12.5px] text-fg-muted">{description}</D.Description>
+                <D.Description className="mt-0.5 text-[14px] text-fg-muted">{description}</D.Description>
               ) : (
                 <D.Description className="sr-only">{title}</D.Description>
               )}

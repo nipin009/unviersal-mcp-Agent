@@ -1,4 +1,9 @@
-/** Presentation details for MCP servers: display names, tile colors and starter prompts. */
+import {
+  AppWindow, BookOpen, Calculator, CalendarClock, CalendarDays, ChartColumn, Clock, ConciergeBell, Database, FileText, Folder, FolderGit2,
+  GitBranch, Globe, HardDrive, Laptop, Library, Mail, MapPin, NotebookText, Plug, ShoppingBasket, Ticket, UtensilsCrossed, type LucideIcon,
+} from "lucide-react";
+
+/** Presentation details for MCP servers: display names, icons and starter prompts. */
 
 const NAMES: Record<string, string> = {
   "nexus-core": "Nexus Core",
@@ -29,18 +34,35 @@ export function serverName(name: string): string {
   return NAMES[name] ?? name.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** A stable hue per server name, so a server keeps its color everywhere. */
-export function serverHue(name: string): number {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return h % 360;
-}
+const ICONS: Record<string, LucideIcon> = {
+  documents: FileText,
+  "nexus-core": Clock,
+  gmail: Mail,
+  postgres: Database,
+  reports: ChartColumn,
+  maps: MapPin,
+  research: BookOpen,
+  "web-search": Globe,
+  calendar: CalendarDays,
+  drive: HardDrive,
+  github: FolderGit2,
+  git: GitBranch,
+  notion: NotebookText,
+  filesystem: Folder,
+  laptop: Laptop,
+  analysis: Calculator,
+  playwright: AppWindow,
+  context7: Library,
+  schedules: CalendarClock,
+  "swiggy-food": UtensilsCrossed,
+  "swiggy-dineout": ConciergeBell,
+  "swiggy-instamart": ShoppingBasket,
+  "swiggy-scenes": Ticket,
+};
 
-export function serverMonogram(name: string): string {
-  const words = serverName(name).split(/\s+/).filter(Boolean);
-  if (words.length > 1) return (words[0]![0]! + words[1]![0]!).toUpperCase();
-  const w = words[0] ?? name;
-  return (w[0]! + (w[1] ?? "")).replace(/^./, (c) => c.toUpperCase());
+/** An app's icon, the same everywhere. */
+export function serverIcon(name: string): LucideIcon {
+  return ICONS[name] ?? Plug;
 }
 
 /** Starter prompts, shown only for servers that are connected. */

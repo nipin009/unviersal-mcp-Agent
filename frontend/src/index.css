@@ -1,15 +1,17 @@
 @import "tailwindcss";
 @import "./styles/tokens.css";
 @import "./styles/prose.css";
+@import "./styles/thread.css";
 
 /* Dark mode follows the resolved theme on <html data-theme>, set by lib/theme.ts. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme inline {
-  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-bg: var(--c-bg);
+  --color-side: var(--c-side);
   --color-surface-1: var(--c-surface-1);
   --color-surface-2: var(--c-surface-2);
   --color-surface-3: var(--c-surface-3);
@@ -76,7 +78,6 @@ body,
 
 body {
   @apply bg-bg font-sans text-fg antialiased;
-  font-feature-settings: "cv11", "ss01", "ss03";
   text-rendering: optimizeLegibility;
 }
 

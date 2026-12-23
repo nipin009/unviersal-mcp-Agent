@@ -1,16 +1,10 @@
-/** The Nexus mark: an N on an indigo tile. */
+/** The Nexus mark: an N drawn as one thread through two beads. */
 export function Logo({ size = 24, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" className={`shrink-0 ${className}`} aria-hidden>
-      <defs>
-        <linearGradient id="nexus-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8f8cff" />
-          <stop offset="1" stopColor="#5b57d9" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill="url(#nexus-mark)" />
-      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#fff" strokeOpacity="0.18" />
-      <path d="M10 22V10l12 12V10" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" className={`shrink-0 ${className}`} aria-hidden>
+      <path d="M3 25C8 25 8 9 12 9S18 23 22 23 24 7 29 7" stroke="var(--c-accent)" strokeWidth="3.2" strokeLinecap="round" />
+      <circle cx="12" cy="9" r="4.2" fill="var(--c-fg)" />
+      <circle cx="22" cy="23" r="4.2" fill="var(--c-fg)" />
     </svg>
   );
 }

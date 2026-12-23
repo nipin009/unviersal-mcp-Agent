@@ -2,6 +2,7 @@ import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CodeBlock } from "./CodeBlock";
+import { Diagram } from "./Diagram";
 
 interface HastNode {
   type: string;
@@ -15,12 +16,14 @@ const textOf = (n: HastNode): string => (n.type === "text" ? (n.value ?? "") : (
 
 const components: Components = {
   a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  img: ({ node: _node, ...props }) => <img {...props} loading="lazy" referrerPolicy="no-referrer" />,
   pre: ({ node }) => {
     const code = (node as HastNode | undefined)?.children?.find((c) => c.tagName === "code");
     if (!code) return null;
     const cls = Array.isArray(code.properties?.className) ? (code.properties.className as string[]) : [];
     const lang = cls.find((c) => c.startsWith("language-"))?.slice(9);
-    return <CodeBlock code={textOf(code).replace(/\n$/, "")} lang={lang} />;
+    const text = textOf(code).replace(/\n$/, "");
+    return lang === "mermaid" ? <Diagram code={text} /> : <CodeBlock code={text} lang={lang} />;
   },
   table: ({ node: _node, ...props }) => (
     <div className="overflow-x-auto rounded-xl border border-border">

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { env } from "./env";
+import { env, newChat } from "./env";
 
 const SHOTS = process.env.E2E_SCREENSHOTS;
 const HANDBOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "orion-handbook.pdf");
@@ -11,8 +11,7 @@ test("upload a PDF, wait for indexing, chat with it", async ({ page }) => {
   await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
   await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("button", { name: "New chat" }).first().click();
-  await expect(page.getByText("What can I do for you?")).toBeVisible();
+  await newChat(page);
 
   // Attach the PDF: it is read, chunked and embedded in the background.
   await page.getByTestId("file-input").setInputFiles(HANDBOOK);
@@ -41,8 +40,7 @@ test("attach a picture, see its preview, ask about it", async ({ page }) => {
   await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
   await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("button", { name: "New chat" }).first().click();
-  await expect(page.getByText("What can I do for you?")).toBeVisible();
+  await newChat(page);
 
   // The picture's text is read (OCR) and the vision model describes it.
   await page.getByTestId("file-input").setInputFiles(RECEIPT);
@@ -65,7 +63,7 @@ test("the Files page lists uploads and opens their conversation", async ({ page 
   await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
   await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("button", { name: "New chat" }).first().click();
+  await newChat(page);
   await page.getByTestId("file-input").setInputFiles(HANDBOOK);
   const chip = page.getByTestId("attachment").filter({ hasText: "orion-handbook.pdf" });
   await expect(chip).toHaveAttribute("data-status", "ready", { timeout: 120_000 });

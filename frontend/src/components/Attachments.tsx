@@ -102,7 +102,7 @@ export function AttachmentBar({
           data-testid="attachment"
           data-status={d.status}
           title={d.error ?? d.notes ?? d.filename}
-          className={`group/chip relative flex max-w-[260px] animate-scale-in items-center gap-2.5 rounded-xl border py-1.5 pr-2 pl-1.5 text-xs ${
+          className={`group/chip relative flex max-w-[260px] animate-scale-in items-center gap-2.5 rounded-xl border py-1.5 pr-2 pl-1.5 text-[14px] ${
             d.status === "error" ? "border-danger/30 bg-danger-soft" : "border-border bg-surface-2"
           }`}
         >
@@ -121,13 +121,13 @@ export function AttachmentBar({
           </span>
           <div className="min-w-0 flex-1">
             {d.status === "ready" ? (
-              <button type="button" onClick={() => void opener.open(d)} className="block max-w-full truncate text-left text-[12.5px] font-medium text-fg hover:text-accent-fg hover:underline" title={`Open ${d.filename}`}>
+              <button type="button" onClick={() => void opener.open(d)} className="block max-w-full truncate text-left text-[14px] font-medium text-fg hover:text-accent-fg hover:underline" title={`Open ${d.filename}`}>
                 {d.filename}
               </button>
             ) : (
-              <div className="truncate text-[12.5px] font-medium text-fg">{d.filename}</div>
+              <div className="truncate text-[14px] font-medium text-fg">{d.filename}</div>
             )}
-            <div className={`truncate text-[11px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
+            <div className={`truncate text-[13px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
               {d.status === "processing" ? (
                 <span className="text-shimmer">{d.kind === "image" ? "Looking at the picture…" : "Reading and indexing…"}</span>
               ) : d.status === "error" ? (
@@ -148,7 +148,7 @@ export function AttachmentBar({
         </div>
       ))}
       {error && (
-        <div className="flex w-full items-center gap-2 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger" role="alert">
+        <div className="flex w-full items-center gap-2 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[14px] text-danger" role="alert">
           <AlertCircle size={13} className="shrink-0" />
           <span className="min-w-0 flex-1">{error}</span>
           <button type="button" onClick={onDismissError} className="shrink-0 font-medium hover:underline">

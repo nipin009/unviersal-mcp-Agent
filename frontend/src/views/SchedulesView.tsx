@@ -63,14 +63,14 @@ export function SchedulesView({ onOpenThread }: { onOpenThread: (id: string) => 
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col" data-testid="schedules-panel">
-      <header className="shrink-0 border-b border-border px-4 py-4 sm:px-6 sm:py-5">
+      <header className="shrink-0 px-4 pt-4 pb-3 sm:px-8 sm:pt-7">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
           <div className="min-w-[min(100%,20rem)] flex-1">
             <div className="flex items-center gap-2">
               <MobileMenuButton />
-              <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-fg">Scheduled tasks</h1>
+              <h1 className="display-type text-[34px] leading-tight text-fg">Schedules</h1>
             </div>
-            <p className="mt-0.5 text-[13px] text-fg-muted">Nexus runs these by itself; each answer opens as a new conversation.</p>
+            <p className="mt-0.5 text-[15px] text-fg-muted">Nexus runs these by itself; each answer opens as a new conversation.</p>
           </div>
           <Button variant="primary" onClick={() => setCreating(true)} aria-label="New scheduled task">
             <Plus size={15} /> New task
@@ -103,7 +103,7 @@ export function SchedulesView({ onOpenThread }: { onOpenThread: (id: string) => 
             <>
               {active.length > 0 && <Group title="Active" items={active} onOpenThread={onOpenThread} act={act} confirm={confirm} />}
               {paused.length > 0 && <Group title="Paused or done" items={paused} onOpenThread={onOpenThread} act={act} confirm={confirm} />}
-              <p className="text-center text-[12px] text-fg-subtle">
+              <p className="text-center text-[14px] text-fg-subtle">
                 Tip: ask in a chat — “every Monday at 9, list my open GitHub issues” — and Nexus creates the task for you.
               </p>
             </>
@@ -138,25 +138,25 @@ function Group({
 }) {
   return (
     <section>
-      <h2 className="mb-2.5 text-[12px] font-medium text-fg-subtle">
+      <h2 className="mb-2.5 text-[14px] font-medium text-fg-subtle">
         {title} · {items.length}
       </h2>
       <ul className="space-y-2.5">
         {items.map((s) => (
           <li
             key={s.id}
-            className={`group animate-rise-in rounded-2xl border border-border bg-surface-1 p-4 transition-colors hover:border-border-strong ${s.enabled ? "" : "opacity-70"}`}
+            className={`group animate-rise-in rounded-[18px] bg-surface-1 p-4 transition-colors hover:border-border-strong ${s.enabled ? "" : "opacity-70"}`}
           >
             <div className="flex items-start gap-3">
               <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${s.enabled ? "bg-accent-soft text-accent-fg" : "bg-surface-2 text-fg-subtle"}`}>
                 <CalendarClock size={17} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-medium text-fg">{s.title}</p>
-                <p className="text-[12.5px] text-fg-muted">
+                <p className="text-[15.5px] font-medium text-fg">{s.title}</p>
+                <p className="text-[14px] text-fg-muted">
                   {s.when} <span className="text-fg-subtle">· {s.timezone}</span>
                 </p>
-                <p className="mt-2 line-clamp-2 text-[13px] text-fg-muted">{s.prompt}</p>
+                <p className="mt-2 line-clamp-2 text-[15px] text-fg-muted">{s.prompt}</p>
               </div>
               <div className="flex shrink-0 gap-0.5">
                 <IconButton label="Run now" size="sm" onClick={() => void act(() => api.runSchedule(s.id), `Started “${s.title}”`)}>
@@ -180,7 +180,7 @@ function Group({
                 </IconButton>
               </div>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-[12px] text-fg-subtle">
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-[14px] text-fg-subtle">
               {s.enabled && s.next_run_at ? (
                 <span>Next run {new Date(s.next_run_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
               ) : (
@@ -219,7 +219,7 @@ function NewTaskDialog({
   }, [open]);
   const once = draft.days === "once";
   const ready = draft.title.trim() && draft.prompt.trim() && draft.at_time && (!once || draft.date);
-  const input = "h-9 w-full rounded-lg border border-border-strong bg-surface-1 px-3 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent";
+  const input = "h-9 w-full rounded-lg border border-border-strong bg-surface-1 px-3 text-[15px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent";
 
   async function submit() {
     if (!ready || busy) return;
@@ -255,11 +255,11 @@ function NewTaskDialog({
         }}
       >
         <label className="block space-y-1">
-          <span className="text-[12px] font-medium text-fg-muted">Title</span>
+          <span className="text-[14px] font-medium text-fg-muted">Title</span>
           <input className={input} placeholder="Morning tech news" maxLength={80} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} autoFocus />
         </label>
         <label className="block space-y-1">
-          <span className="text-[12px] font-medium text-fg-muted">What to do</span>
+          <span className="text-[14px] font-medium text-fg-muted">What to do</span>
           <textarea
             className={`${input} h-auto resize-none py-2`}
             rows={3}
@@ -271,7 +271,7 @@ function NewTaskDialog({
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-fg-muted">When</span>
+            <span className="text-[14px] font-medium text-fg-muted">When</span>
             <select className={input} value={draft.days} onChange={(e) => setDraft({ ...draft, days: e.target.value })} aria-label="Days">
               {DAY_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -281,13 +281,13 @@ function NewTaskDialog({
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-fg-muted">Time</span>
+            <span className="text-[14px] font-medium text-fg-muted">Time</span>
             <input type="time" className={input} value={draft.at_time} onChange={(e) => setDraft({ ...draft, at_time: e.target.value })} aria-label="Time" />
           </label>
         </div>
         {once && (
           <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-fg-muted">Date</span>
+            <span className="text-[14px] font-medium text-fg-muted">Date</span>
             <input type="date" className={input} min={today()} value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} aria-label="Date" />
           </label>
         )}

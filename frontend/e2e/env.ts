@@ -1,3 +1,4 @@
+import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -8,4 +9,15 @@ export function env(key: string): string {
   const line = file.split("\n").find((l) => l.startsWith(`${key}=`));
   if (!line) throw new Error(`${key} not set`);
   return line.slice(key.length + 1).trim();
+}
+
+/** Start a chat and wait until it is the one on screen (the previous one may be empty too). */
+export async function newChat(page: Page): Promise<void> {
+  const [made] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/threads")),
+    page.getByRole("button", { name: "New chat" }).first().click(),
+  ]);
+  const { id } = (await made.json()) as { id: string };
+  await expect(page).toHaveURL(new RegExp(id));
+  await expect(page.getByText("What can I do for you?")).toBeVisible();
 }

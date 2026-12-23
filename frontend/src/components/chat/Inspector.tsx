@@ -72,7 +72,7 @@ export function Inspector({
   return (
     <aside className="flex h-full w-full flex-col bg-surface-1" aria-label="Run inspector" data-testid="inspector">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
-        <span className="flex-1 text-[13.5px] font-medium text-fg">Inspector</span>
+        <span className="flex-1 text-[15px] font-medium text-fg">Inspector</span>
         <IconButton label="Close inspector" shortcut="⌘." size="sm" onClick={onClose}>
           <PanelRightClose size={15} />
         </IconButton>
@@ -100,8 +100,8 @@ export function Inspector({
           <div ref={detail} className="border-t border-border p-4">
             <div className="mb-2 flex items-center gap-2">
               <ServerTile name={step.server} size="sm" />
-              <span className="text-[13px] font-medium text-fg">{step.title}</span>
-              {step.durationMs != null && <span className="font-mono text-[11px] text-fg-subtle">{fmtMs(step.durationMs)}</span>}
+              <span className="text-[15px] font-medium text-fg">{step.title}</span>
+              {step.durationMs != null && <span className="font-mono text-[13px] text-fg-subtle">{fmtMs(step.durationMs)}</span>}
             </div>
             <StepDetail step={step} />
           </div>
@@ -109,13 +109,13 @@ export function Inspector({
 
         {docs.length > 0 && (
           <div className="border-t border-border p-4">
-            <h3 className="mb-2 text-[11.5px] font-medium text-fg-subtle">Files in this conversation</h3>
+            <h3 className="mb-2 text-[13.5px] font-medium text-fg-subtle">Files in this conversation</h3>
             <ul className="space-y-1">
               {docs.map((d) => (
-                <li key={d.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] hover:bg-surface-2">
+                <li key={d.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[14px] hover:bg-surface-2">
                   <FileText size={14} className="shrink-0 text-fg-subtle" />
                   <span className="min-w-0 flex-1 truncate text-fg">{d.filename}</span>
-                  <span className={`text-[11px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
+                  <span className={`text-[13px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
                     {d.status === "ready" ? `${d.pages} ${d.unit}${d.pages === 1 ? "" : "s"}` : d.status}
                   </span>
                 </li>
@@ -132,7 +132,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "da
   return (
     <div className="bg-surface-1 px-4 py-3">
       <div className={`text-[17px] font-semibold tabular-nums ${tone === "danger" ? "text-danger" : "text-fg"}`}>{value}</div>
-      <div className="text-[11px] text-fg-subtle">{label}</div>
+      <div className="text-[13px] text-fg-subtle">{label}</div>
     </div>
   );
 }
@@ -155,10 +155,10 @@ function TurnTimeline({ turn, latest, selected, onSelect }: { turn: TurnSteps; l
   return (
     <section>
       <div className="mb-2 flex items-baseline gap-2">
-        <span className="text-[11.5px] font-medium text-fg-subtle">{latest ? "Latest turn" : "Earlier"}</span>
-        {timed && <span className="font-mono text-[11px] text-fg-subtle">{fmtMs(end - start)}</span>}
+        <span className="text-[13.5px] font-medium text-fg-subtle">{latest ? "Latest turn" : "Earlier"}</span>
+        {timed && <span className="font-mono text-[13px] text-fg-subtle">{fmtMs(end - start)}</span>}
       </div>
-      {turn.question && <p className="mb-2 line-clamp-2 text-[12.5px] text-fg-muted">“{turn.question}”</p>}
+      {turn.question && <p className="mb-2 line-clamp-2 text-[14px] text-fg-muted">“{turn.question}”</p>}
       <ol className="space-y-0.5">
         {turn.steps.map((s) => (
           <li key={s.call.id}>
@@ -170,8 +170,8 @@ function TurnTimeline({ turn, latest, selected, onSelect }: { turn: TurnSteps; l
             >
               <div className="flex items-center gap-2">
                 <ServerTile name={s.server} size="xs" />
-                <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg">{s.title}</span>
-                <span className="font-mono text-[10.5px] text-fg-subtle tabular-nums">{s.durationMs != null ? fmtMs(s.durationMs) : s.status === "awaiting" ? "waiting" : ""}</span>
+                <span className="min-w-0 flex-1 truncate text-[14px] text-fg">{s.title}</span>
+                <span className="font-mono text-[12.5px] text-fg-subtle tabular-nums">{s.durationMs != null ? fmtMs(s.durationMs) : s.status === "awaiting" ? "waiting" : ""}</span>
               </div>
               {timed && (
                 <div className="relative mt-1.5 h-1 rounded-full bg-surface-3">

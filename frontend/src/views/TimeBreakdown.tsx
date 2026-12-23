@@ -34,7 +34,7 @@ export function TimeBreakdown({
   const values: Record<Key, number> = { load, prompt, gen, tools, other: Math.max(0, llm - load - prompt - gen) };
   const total = Object.values(values).reduce((a, b) => a + b, 0);
   if (!total || (!load && !prompt && !gen))
-    return <p className="text-sm text-fg-subtle">No runs with timing details yet. They are recorded for local Ollama models.</p>;
+    return <p className="text-[15.5px] text-fg-subtle">No runs with timing details yet. They are recorded for local Ollama models.</p>;
   const share = (k: Key) => values[k] / total;
   const avgPrompt = llmCalls ? Math.round(inputTokens / llmCalls) : 0;
   const advice =
@@ -59,7 +59,7 @@ export function TimeBreakdown({
           />
         ))}
       </div>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-muted">
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[14px] text-fg-muted">
         {SEGMENTS.filter((s) => values[s.key] > 0).map((s) => (
           <li key={s.key} className="flex items-center gap-1.5">
             <span className="inline-block size-2.5 rounded-sm bg-[var(--seg)] dark:bg-[var(--seg-dark)]" style={{ ["--seg" as string]: s.light, ["--seg-dark" as string]: s.dark }} aria-hidden />
@@ -68,7 +68,7 @@ export function TimeBreakdown({
           </li>
         ))}
       </ul>
-      <p className="text-xs text-fg-muted">{advice}</p>
+      <p className="text-[14px] text-fg-muted">{advice}</p>
     </div>
   );
 }

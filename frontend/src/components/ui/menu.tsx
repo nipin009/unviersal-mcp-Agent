@@ -21,7 +21,7 @@ export function MenuContent({ children, align = "end", side = "bottom", classNam
 }
 
 const ITEM =
-  "flex h-8 cursor-default items-center gap-2 rounded-lg px-2 text-[13px] text-fg outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-surface-2";
+  "flex h-8 cursor-default items-center gap-2 rounded-lg px-2 text-[15px] text-fg outline-none select-none data-[disabled]:opacity-45 data-[highlighted]:bg-surface-2";
 
 export function MenuItem({ children, onSelect, danger, icon, disabled }: { children: ReactNode; onSelect?: () => void; danger?: boolean; icon?: ReactNode; disabled?: boolean }) {
   return (
@@ -49,7 +49,7 @@ export function MenuRadio<T extends string>({ value, onChange, options }: { valu
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {
-  return <M.Label className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-fg-subtle">{children}</M.Label>;
+  return <M.Label className="px-2 pt-1.5 pb-1 text-[13px] font-medium text-fg-subtle">{children}</M.Label>;
 }
 
 export function MenuSeparator() {

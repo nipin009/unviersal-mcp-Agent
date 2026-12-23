@@ -898,3 +898,44 @@ price). Firecrawl advertises keyless use, but every keyless call was refused her
 would spend the owner's credits. Checked: 382 unit tests, selection 30/30, live fail-over with
 an invalid key (original errors kept). Not checked: a successful Firecrawl reply, whose format
 `readable()` takes from the documented shape; that needs a real key.
+
+**Thread: the new look (2026-12-23, branch `thread-ui`).** The owner chose this from several
+mockups. One idea carries it: a raspberry line runs from the question, through a bead for each
+tool call, to the answer. A dark bead only read something, a raspberry one changed something, a
+dashed one is running or waits for approval. The question is the headline; there are no chat
+bubbles or step boxes. Familjen Grotesk for headings, Instrument Sans for text; light by default
+(stored under a new key, so the old dark default doesn't carry over).
+Built in `chat/Thread.tsx` and `styles/thread.css`: rows are siblings, so CSS alone trims the line
+at the first and last row. The approval is a row on the thread and replaces its tool call's row.
+An answer's first paragraph is set larger only when it is short and more follows. Runs of more
+than five finished calls fold. In a new chat the message box sits under the headline, and picking
+an app drafts a message instead of sending it. The sidebar can be resized and folded
+(`useSidebar`).
+Another design, Console (a day timeline), was built first by mistake; it is in the git stash
+"Console UI (set aside 2026-12-23)".
+Checked: type check and production build; real-stack e2e: chat (23 s), PDF and picture tests pass.
+The Files test failed on a race (it uploaded 11 ms after New chat, into the previous chat); all
+specs now use `newChat()` in `e2e/env.ts`, which waits for the new chat's address. Not rerun on
+the real stack since: the admin login in `.env` changed during the run. Files search, stop,
+regenerate, edit, search and reject were checked against a mocked API instead. Known and not from
+this change: `controls.spec.ts` expects "4" for "What is 2 + 2?", but the agent searches the web
+and answers with today's date (2 of 2 runs; 20 of 20 were right on 9-11 December).
+
+**Pictures and diagrams in the chat (2026-12-23).** "gvie some dogs images" got a list of links:
+the image search had returned the picture addresses, but the chat showed only what the model wrote.
+Now `lib/pictures.ts` reads them from the search result (so old chats show them too) and
+`chat/Pictures.tsx` shows up to 8, those the answer names first; pages an answer cites get a card
+with the search's preview picture. ```mermaid blocks are drawn by `chat/Diagram.tsx` (Mermaid
+13, loaded with the first diagram) as an `<img>`, so model-written code can't run scripts or load
+anything; code that doesn't parse is shown as code. The model can't know the chat does this, so
+`agent/visuals.py` adds a note after the user's message, only when it asks for pictures or a
+diagram; no eval request matches (unit test), so those prompts are unchanged. Such requests also
+always get the web search tools, and skip the automatic fact lookup, which finds pages.
+Pictures load straight from their sites (https only, no referrer), so those sites see the user's
+IP address. Live on gemini-3.1-flash-lite: 7 of 8 requests right (dogs, cats, Taj Mahal, flowchart,
+photosynthesis with both); the other was a timeout reaching Gemini. Its first dogs answer still
+listed links; the note now rules that out (0 of 4 since). Not tried live on qwen3:8b.
+Then "marvel posters", "its posters" and "show me" got links or no pictures: posters and logos now
+count as pictures, and the note also looks at the request as `understand` rewrote it, so follow-ups
+work. Checked by unit tests (397 pass) and selection (30/30) only. The full eval was interrupted at
+13:26 before giving a result (cause unknown; the API stopped too) and still has to be run.

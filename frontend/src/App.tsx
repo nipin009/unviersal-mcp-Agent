@@ -5,9 +5,11 @@ import { ChatView } from "./components/chat/ChatView";
 import { preferredModel } from "./components/ModelPicker";
 import { Logo } from "./components/shell/Logo";
 import { MobileMenuButton, ShellContext } from "./components/shell/ShellContext";
+import { SidebarGrip } from "./components/shell/SidebarGrip";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import { Button, Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
+import { useSidebar } from "./hooks/useSidebar";
 import { useRoute } from "./lib/route";
 import { useTheme } from "./lib/theme";
 import { ConnectionBanner } from "./components/shell/ConnectionBanner";
@@ -44,10 +46,10 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [models, setModels] = useState<{ default: string | null; options: ModelOption[] }>({ default: null, options: [] });
   const activeId = route.view === "chat" ? route.threadId : null;
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("nexus.sidebar") === "collapsed");
+  const sidebar = useSidebar();
+  const toggleSidebar = sidebar.toggle;
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
-  useEffect(() => localStorage.setItem("nexus.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
   // Close the drawer whenever the view changes (a conversation or page was picked).
   useEffect(() => setDrawer(false), [route]);
 
@@ -99,9 +101,12 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
 
   const openThread = useCallback((id: string, replace = false) => navigate({ view: "chat", threadId: id }, replace), [navigate]);
 
+  // Chats made here are known to be empty: they open ready to type, without a loading state.
+  const created = useRef(new Set<string>());
   async function newThread() {
     try {
       const t = await api.createThread(preferredModel(models.options, models.default));
+      created.current.add(t.id);
       listSeq.current++; // lists already on their way predate this chat
       setThreads((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
       openThread(t.id);
@@ -122,7 +127,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         setPalette((o) => !o);
       } else if (k === "b" && !e.shiftKey) {
         e.preventDefault();
-        setCollapsed((c) => !c);
+        toggleSidebar();
       } else if (k === "o" && e.shiftKey) {
         e.preventDefault();
         void newRef.current();
@@ -130,7 +135,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [toggleSidebar]);
 
   function nav(k: NavKey) {
     navigate(k === "integrations" ? { view: "integrations", server: null } : { view: k });
@@ -145,8 +150,9 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   if (!user) return null;
   const sidebarFor = (mobile: boolean) => (
     <Sidebar
-      collapsed={!mobile && collapsed}
-      onToggleCollapse={mobile ? undefined : () => setCollapsed((c) => !c)}
+      collapsed={!mobile && sidebar.collapsed}
+      width={mobile ? undefined : sidebar.width}
+      onToggleCollapse={mobile ? undefined : toggleSidebar}
         threads={threads}
         loaded={loaded}
         activeId={activeId}
@@ -184,13 +190,16 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
       />
   );
   return (
-    <ShellContext value={{ openSidebar: () => setDrawer(true) }}>
+    <ShellContext value={{ openSidebar: () => setDrawer(true), newChat: () => void newThread() }}>
     <div className="flex h-full bg-bg">
-      <div className="hidden md:flex">{sidebarFor(false)}</div>
+      <div className="relative hidden md:flex">
+        {sidebarFor(false)}
+        <SidebarGrip panel={sidebar} />
+      </div>
       {drawer && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div className="absolute inset-0 animate-fade-in bg-overlay" onClick={() => setDrawer(false)} aria-hidden />
-          <div className="relative h-full w-[284px] max-w-[85vw] animate-slide-in-left shadow-[var(--shadow-pop)] [&>aside]:w-full">{sidebarFor(true)}</div>
+          <div className="relative h-full w-[290px] max-w-[85vw] animate-slide-in-left shadow-[var(--shadow-pop)] [&>aside]:w-full">{sidebarFor(true)}</div>
         </div>
       )}
       <main className="flex min-w-0 flex-1 flex-col">
@@ -225,6 +234,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
                 key={active.id}
                 threadId={active.id}
                 title={active.title}
+                fresh={created.current.has(active.id)}
                 model={active.model}
                 models={models.options}
                 defaultModel={models.default}
@@ -234,7 +244,6 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
                 }}
                 tools={toolMap}
                 connected={connected}
-                userName={user.display_name || user.email.split("@")[0]!}
                 onOpenIntegrations={() => navigate({ view: "integrations", server: null })}
                 onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
                 onRunFinished={loadThreads}
@@ -246,10 +255,10 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
                 </div>
                 <Logo size={40} />
                 <div>
-                  <h1 className="text-lg font-semibold">Welcome to Nexus</h1>
-                  <p className="mt-1 text-sm text-fg-muted">Start a conversation to put your {tools.length || ""} tools to work.</p>
+                  <h1 className="display-type text-[34px] leading-tight">Welcome to Nexus</h1>
+                  <p className="mt-2 text-[16px] text-fg-muted">Start a conversation to put your {tools.length || ""} tools to work.</p>
                 </div>
-                <Button variant="primary" onClick={newThread}>
+                <Button variant="primary" size="lg" onClick={newThread}>
                   New chat
                 </Button>
               </div>
@@ -289,7 +298,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
             toast.show(`Couldn't switch model: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
           }
         }}
-        onToggleSidebar={() => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setDrawer((d) => !d))}
+        onToggleSidebar={() => (window.matchMedia("(min-width: 768px)").matches ? toggleSidebar() : setDrawer((d) => !d))}
       />
       </Suspense>
     </div>

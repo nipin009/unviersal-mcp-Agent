@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 
 export type ThemePref = "system" | "light" | "dark";
-const KEY = "nexus.theme";
+const KEY = "nexus.thread.theme";
 const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 export function themePref(): ThemePref {
   const v = localStorage.getItem(KEY);
-  return v === "light" || v === "dark" || v === "system" ? v : "dark";
+  return v === "light" || v === "dark" || v === "system" ? v : "light";
 }
 
 function apply(pref: ThemePref) {

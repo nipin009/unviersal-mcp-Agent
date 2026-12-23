@@ -95,8 +95,8 @@ export function CommandPalette({
         />
         <Kbd>Esc</Kbd>
       </div>
-      <Command.List className="max-h-[min(60vh,460px)] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-fg-subtle">
-        <Command.Empty className="px-3 py-10 text-center text-[13px] text-fg-subtle">Nothing found for “{query}”.</Command.Empty>
+      <Command.List className="max-h-[min(60vh,460px)] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-[13px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-fg-subtle">
+        <Command.Empty className="px-3 py-10 text-center text-[15px] text-fg-subtle">Nothing found for “{query}”.</Command.Empty>
 
         <Command.Group heading="Actions">
           <Item icon={<SquarePen size={15} />} onSelect={run(onNewChat)} shortcut="⇧⌘O">
@@ -123,7 +123,7 @@ export function CommandPalette({
             Integrations
           </Item>
           <Item icon={<CalendarClock size={15} />} onSelect={run(() => onNav("schedules"))}>
-            Scheduled tasks
+            Schedules
           </Item>
           <Item icon={<Activity size={15} />} onSelect={run(() => onNav("activity"))}>
             Activity
@@ -158,8 +158,8 @@ export function CommandPalette({
                 onSelect={run(() => onModel(m.id))}
               >
                 {m.label}
-                {m.id === currentModel && <span className="ml-auto text-[11.5px] text-accent-fg">current</span>}
-                {!m.available && <span className="ml-auto truncate text-[11.5px] text-fg-subtle">{m.reason}</span>}
+                {m.id === currentModel && <span className="ml-auto text-[13.5px] text-accent-fg">current</span>}
+                {!m.available && <span className="ml-auto truncate text-[13.5px] text-fg-subtle">{m.reason}</span>}
               </Item>
             ))}
           </Command.Group>
@@ -177,7 +177,7 @@ export function CommandPalette({
           </Item>
         </Command.Group>
       </Command.List>
-      <div className="flex items-center gap-3 border-t border-border bg-surface-2/50 px-4 py-2 text-[11.5px] text-fg-subtle">
+      <div className="flex items-center gap-3 border-t border-border bg-surface-2/50 px-4 py-2 text-[13.5px] text-fg-subtle">
         <span className="flex items-center gap-1">
           <Kbd>↑</Kbd>
           <Kbd>↓</Kbd> move
@@ -232,7 +232,7 @@ function Item({
       keywords={keywords}
       disabled={disabled}
       onSelect={onSelect}
-      className="flex h-10 cursor-default items-center gap-3 rounded-lg px-2.5 text-[13.5px] text-fg select-none data-[disabled=true]:opacity-40 data-[selected=true]:bg-surface-2"
+      className="flex h-10 cursor-default items-center gap-3 rounded-lg px-2.5 text-[15px] text-fg select-none data-[disabled=true]:opacity-40 data-[selected=true]:bg-surface-2"
     >
       <span className="flex w-4 shrink-0 justify-center text-fg-muted">{icon}</span>
       <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>

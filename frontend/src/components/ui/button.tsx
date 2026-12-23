@@ -2,22 +2,23 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Tooltip } from "./tooltip";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "subtle";
-type Size = "sm" | "md" | "lg";
+type Size = "sm" | "md" | "lg" | "icon";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(0_0_0/0.2)] hover:bg-accent-hover disabled:opacity-45",
+    "bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-45",
   secondary:
-    "border border-border-strong bg-surface-1 text-fg shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-surface-2 disabled:opacity-50",
+    "bg-surface-2 text-fg hover:bg-surface-3 disabled:opacity-50",
   subtle: "bg-surface-2 text-fg hover:bg-surface-3 disabled:opacity-50",
   ghost: "text-fg-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40",
-  danger: "bg-danger text-white hover:brightness-110 disabled:opacity-45",
+  danger: "bg-danger text-bg hover:brightness-110 disabled:opacity-45",
 };
 
 const SIZES: Record<Size, string> = {
-  sm: "h-7 gap-1.5 rounded-md px-2.5 text-[12.5px]",
-  md: "h-8 gap-1.5 rounded-lg px-3 text-[13px]",
-  lg: "h-10 gap-2 rounded-lg px-4 text-sm",
+  icon: "", // IconButton sets its own square
+  sm: "h-8 gap-1.5 rounded-[10px] px-3 text-[14px]",
+  md: "h-9 gap-1.5 rounded-[10px] px-3.5 text-[14.5px]",
+  lg: "h-[46px] gap-2 rounded-xl px-5 text-[16px]",
 };
 
 export const Button = forwardRef<
@@ -29,7 +30,7 @@ export const Button = forwardRef<
       ref={ref}
       type={type}
       {...props}
-      className={`inline-flex shrink-0 items-center justify-center font-medium whitespace-nowrap transition-[background-color,color,box-shadow,opacity,transform] duration-150 select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${SIZES[size]} ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center font-semibold whitespace-nowrap transition-[background-color,color,box-shadow,opacity,transform] duration-150 select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${SIZES[size]} ${VARIANTS[variant]} ${className}`}
     />
   );
 });
@@ -47,9 +48,9 @@ export const IconButton = forwardRef<
     children: ReactNode;
   }
 >(function IconButton({ label, shortcut, variant = "ghost", size = "md", tooltip = true, side, className = "", ...props }, ref) {
-  const dim = size === "sm" ? "size-7 rounded-md" : size === "lg" ? "size-10 rounded-xl" : "size-8 rounded-lg";
+  const dim = size === "sm" ? "size-8 rounded-[10px]" : size === "lg" ? "size-11 rounded-xl" : "size-9 rounded-[10px]";
   const button = (
-    <Button ref={ref} variant={variant} aria-label={label} className={`!px-0 ${dim} ${className}`} {...props} />
+    <Button ref={ref} variant={variant} size="icon" aria-label={label} className={`!px-0 ${dim} ${className}`} {...props} />
   );
   return tooltip ? (
     <Tooltip content={label} shortcut={shortcut} side={side}>

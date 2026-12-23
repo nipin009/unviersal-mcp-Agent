@@ -39,7 +39,7 @@ export function ConnectionBanner() {
 
   if (!down) return null;
   return (
-    <div role="status" className="flex shrink-0 animate-fade-in items-center justify-center gap-2 border-b border-warn/30 bg-warn-soft px-4 py-1.5 text-[12.5px] text-warn">
+    <div role="status" className="flex shrink-0 animate-fade-in items-center justify-center gap-2 border-b border-warn/30 bg-warn-soft px-4 py-1.5 text-[14px] text-warn">
       <WifiOff size={13} aria-hidden />
       {navigator.onLine ? "Can't reach the Nexus server. Retrying…" : "You're offline. Retrying when the connection is back…"}
     </div>

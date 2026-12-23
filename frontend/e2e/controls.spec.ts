@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { env } from "./env";
+import { env, newChat } from "./env";
 
 const SHOTS = process.env.E2E_SCREENSHOTS; // optional dir for review screenshots
 
@@ -8,8 +8,7 @@ test("stop a reply, regenerate, edit the last message, search conversations", as
   await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
   await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("button", { name: "New chat" }).first().click();
-  await expect(page.getByText("What can I do for you?")).toBeVisible(); // the new chat is ready
+  await newChat(page);
   const chat = page.getByTestId("chat");
   const answers = page.getByTestId("assistant-message");
 

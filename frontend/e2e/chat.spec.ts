@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { env } from "./env";
+import { env, newChat } from "./env";
 
 const SHOTS = process.env.E2E_SCREENSHOTS; // optional dir for review screenshots
 
@@ -9,7 +9,7 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await page.getByRole("button", { name: "New chat" }).first().click();
+  await newChat(page);
 
   // Model picker: the free local model is selected; Gemini is listed (enabled once a key is set).
   const picker = page.getByLabel("Model for this conversation");
@@ -71,6 +71,7 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   await page.getByRole("button", { name: "Activity" }).click();
   const activity = page.getByTestId("activity-panel");
   await expect(activity).toContainText("Tool reliability by server");
+  await activity.getByRole("button", { name: "24h" }).click(); // the week's top 12 tools may not include it
   await expect(activity).toContainText("nexus-core");
   await expect(activity).toContainText("notes_save");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/5-activity.png` });

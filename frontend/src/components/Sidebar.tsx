@@ -1,30 +1,11 @@
-import {
-  Activity,
-  Blocks,
-  Brain,
-  CalendarClock,
-  Check,
-  FolderOpen,
-  LogOut,
-  Monitor,
-  Moon,
-  MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
-  Search,
-  SquarePen,
-  Sun,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Activity, Check, Clock, Contrast, Folder, LayoutGrid, Layers, LogOut, MessageSquare, Monitor, Moon, MoreHorizontal, PanelLeft, Pencil, Plus, Search, Sun, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { Thread, User } from "../api/types";
 import { groupByDate } from "../lib/format";
 import type { ThemePref } from "../lib/theme";
 import { Logo } from "./shell/Logo";
-import { IconButton, Kbd, Menu, MenuContent, MenuItem, MenuLabel, MenuRadio, MenuSeparator, MenuTrigger, Skeleton, StatusDot, Tooltip, useConfirm, type Tone } from "./ui";
+import { IconButton, Menu, MenuContent, MenuItem, MenuLabel, MenuRadio, MenuSeparator, MenuTrigger, Skeleton, StatusDot, Tooltip, useConfirm, type Tone } from "./ui";
 
 export type NavKey = "integrations" | "schedules" | "activity" | "memory" | "files";
 
@@ -45,10 +26,12 @@ export function Sidebar({
   onLogout,
   onNav,
   collapsed = false,
+  width,
   onToggleCollapse,
   onOpenPalette,
 }: {
   collapsed?: boolean;
+  width?: number; // full width of the drawer when left out
   onToggleCollapse?: () => void;
   onOpenPalette: () => void;
   threads: Thread[];
@@ -110,96 +93,79 @@ export function Sidebar({
 
   const groups = useMemo(() => (found ? (found.length ? [["Results", found] as const] : []) : groupByDate(threads)), [found, threads]);
 
+  const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const themeLabel = dark ? "Light mode" : "Dark mode";
+  const flipTheme = () => onTheme(dark ? "light" : "dark");
+
   if (collapsed)
     return (
-      <aside className="flex h-full w-[60px] shrink-0 flex-col items-center gap-1 border-r border-border bg-surface-1 py-3" aria-label="Sidebar">
-        <div className="mb-2">
-          <Logo size={24} />
-        </div>
-        <IconButton label="Expand sidebar" shortcut="⌘B" side="right" onClick={onToggleCollapse}>
-          <PanelLeftOpen size={16} />
-        </IconButton>
-        <IconButton label="New chat" shortcut="⇧⌘O" side="right" onClick={onNew}>
-          <SquarePen size={16} />
-        </IconButton>
-        <IconButton label="Search" shortcut="⌘K" side="right" onClick={onOpenPalette}>
-          <Search size={16} />
-        </IconButton>
-        <div className="flex-1" />
-        <RailItem icon={<Blocks size={16} />} label="Integrations" active={current === "integrations"} onClick={() => onNav("integrations")} alert={integrationsAlert} />
-        <RailItem icon={<CalendarClock size={16} />} label="Scheduled tasks" active={current === "schedules"} onClick={() => onNav("schedules")} />
-        <RailItem icon={<Activity size={16} />} label="Activity" active={current === "activity"} onClick={() => onNav("activity")} />
-        <RailItem icon={<Brain size={16} />} label="Memory" active={current === "memory"} onClick={() => onNav("memory")} />
-        <RailItem icon={<FolderOpen size={16} />} label="Files" active={current === "files"} onClick={() => onNav("files")} />
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          className="mt-2 flex size-8 items-center justify-center rounded-full bg-gradient-to-br from-accent to-violet text-[12px] font-semibold text-on-accent"
-          aria-label="Expand sidebar"
-          title={user.email}
-        >
-          {(user.display_name || user.email).slice(0, 1).toUpperCase()}
-        </button>
-      </aside>
-    );
-
-  return (
-    <aside className="flex h-full w-[264px] shrink-0 flex-col border-r border-border bg-surface-1" aria-label="Sidebar">
-      <div className="flex h-14 items-center gap-2.5 pr-2 pl-4">
-        <Logo size={22} />
-        <span className="flex-1 text-[15px] font-semibold tracking-[-0.01em]">Nexus</span>
-        <IconButton label="Search and commands" shortcut="⌘K" side="bottom" size="sm" onClick={onOpenPalette}>
-          <Search size={15} />
-        </IconButton>
-        {onToggleCollapse && (
-          <IconButton label="Collapse sidebar" shortcut="⌘B" side="bottom" size="sm" onClick={onToggleCollapse}>
-            <PanelLeftClose size={15} />
-          </IconButton>
-        )}
-      </div>
-
-      <div className="space-y-2 px-3 pb-3">
+      <aside className="flex h-full w-[68px] shrink-0 flex-col items-center overflow-y-auto bg-side py-3.5" aria-label="Sidebar">
+        <Logo size={30} className="mt-1.5 mb-2" />
+        <RailItem icon={<PanelLeft size={20} />} label="Expand sidebar" shortcut="⌘B" onClick={() => onToggleCollapse?.()} />
         <button
           type="button"
           onClick={onNew}
           aria-label="New chat"
-          className="group flex h-9 w-full items-center gap-2 rounded-lg border border-border-strong bg-surface-1 px-3 text-[13px] font-medium text-fg shadow-[0_1px_2px_rgb(0_0_0/0.05)] transition-colors hover:bg-surface-2"
+          title="New chat (⇧⌘O)"
+          className="my-3 grid size-11 shrink-0 place-items-center rounded-xl bg-fg text-bg transition-opacity hover:opacity-85"
         >
-          <SquarePen size={15} className="text-fg-muted group-hover:text-fg" />
-          <span className="flex-1 text-left">New chat</span>
-          <span className="opacity-0 transition-opacity group-hover:opacity-100">
-            <Kbd>⇧⌘O</Kbd>
-          </span>
+          <Plus size={20} />
         </button>
-        <div className="relative">
-          <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-subtle" />
-          <input
-            ref={searchRef}
-            className="h-8 w-full rounded-lg border border-transparent bg-surface-2 pr-8 pl-8 text-[13px] text-fg transition-colors outline-none placeholder:text-fg-subtle focus:border-border-strong focus:bg-surface-1"
-            placeholder="Search conversations"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setQuery("");
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label="Search conversations"
-          />
-          <span className="absolute top-1/2 right-2 -translate-y-1/2">
-            {query ? (
-              <button type="button" className="flex text-fg-subtle hover:text-fg" onClick={() => setQuery("")} aria-label="Clear search">
-                <X size={14} />
-              </button>
-            ) : (
-              <Kbd>/</Kbd>
-            )}
-          </span>
-        </div>
+        <RailItem icon={<Search size={20} />} label="Search" shortcut="⌘K" onClick={onOpenPalette} />
+        <RailItem icon={<MessageSquare size={20} />} label="Recent chats" onClick={() => onToggleCollapse?.()} />
+        <div className="min-h-4 flex-1" />
+        {NAV.map(({ key, label, Icon }) => (
+          <RailItem key={key} icon={<Icon size={20} />} label={label} active={current === key} onClick={() => onNav(key)} alert={key === "integrations" ? integrationsAlert : null} />
+        ))}
+        <RailItem icon={<Contrast size={20} />} label={themeLabel} onClick={flipTheme} />
+      </aside>
+    );
+
+  return (
+    <aside className="flex h-full shrink-0 flex-col bg-side px-3 pt-3.5 pb-3" style={{ width }} aria-label="Sidebar">
+      <div className="mb-3 flex h-11 items-center gap-2.5 pl-2">
+        <Logo size={30} />
+        <span className="display-type flex-1 text-[23px] !font-semibold">Nexus</span>
+        {onToggleCollapse && (
+          <IconButton label="Collapse sidebar" shortcut="⌘B" side="bottom" size="lg" className="!text-fg hover:!bg-surface-1" onClick={onToggleCollapse}>
+            <PanelLeft size={20} />
+          </IconButton>
+        )}
       </div>
 
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label="Conversations">
+      <button
+        type="button"
+        onClick={onNew}
+        aria-label="New chat"
+        title="New chat (⇧⌘O)"
+        className="flex h-11 w-full shrink-0 items-center gap-3 rounded-xl bg-fg px-3 text-[16px] font-semibold text-bg transition-opacity hover:opacity-85"
+      >
+        <Plus size={20} aria-hidden /> New chat
+      </button>
+      <div className="group relative mt-1 shrink-0">
+        <Search size={20} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg" aria-hidden />
+        <input
+          ref={searchRef}
+          className="h-11 w-full rounded-xl border-[1.5px] border-transparent bg-transparent pr-9 pl-[42px] text-[16px] text-fg transition-colors outline-none placeholder:text-fg hover:bg-surface-1 focus:border-accent focus:bg-surface-1 focus:placeholder:text-fg-muted"
+          placeholder="Search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setQuery("");
+              e.currentTarget.blur();
+            }
+          }}
+          aria-label="Search conversations"
+        />
+        {query && (
+          <button type="button" className="absolute top-1/2 right-2.5 -translate-y-1/2 text-fg-muted hover:text-fg" onClick={() => setQuery("")} aria-label="Clear search">
+            <X size={17} />
+          </button>
+        )}
+      </div>
+
+      <nav className="-mx-1 mt-3 min-h-0 flex-1 overflow-y-auto px-1 pb-2" aria-label="Conversations">
         {!loaded && (
           <div className="space-y-2.5 px-2 pt-2">
             {[70, 85, 60, 78, 50].map((w, i) => (
@@ -208,10 +174,10 @@ export function Sidebar({
           </div>
         )}
         {loaded && threads.length === 0 && !query && (
-          <p className="px-3 py-6 text-center text-[13px] text-fg-subtle">No conversations yet.</p>
+          <p className="px-3 py-6 text-center text-[15px] text-fg-subtle">No conversations yet.</p>
         )}
         {found?.length === 0 && !searching && (
-          <div className="px-3 py-6 text-center text-[13px] text-fg-subtle">
+          <div className="px-3 py-6 text-center text-[15px] text-fg-subtle">
             <p>No conversations match.</p>
             <button type="button" className="mt-1 text-accent-fg hover:underline" onClick={() => setQuery("")}>
               Clear search
@@ -220,7 +186,7 @@ export function Sidebar({
         )}
         {groups.map(([label, items]) => (
           <div key={label} className="mb-3">
-            <div className="sticky top-0 z-[1] bg-gradient-to-b from-surface-1 from-60% to-transparent px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-fg-subtle">
+            <div className="px-3 pt-1 pb-1.5 text-[14px] text-fg-muted">
               {label}
             </div>
             <div className="space-y-px">
@@ -241,31 +207,27 @@ export function Sidebar({
         ))}
       </nav>
 
-      <div className="space-y-px border-t border-border px-2 py-2">
-        <NavItem icon={<Blocks size={15} />} label="Integrations" active={current === "integrations"} onClick={() => onNav("integrations")}>
-          {integrationsAlert && <StatusDot tone={integrationsAlert} />}
-        </NavItem>
-        <NavItem icon={<CalendarClock size={15} />} label="Scheduled tasks" active={current === "schedules"} onClick={() => onNav("schedules")} />
-        <NavItem icon={<Activity size={15} />} label="Activity" active={current === "activity"} onClick={() => onNav("activity")} />
-        <NavItem icon={<Brain size={15} />} label="Memory" active={current === "memory"} onClick={() => onNav("memory")} />
-        <NavItem icon={<FolderOpen size={15} />} label="Files" active={current === "files"} onClick={() => onNav("files")} />
-      </div>
+      <nav className="shrink-0 pt-2" aria-label="Sections">
+        {NAV.map(({ key, label, Icon }) => (
+          <NavItem key={key} icon={<Icon size={20} aria-hidden />} label={label} active={current === key} onClick={() => onNav(key)}>
+            {key === "integrations" && integrationsAlert && <StatusDot tone={integrationsAlert} />}
+          </NavItem>
+        ))}
+        <NavItem icon={<Contrast size={20} aria-hidden />} label={themeLabel} active={false} onClick={flipTheme} />
+      </nav>
 
-      <div className="border-t border-border p-2">
+      <div className="shrink-0">
         <Menu>
           <MenuTrigger asChild>
             <button
               type="button"
-              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors outline-none hover:bg-surface-2 data-[state=open]:bg-surface-2"
+              className="flex h-11 w-full items-center gap-2.5 rounded-xl px-2 text-left transition-colors hover:bg-surface-1 data-[state=open]:bg-surface-1"
               aria-label="Account"
             >
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-accent to-violet text-[12px] font-semibold text-on-accent">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-3 text-[15px] font-semibold text-fg">
                 {(user.display_name || user.email).slice(0, 1).toUpperCase()}
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium text-fg">{user.display_name || user.email.split("@")[0]}</span>
-                <span className="block truncate text-[11.5px] text-fg-subtle">{user.is_admin ? "Admin" : user.email}</span>
-              </span>
+              <span className="min-w-0 flex-1 truncate text-[16px] text-fg">{user.display_name || user.email.split("@")[0]}</span>
               <MoreHorizontal size={15} className="text-fg-subtle" />
             </button>
           </MenuTrigger>
@@ -293,13 +255,25 @@ export function Sidebar({
   );
 }
 
-function RailItem({ icon, label, active, onClick, alert }: { icon: ReactNode; label: string; active: boolean; onClick: () => void; alert?: Tone | null }) {
+const NAV = [
+  { key: "integrations", label: "Integrations", Icon: LayoutGrid },
+  { key: "schedules", label: "Schedules", Icon: Clock },
+  { key: "files", label: "Files", Icon: Folder },
+  { key: "activity", label: "Activity", Icon: Activity },
+  { key: "memory", label: "Memory", Icon: Layers },
+] as const;
+
+function RailItem({ icon, label, shortcut, active = false, onClick, alert }: { icon: ReactNode; label: string; shortcut?: string; active?: boolean; onClick: () => void; alert?: Tone | null }) {
   return (
     <div className="relative">
-      <IconButton label={label} side="right" onClick={onClick} className={active ? "!bg-surface-2 !text-fg" : ""} aria-current={active ? "page" : undefined}>
+      <IconButton label={label} shortcut={shortcut} side="right" size="lg" onClick={onClick} className={`!text-fg hover:!bg-surface-1 ${active ? "!bg-surface-1" : ""}`} aria-current={active ? "page" : undefined}>
         {icon}
       </IconButton>
-      {alert && <StatusDot tone={alert} className="pointer-events-none absolute top-1 right-1" />}
+      {alert && (
+        <span className="pointer-events-none absolute top-2 right-2 flex">
+          <StatusDot tone={alert} />
+        </span>
+      )}
     </div>
   );
 }
@@ -310,11 +284,9 @@ function NavItem({ icon, label, active, onClick, children }: { icon: ReactNode; 
       type="button"
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={`flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors ${
-        active ? "bg-surface-2 font-medium text-fg" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-      }`}
+      className={`flex h-11 w-full items-center gap-3 rounded-xl px-3 text-[16px] text-fg transition-colors hover:bg-surface-1 [@media(max-height:820px)]:h-9 ${active ? "bg-surface-1 font-semibold" : ""}`}
     >
-      <span className={active ? "text-fg" : "text-fg-subtle"}>{icon}</span>
+      {icon}
       <span className="flex-1 text-left">{label}</span>
       {children}
     </button>
@@ -346,7 +318,7 @@ function ThreadRow({
   if (editing)
     return (
       <form
-        className="flex items-center gap-1 rounded-lg bg-surface-2 px-1.5 py-1"
+        className="flex items-center gap-1 rounded-xl bg-surface-1 px-1.5 py-1.5"
         onSubmit={(e) => {
           e.preventDefault();
           if (title.trim()) onRename(title.trim());
@@ -354,7 +326,7 @@ function ThreadRow({
         }}
       >
         <input
-          className="h-6 min-w-0 flex-1 rounded-md border border-border-strong bg-surface-1 px-1.5 text-[13px] outline-none focus:border-accent"
+          className="h-8 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface-1 px-2 text-[16px] outline-none focus:border-accent"
           value={title}
           autoFocus
           onFocus={(e) => e.currentTarget.select()}
@@ -371,14 +343,13 @@ function ThreadRow({
 
   return (
     <div
-      className={`group relative flex h-8 items-center rounded-lg transition-colors ${
-        active ? "bg-surface-2 text-fg" : "text-fg-muted hover:bg-surface-2/70 hover:text-fg"
+      className={`group relative flex h-11 items-center rounded-xl transition-colors [@media(max-height:820px)]:h-9 ${
+        active ? "bg-surface-1 font-semibold" : "hover:bg-surface-1"
       }`}
     >
-      {active && <span className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-full bg-accent" aria-hidden />}
       <button
         type="button"
-        className={`flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-2.5 text-left text-[13px] ${unread ? "font-semibold text-fg" : ""}`}
+        className={`flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-3 text-left text-[16px] text-fg ${unread ? "font-semibold" : ""}`}
         onClick={onSelect}
         onDoubleClick={() => {
           setTitle(t.title);
@@ -391,7 +362,7 @@ function ThreadRow({
             <StatusDot tone="accent" pulse />
           </span>
         ) : unread ? (
-          <span className="size-2 shrink-0 rounded-full bg-info" role="img" aria-label="New result" title="New result" />
+          <span className="size-2 shrink-0 rounded-full bg-accent" role="img" aria-label="New result" title="New result" />
         ) : null}
         <span className="truncate">
           <Highlight text={t.title} query={query} />
@@ -402,7 +373,7 @@ function ThreadRow({
           <MenuTrigger asChild>
             <button
               type="button"
-              className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 transition-opacity outline-none group-hover:opacity-100 hover:bg-surface-3 hover:text-fg focus-visible:opacity-100 data-[state=open]:opacity-100"
+              className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted opacity-0 transition-opacity outline-none group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100 data-[state=open]:opacity-100"
               aria-label="Conversation options"
             >
               <MoreHorizontal size={14} />

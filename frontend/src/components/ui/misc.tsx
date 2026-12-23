@@ -1,7 +1,7 @@
 import { Loader2 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Risk } from "../../api/types";
-import { serverHue, serverMonogram, serverName } from "../../lib/serverMeta";
+import { serverIcon, serverName } from "../../lib/serverMeta";
 
 export function Spinner({ className = "", size = 14 }: { className?: string; size?: number }) {
   return <Loader2 className={`animate-spin ${className}`} size={size} aria-hidden />;
@@ -9,7 +9,7 @@ export function Spinner({ className = "", size = 14 }: { className?: string; siz
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border-strong bg-surface-2 px-1 font-sans text-[10.5px] font-medium text-fg-muted">
+    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md bg-surface-2 px-1 font-sans text-[12.5px] font-medium text-fg-muted">
       {children}
     </kbd>
   );
@@ -34,7 +34,7 @@ const TONES: Record<Tone, string> = {
 export function Badge({ children, tone = "neutral", className = "" }: { children: ReactNode; tone?: Tone; className?: string }) {
   return (
     <span
-      className={`inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap ring-1 ring-inset ${TONES[tone]} ${className}`}
+      className={`inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap ring-1 ring-inset ${TONES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -68,22 +68,13 @@ export function StatusDot({ tone, pulse = false, className = "" }: { tone: Tone;
   );
 }
 
-/** A server's tile: monogram on a soft color of its own. */
+/** A server's mark: its icon on a bead, as on the thread. */
 export function ServerTile({ name, size = "md", className = "" }: { name: string; size?: "xs" | "sm" | "md" | "lg"; className?: string }) {
-  const hue = serverHue(name);
-  const dim = { xs: "size-4 text-[8px] rounded", sm: "size-5 text-[9px] rounded-[5px]", md: "size-7 text-[11px] rounded-md", lg: "size-10 text-sm rounded-[10px]" }[size];
+  const Icon = serverIcon(name);
+  const [dim, icon] = { xs: ["size-5", 11], sm: ["size-6", 13], md: ["size-9", 17], lg: ["size-11", 20] }[size] as [string, number];
   return (
-    <span
-      className={`inline-flex shrink-0 items-center justify-center font-semibold tracking-tight ring-1 ring-inset ${dim} ${className}`}
-      style={{
-        background: `light-dark(hsl(${hue} 70% 94%), hsl(${hue} 45% 16%))`,
-        color: `light-dark(hsl(${hue} 55% 32%), hsl(${hue} 80% 78%))`,
-        ["--tw-ring-color" as string]: `light-dark(hsl(${hue} 50% 80% / 0.7), hsl(${hue} 60% 50% / 0.25))`,
-      }}
-      title={serverName(name)}
-      aria-hidden
-    >
-      {serverMonogram(name)}
+    <span className={`inline-flex shrink-0 items-center justify-center rounded-full bg-fg text-bg ${dim} ${className}`} title={serverName(name)} aria-hidden>
+      <Icon size={icon} strokeWidth={1.8} />
     </span>
   );
 }
@@ -93,7 +84,7 @@ export function Callout({ tone = "danger", children, action }: { tone?: Tone; ch
     tone as "danger" | "warn" | "info"
   ] ?? "border-border bg-surface-2";
   return (
-    <div className={`flex animate-fade-in items-start gap-3 rounded-xl border px-3.5 py-2.5 text-[13px] ${ring}`} role={tone === "danger" ? "alert" : undefined}>
+    <div className={`flex animate-fade-in items-start gap-3 rounded-xl border px-3.5 py-2.5 text-[15px] ${ring}`} role={tone === "danger" ? "alert" : undefined}>
       <div className="min-w-0 flex-1 break-words text-fg">{children}</div>
       {action}
     </div>
@@ -105,7 +96,7 @@ export function EmptyState({ icon, title, children, action }: { icon?: ReactNode
     <div className="flex animate-fade-in flex-col items-center justify-center gap-2 px-6 py-12 text-center">
       {icon && <div className="mb-1 flex size-10 items-center justify-center rounded-xl border border-border bg-surface-2 text-fg-muted">{icon}</div>}
       <p className="text-sm font-medium text-fg">{title}</p>
-      {children && <div className="max-w-sm text-[13px] text-fg-muted">{children}</div>}
+      {children && <div className="max-w-sm text-[15px] text-fg-muted">{children}</div>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

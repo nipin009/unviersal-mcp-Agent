@@ -1,0 +1,114 @@
+/* The thread: one line through everything the agent did for a message. Each row has a gutter with
+   a bead (a step) or a small knot (text). Rows are siblings, so first and last trim the line. */
+.trow {
+  display: flex;
+  gap: 18px;
+}
+.trow-gutter {
+  position: relative;
+  flex: none;
+  width: 44px;
+}
+.trow-gutter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 20.75px;
+  width: 2.5px;
+  background: var(--c-accent);
+}
+.trow:first-child > .trow-gutter::before {
+  top: 22px;
+}
+.trow:last-child > .trow-gutter::before {
+  bottom: auto;
+  height: 22px;
+}
+.trow-curve {
+  position: absolute;
+  inset: 0;
+  width: 44px;
+  height: 100%;
+  overflow: visible;
+}
+.trow-knot {
+  display: none;
+  position: absolute;
+  top: 9px;
+  left: 16px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--c-accent);
+}
+/* Text between two steps: the line bends beside it. */
+.trow-text > .trow-gutter::before {
+  display: none;
+}
+/* Text at an end of the thread: the line starts or stops at a knot by its first line. */
+.trow-text:is(:first-child, :last-child) .trow-knot {
+  display: block;
+}
+.trow-text:first-child .trow-curve {
+  top: 15px;
+  height: calc(100% - 15px);
+}
+.trow-text:last-child .trow-curve {
+  display: none;
+}
+.trow-text:last-child:not(:first-child) > .trow-gutter::before {
+  display: block;
+  height: 14px;
+}
+
+.bead {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--c-fg);
+  color: var(--c-bg);
+}
+.bead-changed {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+}
+.bead-failed {
+  background: var(--c-danger);
+  color: var(--c-bg);
+}
+.bead-off {
+  background: var(--c-surface-3);
+  color: var(--c-fg-muted);
+}
+.bead-open {
+  background: var(--c-bg);
+  color: var(--c-accent);
+}
+.bead-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2.5px dashed var(--c-accent);
+  border-radius: 50%;
+}
+.bead-running::after {
+  animation: spin 5s linear infinite;
+}
+
+.display-type {
+  font-family: "Familjen Grotesk Variable", "Instrument Sans Variable", sans-serif;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+/* An answer that opens with a short line and goes on: that line is the answer, so it leads. */
+.lead .prose-chat > p:first-child {
+  font-size: 17px;
+  line-height: 1.4;
+  font-weight: 600;
+}

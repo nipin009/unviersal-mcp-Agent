@@ -30,6 +30,12 @@ export function argSummary(args: Record<string, unknown>): string {
   return json === "{}" ? "" : json;
 }
 
+/** "documents search" next to the name Documents reads as "search". */
+function shortTitle(title: string, server: string): string {
+  const prefix = `${server.replace(/[-_]+/g, " ")} `.toLowerCase();
+  return title.toLowerCase().startsWith(prefix) ? title.slice(prefix.length) : title;
+}
+
 export function buildStep(
   call: ToolCall,
   result: ToolMessage | undefined,
@@ -50,7 +56,7 @@ export function buildStep(
     info,
     status,
     server: server || info?.server || "",
-    title: info?.title ?? tool,
+    title: shortTitle(info?.title ?? tool, server || info?.server || ""),
     summary: argSummary(call.args),
     durationMs: durationMs != null && durationMs >= 0 ? durationMs : null,
     timing,

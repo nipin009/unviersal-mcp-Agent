@@ -1,12 +1,14 @@
-import { ArrowUp, Paperclip, Square, Wrench } from "lucide-react";
+import { ArrowUp, Plus, Square } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ACCEPT } from "../Attachments";
-import { IconButton, Kbd, Tooltip } from "../ui";
+import { IconButton } from "../ui";
 
 export interface ComposerHandle {
   focus: () => void;
   /** Add a line to the message (a picked result card); several picks make several lines. */
   insert: (line: string) => void;
+  /** Replace the message with a suggested one, ready to edit or send. */
+  fill: (text: string) => void;
 }
 
 /** The message box: grows with its text; attachments above, controls in its footer. */
@@ -15,6 +17,7 @@ export const Composer = forwardRef<
   {
     running: boolean;
     awaitingApproval: boolean;
+    started: boolean;
     hasDocs: boolean;
     toolCount: number;
     serverCount: number;
@@ -27,7 +30,7 @@ export const Composer = forwardRef<
     onOpenIntegrations: () => void;
   }
 >(function Composer(
-  { running, awaitingApproval, hasDocs, toolCount, serverCount, attachments, modelPicker, onSend, onStop, onFiles, onEditLast, onOpenIntegrations },
+  { running, awaitingApproval, started, hasDocs, toolCount, serverCount, attachments, modelPicker, onSend, onStop, onFiles, onEditLast, onOpenIntegrations },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -38,6 +41,10 @@ export const Composer = forwardRef<
     ref,
     () => ({
       focus: () => area.current?.focus(),
+      fill: (draft: string) => {
+        setText(draft);
+        area.current?.focus();
+      },
       insert: (line: string) => {
         setText((t) => (t.trim() ? `${t.replace(/\s+$/, "")}\n${line}` : line));
         requestAnimationFrame(() => {
@@ -71,9 +78,10 @@ export const Composer = forwardRef<
   }
 
   return (
+    <>
     <div
-      className={`rounded-[20px] border bg-surface-1 shadow-[var(--shadow-raised)] transition-[border-color,box-shadow] duration-200 ${
-        awaitingApproval ? "border-border opacity-80" : "border-border-strong focus-within:border-accent/50 focus-within:shadow-[0_0_0_4px_var(--c-accent-soft),var(--shadow-raised)]"
+      className={`rounded-[18px] border-[1.5px] bg-surface-1 transition-colors duration-200 ${
+        awaitingApproval ? "border-border" : "border-border-strong focus-within:border-accent"
       }`}
     >
       {attachments}
@@ -89,12 +97,16 @@ export const Composer = forwardRef<
           e.target.value = "";
         }}
       />
+      <div className="flex items-end gap-1 p-[7px]">
+      <IconButton label="Attach files or pictures" className="!size-[46px] !rounded-xl !text-fg" onClick={() => files.current?.click()} disabled={awaitingApproval}>
+        <Plus size={22} strokeWidth={1.8} />
+      </IconButton>
       <textarea
         ref={area}
-        className="block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap disabled:cursor-not-allowed"
+        className="block max-h-[40vh] min-h-[46px] min-w-0 flex-1 resize-none bg-transparent py-[10px] text-[16px] leading-[26px] text-fg outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-fg-muted disabled:cursor-not-allowed"
         rows={1}
         placeholder={
-          awaitingApproval ? "Answer the approval request above first" : hasDocs ? "Ask about your files and pictures, or anything else…" : "Ask Nexus to do something…"
+          awaitingApproval ? "Answer the question above first" : hasDocs ? "Ask about your files, or anything else" : started ? "Reply" : "Ask Nexus to do something"
         }
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -121,43 +133,25 @@ export const Composer = forwardRef<
         disabled={awaitingApproval}
         aria-label="Message"
       />
-      <div className="flex items-center gap-1 px-2 pt-1 pb-2">
-        <IconButton label="Attach files or pictures" onClick={() => files.current?.click()} disabled={awaitingApproval}>
-          <Paperclip size={16} />
-        </IconButton>
-        {modelPicker}
-        {toolCount > 0 && (
-          <Tooltip content="Integrations and their tools">
-            <button
-              type="button"
-              onClick={onOpenIntegrations}
-              className="hidden h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg sm:flex"
-            >
-              <Wrench size={13} aria-hidden />
-              {toolCount} tools · {serverCount} servers
-            </button>
-          </Tooltip>
-        )}
-        <div className="flex-1" />
         {running ? (
-          <IconButton label="Stop" shortcut="Esc" variant="secondary" className="!rounded-full" onClick={onStop}>
-            <Square size={12} className="fill-current" />
+          <IconButton label="Stop" shortcut="Esc" variant="secondary" className="!size-[46px] !rounded-xl" onClick={onStop}>
+            <Square size={14} className="fill-current" />
           </IconButton>
         ) : (
-          <IconButton label="Send" shortcut="⏎" variant="primary" className="!rounded-full" onClick={submit} disabled={blocked || !text.trim()}>
-            <ArrowUp size={17} strokeWidth={2.4} />
+          <IconButton label="Send" shortcut="⏎" variant="primary" className="!size-[46px] !rounded-xl" onClick={submit} disabled={blocked || !text.trim()}>
+            <ArrowUp size={21} strokeWidth={2.2} />
           </IconButton>
         )}
       </div>
     </div>
+    <div className="mt-1.5 flex min-h-8 items-center gap-1 px-1 text-[14px] text-fg-muted">
+      {modelPicker}
+      {toolCount > 0 && (
+        <button type="button" onClick={onOpenIntegrations} className="h-8 rounded-[10px] px-2 transition-colors hover:bg-surface-2 hover:text-fg">
+          {toolCount} tools in {serverCount} apps
+        </button>
+      )}
+    </div>
+    </>
   );
 });
-
-export function ComposerHint() {
-  return (
-    <p className="hidden items-center justify-center gap-1.5 pt-2 text-center text-[11.5px] text-fg-subtle sm:flex">
-      <Kbd>⏎</Kbd> send <span className="opacity-50">·</span> <Kbd>⇧⏎</Kbd> new line <span className="opacity-50">·</span> Actions that change
-      things ask you first
-    </p>
-  );
-}

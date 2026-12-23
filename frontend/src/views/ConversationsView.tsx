@@ -67,39 +67,39 @@ export function ConversationsView({
       >
         <Search size={14} className="text-fg-subtle" aria-hidden />
         <input
-          className="min-w-0 flex-1 bg-transparent py-1.5 text-sm outline-none"
+          className="min-w-0 flex-1 bg-transparent py-1.5 text-[15.5px] outline-none"
           placeholder="Search titles, questions and answers… (Enter)"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search conversations"
         />
       </form>
-      {error && <p className="rounded-lg bg-danger-soft p-2.5 text-xs text-danger">{error}</p>}
+      {error && <p className="rounded-lg bg-danger-soft p-2.5 text-[14px] text-danger">{error}</p>}
       {data === null && !error && <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-11 w-full !rounded-xl" />)}</div>}
-      {data?.length === 0 && <p className="text-sm text-fg-subtle">No conversations in this period{applied ? " match the search" : ""}.</p>}
+      {data?.length === 0 && <p className="text-[15.5px] text-fg-subtle">No conversations in this period{applied ? " match the search" : ""}.</p>}
       <ul className="space-y-2">
         {data?.map((c) => (
           <li key={c.thread_id} className="rounded-xl border border-border bg-surface-1" data-testid="conversation">
             <button type="button" onClick={() => toggle(c.thread_id)} className="flex w-full items-center gap-2 px-3 py-2 text-left" aria-expanded={open.has(c.thread_id)}>
               {open.has(c.thread_id) ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
               <MessageSquare size={14} className="shrink-0 text-fg-subtle" aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{c.title}</span>
+              <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium">{c.title}</span>
               {scope === "all" && (
-                <span className="hidden items-center gap-1 text-xs text-fg-subtle sm:flex">
+                <span className="hidden items-center gap-1 text-[14px] text-fg-subtle sm:flex">
                   <User size={11} aria-hidden />
                   {c.user_email}
                 </span>
               )}
-              <span className="text-xs tabular-nums text-fg-subtle">
+              <span className="text-[14px] tabular-nums text-fg-subtle">
                 {c.runs} turn{c.runs === 1 ? "" : "s"} · {c.tool_calls} tool{c.tool_calls === 1 ? "" : "s"}
               </span>
               {c.errors > 0 && (
-                <span className="flex items-center gap-1 text-xs text-danger">
+                <span className="flex items-center gap-1 text-[14px] text-danger">
                   <AlertTriangle size={12} aria-hidden />
                   {c.errors}
                 </span>
               )}
-              <span className="whitespace-nowrap text-right text-xs text-fg-subtle">{fmtTime(c.last_at)}</span>
+              <span className="whitespace-nowrap text-right text-[14px] text-fg-subtle">{fmtTime(c.last_at)}</span>
             </button>
             {open.has(c.thread_id) && (
               <div className="space-y-3 border-t border-border px-3 py-3">
@@ -107,7 +107,7 @@ export function ConversationsView({
                   <Turn key={t.run_id} turn={t} last={i === c.turns.length - 1} />
                 ))}
                 {c.own && (
-                  <button type="button" className="text-xs text-accent-fg hover:underline" onClick={() => onOpenThread(c.thread_id)}>
+                  <button type="button" className="text-[14px] text-accent-fg hover:underline" onClick={() => onOpenThread(c.thread_id)}>
                     Open this chat
                   </button>
                 )}
@@ -125,11 +125,11 @@ function Turn({ turn, last }: { turn: TurnActivity; last: boolean }) {
   return (
     <div className="space-y-1.5" data-testid="turn">
       <div className="flex items-start gap-2">
-        <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${approval ? "bg-warn-soft text-warn" : "bg-accent-soft text-accent-fg"}`}>
+        <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[12px] font-medium ${approval ? "bg-warn-soft text-warn" : "bg-accent-soft text-accent-fg"}`}>
           {approval ? "APPROVAL" : "USER"}
         </span>
-        <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">{turn.input ?? <span className="text-fg-subtle">(not recorded)</span>}</p>
-        <span className="flex shrink-0 items-center gap-1 text-[11px] text-fg-subtle">
+        <p className="min-w-0 flex-1 whitespace-pre-wrap text-[15.5px]">{turn.input ?? <span className="text-fg-subtle">(not recorded)</span>}</p>
+        <span className="flex shrink-0 items-center gap-1 text-[13px] text-fg-subtle">
           <Clock size={11} aria-hidden />
           {turn.model && <span className="rounded bg-surface-3 px-1 font-mono">{turn.model}</span>}
           {fmtTime(turn.started_at)} ·{" "}
@@ -152,16 +152,16 @@ function Turn({ turn, last }: { turn: TurnActivity; last: boolean }) {
         </ol>
       )}
       {turn.output && (
-        <div className="ml-12 rounded-lg bg-surface-2 px-3 py-2 text-sm text-fg-muted">
+        <div className="ml-12 rounded-lg bg-surface-2 px-3 py-2 text-[15.5px] text-fg-muted">
           <span className="line-clamp-4 whitespace-pre-wrap">{turn.output}</span>
         </div>
       )}
       {turn.status === "awaiting_approval" && (
-        <p className="ml-12 text-xs text-warn">
+        <p className="ml-12 text-[14px] text-warn">
           {last ? "Waiting for approval…" : "Paused for approval (continued below)"}
         </p>
       )}
-      {turn.status === "error" && <p className="ml-12 text-xs text-danger">Run failed: {turn.error}</p>}
+      {turn.status === "error" && <p className="ml-12 text-[14px] text-danger">Run failed: {turn.error}</p>}
     </div>
   );
 }
@@ -178,7 +178,7 @@ function ToolRow({ call }: { call: ToolCallActivity }) {
       <Ban size={12} className="text-fg-subtle" aria-label="not run" />
     );
   return (
-    <li className="text-xs" data-testid="tool-call-row">
+    <li className="text-[14px]" data-testid="tool-call-row">
       <div className="flex items-center gap-1.5">
         {icon}
         <Wrench size={11} className="text-fg-subtle" aria-hidden />
@@ -187,8 +187,8 @@ function ToolRow({ call }: { call: ToolCallActivity }) {
         <Badge>{DECISION[call.decision] ?? call.decision}</Badge>
         <span className="tabular-nums text-fg-subtle">{fmtMs(call.duration_ms)}</span>
       </div>
-      {call.args && <div className="ml-6 truncate font-mono text-[11px] text-fg-subtle" title={call.args}>{call.args}</div>}
-      {call.error && <div className="ml-6 text-[11px] text-danger">{call.error}</div>}
+      {call.args && <div className="ml-6 truncate font-mono text-[13px] text-fg-subtle" title={call.args}>{call.args}</div>}
+      {call.error && <div className="ml-6 text-[13px] text-danger">{call.error}</div>}
     </li>
   );
 }

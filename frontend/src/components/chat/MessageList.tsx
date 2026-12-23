@@ -1,16 +1,19 @@
-import { fmtMessageTime } from "../../lib/format";
+import { fmtMessageTime, splitToolName } from "../../lib/format";
+import { serverIcon } from "../../lib/serverMeta";
 import { Pencil, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApprovalDecision, ApprovalRequest, Message, ToolCall, ToolInfo, ToolMessage } from "../../api/types";
 import type { StepTiming } from "../../hooks/useThread";
 import { ApprovalPanel } from "../ApprovalPanel";
-import { Logo } from "../shell/Logo";
 import { Button, IconButton } from "../ui";
-import { StepGroup } from "./RunSteps";
+import { StepRows } from "./RunSteps";
+import { ThreadRow } from "./Thread";
 import { buildStep } from "./steps";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { Outputs } from "./Outputs";
+import { CitedPages, PictureGrid } from "./Pictures";
+import { citedPages, picturesOf } from "../../lib/pictures";
 
 type Assistant = Extract<Message, { role: "assistant" }>;
 type User = Extract<Message, { role: "user" }>;
@@ -76,14 +79,18 @@ export function MessageList({
   }, [editSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-6">
+    <div className="mx-auto w-full max-w-[808px] px-4 pt-6 pb-4 sm:px-6 md:pt-11">
       {turns.map((turn, ti) => {
         const last = ti === turns.length - 1;
         const answerText = turn.replies.map((r) => r.m.content).filter(Boolean).join("\n\n");
         const answeredAt = turn.replies[turn.replies.length - 1]?.m.at;
         const live = running && last;
+        const found = turn.replies.flatMap((r) => r.m.tool_calls.map((c) => results.get(c.id)).filter((t) => t !== undefined));
+        // Once the answer is complete: which pictures come first depends on what it names.
+        const pictures = live ? [] : picturesOf(found, answerText);
+        const pages = live ? [] : citedPages(found, answerText);
         return (
-          <section key={turn.userIndex >= 0 ? turn.userIndex : `t${ti}`} className="mb-8 last:mb-0">
+          <section key={turn.userIndex >= 0 ? turn.userIndex : `t${ti}`} className="mb-10 last:mb-0">
             {turn.user &&
               (last && editing !== null ? (
                 <EditBox
@@ -99,40 +106,52 @@ export function MessageList({
               ))}
 
             {(turn.replies.length > 0 || (live && (draft || status)) || (last && pending)) && (
-              <div className="mt-5 flex gap-3.5">
-                <div className="pt-0.5">
-                  <Logo size={24} className={live && !draft ? "animate-pulse" : ""} />
-                </div>
-                <div className="min-w-0 flex-1 space-y-3" data-testid="turn-answer">
+              <div className="mt-4" data-testid="turn-answer">
+                <div>
                   {segmentsOf(turn).map((seg) =>
                     seg.kind === "text" ? (
-                      <div key={seg.key} data-testid="assistant-message">
-                        <Markdown text={seg.text} />
-                      </div>
+                      <ThreadRow key={seg.key}>
+                        <div data-testid="assistant-message" className={leads(seg.text) ? "lead" : ""}>
+                          <Markdown text={seg.text} />
+                        </div>
+                      </ThreadRow>
                     ) : (
-                      <StepGroup
+                      <StepRows
                         key={seg.key}
                         live={live}
                         onInspect={onInspect}
-                        steps={seg.calls.map((c) => buildStep(c, results.get(c.id), tools.get(c.name), timings[c.id], awaiting.has(c.id), live, now))}
+                        // a call waiting for approval is the approval row below
+                        steps={seg.calls
+                          .filter((c) => !awaiting.has(c.id))
+                          .map((c) => buildStep(c, results.get(c.id), tools.get(c.name), timings[c.id], false, live, now))}
                       />
                     ),
                   )}
-                  <Outputs onPick={onPick} results={turn.replies.flatMap((r) => r.m.tool_calls.map((c) => results.get(c.id)).filter((t) => t !== undefined))} />
-                  {last && pending && <ApprovalPanel key={pending.requests[0]?.tool_call_id} request={pending} onSubmit={onAnswer} />}
-                  {live && draft && (
-                    <div className="streaming">
-                      <Markdown text={draft} />
-                    </div>
+                  {last && pending && (
+                    <ThreadRow icon={serverIcon(pending.requests[0]?.server || splitToolName(pending.requests[0]?.tool ?? "").server)} kind="waiting" label="waiting for you">
+                      <ApprovalPanel key={pending.requests[0]?.tool_call_id} request={pending} onSubmit={onAnswer} />
+                    </ThreadRow>
                   )}
-                  {live && !draft && !pending && status}
-                  {!live && answerText && (
-                    <div className="-ml-1.5 flex items-center gap-0.5 pt-0.5 opacity-70 transition-opacity hover:opacity-100">
+                  {live && draft && (
+                    <ThreadRow>
+                      <div className={`streaming ${leads(draft) ? "lead" : ""}`}>
+                        <Markdown text={draft} />
+                      </div>
+                    </ThreadRow>
+                  )}
+                  {live && !draft && !pending && status && <ThreadRow>{status}</ThreadRow>}
+                </div>
+                <div className="space-y-3 pl-[62px] empty:hidden max-sm:pl-0">
+                  <Outputs onPick={onPick} results={found} />
+                  {pictures.length > 0 && <PictureGrid pictures={pictures} />}
+                  {pages.length > 0 && <CitedPages pages={pages} />}
+                  {!live && answerText && !(last && pending) && (
+                    <div className="-ml-2 flex items-center gap-0.5 sm:-mt-2">
                       <CopyButton text={answerText} label="Copy answer" />
                       {answeredAt && <MessageTime at={answeredAt} />}
                       {last && idle && editing === null && (
-                        <Button variant="ghost" size="sm" className="text-fg-subtle" onClick={() => onRetry?.(null)} aria-label="Regenerate">
-                          <RotateCcw size={13} /> Regenerate
+                        <Button variant="ghost" size="sm" onClick={() => onRetry?.(null)} aria-label="Regenerate">
+                          <RotateCcw size={14} /> Regenerate
                         </Button>
                       )}
                     </div>
@@ -145,6 +164,12 @@ export function MessageList({
       })}
     </div>
   );
+}
+
+/** A short first paragraph with more after it is set larger, as the answer in one line. */
+function leads(text: string): boolean {
+  const end = text.indexOf("\n\n");
+  return end > 0 && end <= 140 && text.length > end + 2 && !text.slice(0, end).includes("\n") && !/^[#>|`\-*\d!]/.test(text.replace(/^\*\*/, ""));
 }
 
 type Segment = { kind: "text"; key: string; text: string } | { kind: "steps"; key: string; calls: ToolCall[] };
@@ -167,26 +192,25 @@ function MessageTime({ at }: { at: string }) {
   const label = fmtMessageTime(at);
   if (!label) return null;
   return (
-    <time dateTime={at} title={new Date(at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" })} className="px-1.5 text-[12px] text-fg-subtle tabular-nums">
+    <time dateTime={at} title={new Date(at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" })} className="px-1.5 text-[14px] text-fg-subtle tabular-nums">
       {label}
     </time>
   );
 }
 
 function UserMessage({ text, at, canEdit, onEdit }: { text: string; at?: string; canEdit: boolean; onEdit: () => void }) {
+  const long = text.length > 180 || text.includes("\n");
   return (
-    <div className="group flex animate-rise-in items-start justify-end gap-1">
-      <div className="mt-1.5 flex items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-        {at && <MessageTime at={at} />}
+    <div className="group flex items-start gap-2 pr-10">
+      <h2 className={`min-w-0 break-words whitespace-pre-wrap text-fg ${long ? "text-[16px] leading-[1.55] font-medium" : "display-type text-[22px] leading-[1.25]"}`}>{text}</h2>
+      <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         <CopyButton text={text} label="Copy message" />
         {canEdit && (
           <IconButton label="Edit message" size="sm" onClick={onEdit}>
-            <Pencil size={13} />
+            <Pencil size={14} />
           </IconButton>
         )}
-      </div>
-      <div className="max-w-[82%] rounded-[20px] rounded-br-md border border-border bg-surface-2 px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-fg">
-        {text}
+        {at && <MessageTime at={at} />}
       </div>
     </div>
   );
@@ -196,14 +220,14 @@ function EditBox({ initial, onSend, onCancel }: { initial: string; onSend: (text
   const [text, setText] = useState(initial);
   return (
     <form
-      className="ml-auto flex w-full max-w-[82%] animate-scale-in flex-col gap-2 rounded-[20px] border border-accent/40 bg-surface-1 p-2 shadow-[0_0_0_4px_var(--c-accent-soft)]"
+      className="flex w-full animate-fade-in flex-col gap-2 rounded-[18px] border-[1.5px] border-accent bg-surface-1 p-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (text.trim()) onSend(text.trim());
       }}
     >
       <textarea
-        className="min-h-20 w-full resize-y bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-fg outline-none"
+        className="min-h-20 w-full resize-y bg-transparent px-2 py-1.5 text-[16px] leading-relaxed text-fg outline-none"
         value={text}
         autoFocus
         onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
@@ -218,7 +242,7 @@ function EditBox({ initial, onSend, onCancel }: { initial: string; onSend: (text
         aria-label="Edit message"
       />
       <div className="flex items-center justify-end gap-2">
-        <span className="mr-auto pl-2 text-[11.5px] text-fg-subtle">Replaces the last message and its answer</span>
+        <span className="mr-auto pl-2 text-[13.5px] text-fg-subtle">Replaces the last message and its answer</span>
         <Button variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>

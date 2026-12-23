@@ -25,13 +25,13 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   return (
     <div className="group/code overflow-hidden rounded-xl border border-border bg-surface-1" data-testid="code-block">
       <div className="flex h-9 items-center justify-between border-b border-border bg-surface-2/60 pr-1.5 pl-3.5">
-        <span className="font-mono text-[11.5px] text-fg-subtle">{lang || "text"}</span>
+        <span className="font-mono text-[13.5px] text-fg-subtle">{lang || "text"}</span>
         <CopyButton text={code} label="Copy code" />
       </div>
       {html ? (
-        <div className="shiki-wrap overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.6]" dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="shiki-wrap overflow-x-auto px-4 py-3 font-mono text-[15px] leading-[1.6]" dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
-        <pre className="overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.6] text-fg">
+        <pre className="overflow-x-auto px-4 py-3 font-mono text-[15px] leading-[1.6] text-fg">
           <code>{code}</code>
         </pre>
       )}

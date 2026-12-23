@@ -87,12 +87,12 @@ export function MemoryView() {
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col" data-testid="memory-panel">
-      <header className="shrink-0 border-b border-border px-4 py-4 sm:px-6 sm:py-5">
+      <header className="shrink-0 px-4 pt-4 pb-3 sm:px-8 sm:pt-7">
         <div className="flex items-center gap-2">
           <MobileMenuButton />
-          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-fg">Memory</h1>
+          <h1 className="display-type text-[34px] leading-tight text-fg">Memory</h1>
         </div>
-        <p className="mt-0.5 text-[13px] text-fg-muted">What Nexus remembers about you across conversations. Edit or remove anything.</p>
+        <p className="mt-0.5 text-[15px] text-fg-muted">What Nexus remembers about you across conversations. Edit or remove anything.</p>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -112,7 +112,7 @@ export function MemoryView() {
             }}
           >
             <input
-              className="h-9 min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-subtle"
+              className="h-9 min-w-0 flex-1 bg-transparent text-[15.5px] text-fg outline-none placeholder:text-fg-subtle"
               placeholder="Add something to remember, e.g. I prefer metric units"
               maxLength={300}
               value={draft}
@@ -130,7 +130,7 @@ export function MemoryView() {
             <div className="relative">
               <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle" />
               <input
-                className="h-9 w-full rounded-lg border border-border bg-surface-1 pr-3 pl-9 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
+                className="h-9 w-full rounded-lg border border-border bg-surface-1 pr-3 pl-9 text-[15px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
                 placeholder={`Search ${items.length} memories`}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -147,14 +147,14 @@ export function MemoryView() {
             </div>
           ) : shown.length === 0 ? (
             q ? (
-              <p className="py-8 text-center text-[13px] text-fg-subtle">No memories match “{query}”.</p>
+              <p className="py-8 text-center text-[15px] text-fg-subtle">No memories match “{query}”.</p>
             ) : (
               <EmptyState icon={<Brain size={18} />} title="Nothing remembered yet">
                 Tell Nexus about yourself in a chat (“remember that I prefer…”) or add something above.
               </EmptyState>
             )
           ) : (
-            <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-1">
+            <ul className="divide-y divide-border overflow-hidden rounded-[18px] bg-surface-1">
               {shown.map((m) => (
                 <li key={m.id} className="group px-4 py-3 transition-colors hover:bg-surface-2/40">
                   {editing?.id === m.id ? (
@@ -167,7 +167,7 @@ export function MemoryView() {
                     >
                       <input
                         autoFocus
-                        className="h-9 min-w-0 flex-1 rounded-lg border border-accent/50 bg-surface-1 px-3 text-[14px] text-fg outline-none"
+                        className="h-9 min-w-0 flex-1 rounded-lg border border-accent/50 bg-surface-1 px-3 text-[15.5px] text-fg outline-none"
                         value={editing.text}
                         maxLength={300}
                         onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
@@ -183,7 +183,7 @@ export function MemoryView() {
                     </form>
                   ) : (
                     <div className="flex items-start gap-3">
-                      <p className="min-w-0 flex-1 text-[14px] leading-relaxed text-fg">{m.text}</p>
+                      <p className="min-w-0 flex-1 text-[15.5px] leading-relaxed text-fg">{m.text}</p>
                       <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                         <IconButton label="Edit" size="sm" onClick={() => setEditing({ id: m.id, text: m.text })}>
                           <Pencil size={13} />
@@ -194,7 +194,7 @@ export function MemoryView() {
                       </div>
                     </div>
                   )}
-                  <div className="mt-1.5 flex items-center gap-2 text-[11.5px] text-fg-subtle">
+                  <div className="mt-1.5 flex items-center gap-2 text-[13.5px] text-fg-subtle">
                     <Badge tone={KIND_TONE[m.kind]}>{m.kind}</Badge>
                     {new Date(m.updated_at).toLocaleDateString([], { dateStyle: "medium" })}
                   </div>
