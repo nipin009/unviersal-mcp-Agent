@@ -17,6 +17,8 @@ import contextlib
 import contextvars
 import fnmatch
 import hashlib
+import importlib
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -301,6 +303,10 @@ class ServerConnection:
             from mcp.client.stdio import stdio_client
 
             return Client(stdio_client(params, errlog=errlog), **kwargs)
+        if cfg.transport == "inprocess":
+            assert cfg.module
+            os.environ.update(cfg.env)  # these modules read their settings when imported
+            return Client(importlib.import_module(cfg.module).mcp, **kwargs)
         assert cfg.url
         auth = None
         if cfg.auth == "oauth" and self.grant is not None and self.token_store is not None:
@@ -377,6 +383,9 @@ class ServerConnection:
             schema = dict(t.input_schema or {"type": "object", "properties": {}})
             if hidden := cfg.hide_params.get(t.name):
                 schema = _hide_params(schema, hidden)
+            if fixed := cfg.fixed_params.get(t.name):
+                needed = [p for p in schema.get("required") or [] if p not in fixed]
+                schema = _hide_params({**schema, "required": needed}, list(fixed))
             if texts := cfg.brief_params.get(t.name):
                 schema = _describe_params(schema, texts)
             specs[q] = ToolSpec(
@@ -993,6 +1002,8 @@ class MCPHub:
         timeout = timeout or conn.config.call_timeout_s
         if conn.config.upi_qr:
             arguments = upi_by_qr(arguments)
+        if fixed := conn.config.fixed_params.get(spec.name):
+            arguments = {**arguments, **fixed}
         started = time.perf_counter()
         try:
             try:

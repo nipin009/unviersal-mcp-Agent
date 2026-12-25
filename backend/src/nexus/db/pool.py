@@ -16,6 +16,8 @@ def create_pool(database_url: str, *, min_size: int = 1, max_size: int = 10) -> 
         min_size=min_size,
         max_size=max_size,
         open=False,
+        # Hosted databases close idle connections: test one before handing it out.
+        check=AsyncConnectionPool.check_connection,
         kwargs={"autocommit": True, "row_factory": dict_row, "prepare_threshold": 0},
     )
 

@@ -121,6 +121,16 @@ def create_embeddings(settings: Settings) -> Embeddings:
             base_url=settings.ollama_base_url,
             keep_alive=settings.ollama_keep_alive_s,
         )
+    if settings.embedding_provider == "google_genai":
+        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+        key = api_key("google_genai")
+        if not key:
+            raise LLMConfigError("set GOOGLE_API_KEY (from aistudio.google.com) to use Gemini")
+        # 768 like nomic-embed-text: pgvector indexes at most 2,000 dimensions.
+        return GoogleGenerativeAIEmbeddings(
+            model=settings.embedding_model, google_api_key=key, output_dimensionality=768
+        )
     from langchain.embeddings import init_embeddings
 
     return init_embeddings(settings.embedding_model, provider=settings.embedding_provider)
