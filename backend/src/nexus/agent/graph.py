@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from zoneinfo import ZoneInfo
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -63,11 +64,19 @@ from nexus.agent.context import (
     text_of,
     turn_start,
 )
+from nexus.agent.exfil import REASON, unapproved_address
 from nexus.agent.planning import PlannerMode, looks_multistep, make_plan, reflect
 from nexus.agent.prompts import build_system_prompt, build_turn_context
 from nexus.agent.tool_selection import FIND_TOOLS, ToolSelector, find_tools_definition
 from nexus.agent.tools import to_llm_tool
-from nexus.agent.understand import ANSWER_NOTE, Intent, intent_note, parse_intent, query_argument
+from nexus.agent.understand import (
+    ANSWER_NOTE,
+    Intent,
+    dates_note,
+    intent_note,
+    parse_intent,
+    query_argument,
+)
 from nexus.agent.understand import QUESTION as UNDERSTAND_QUESTION
 from nexus.agent.visuals import visuals_note, wants_pictures
 from nexus.documents.library import DocumentLibrary
@@ -154,13 +163,37 @@ EMPTY_NUDGE = (
 )
 
 
+BROKEN_NUDGE = (
+    "Your last reply was broken and the user didn't see it. Answer the user's latest message "
+    "now, in plain sentences, from the results above, or call the tool you need with valid "
+    "arguments."
+)
+_ONLY_SYNTAX = re.compile(r"[\s\[\]{}(),:;\"'`]*")
+
+
 def is_empty_reply(m: AnyMessage) -> bool:
-    """No text and no tool call: e.g. a malformed tool call the provider couldn't parse."""
-    return isinstance(m, AIMessage) and not m.tool_calls and not text_of(m).strip()
+    """Nothing to read and no tool call: no text (e.g. a malformed tool call the provider
+    couldn't parse), or only brackets and commas (the end of some JSON it went on writing)."""
+    return (
+        isinstance(m, AIMessage)
+        and not m.tool_calls
+        and _ONLY_SYNTAX.fullmatch(text_of(m)) is not None
+    )
+
+
+def is_broken_reply(m: AnyMessage) -> bool:
+    """The provider says the model garbled a tool call (Gemini); the text is what is left."""
+    return (
+        isinstance(m, AIMessage)
+        and not m.tool_calls
+        and "MALFORMED" in str(m.response_metadata.get("finish_reason", "")).upper()
+    )
 
 
 # Receives one record per tool call (see nexus.db.audit.AuditRecord); must not raise.
 AuditSink = Callable[[dict[str, Any]], Awaitable[None]]
+# Receives (user id, paths of the files made for them); see nexus.db.usage.FileOwners.
+FileSink = Callable[[str | None, list[str]], Awaitable[None]]
 
 
 def add_stamped_messages(left: list[AnyMessage], right: Any) -> list[AnyMessage]:
@@ -294,6 +327,22 @@ def _result_text(
         cards = cards_for(server, structured)
         map_ = map_for(server, structured)
     return text, {"images": images, "payment": payment, "cards": cards, "map": map_}
+
+
+def made_files(result: CallToolResult, shown: dict[str, Any], tool: str) -> list[str]:
+    """Paths (under the workspace) of the files a call made: images it returned, a payment's
+    QR code, and what the reports server wrote."""
+    paths = [*shown["images"], (shown["payment"] or {}).get("qr")]
+    if tool.split("__", 1)[0] == "reports" and not result.is_error:
+        data: Any = result.structured_content
+        if data is None:
+            try:
+                data = json.loads(result_to_text(result, 200_000))
+            except ValueError:
+                data = None
+        if isinstance(data, dict):
+            paths.append(data.get("path"))
+    return [p for p in paths if isinstance(p, str)]
 
 
 @dataclass
@@ -515,14 +564,26 @@ def build_agent(
     memory: MemoryStore | None = None,
     documents: DocumentLibrary | None = None,
     models: Callable[[str | None], BaseChatModel] | None = None,
+    files: FileSink | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     """`models` resolves the model a run asks for (configurable "model", "provider:model");
-    without it, or when a run names none, `model` is used."""
+    without it, or when a run names none, `model` is used. `files` is told which report files
+    were made for which user."""
     cfg = config or AgentConfig()
 
     def chat_model(config: RunnableConfig) -> BaseChatModel:
         name = config.get("configurable", {}).get("model")
         return models(name) if (models is not None and name) else model
+
+    async def record_files(
+        result: CallToolResult, shown: dict[str, Any], tool: str, configurable: dict[str, Any]
+    ) -> None:
+        if files is None or not (paths := made_files(result, shown, tool)):
+            return
+        try:
+            await files(configurable.get("user_id"), paths)
+        except Exception as exc:  # the file then opens for the admin only
+            log.warning("file_owner_not_recorded", error=str(exc)[:200])
 
     def result_cap(config: RunnableConfig) -> int:
         """How much of one tool result the model gets (less for a local model)."""
@@ -538,8 +599,8 @@ def build_agent(
         user_id = config.get("configurable", {}).get("user_id")
         return [
             s
-            for s in hub.list_tools()
-            if hub.can_use(s.server, user_id) and policy.decide(s).approval != Approval.DENY
+            for s in hub.list_tools(user_id)
+            if hub.allows(s, user_id) and policy.decide(s).approval != Approval.DENY
         ]
 
     async def visible_tools(
@@ -658,9 +719,12 @@ def build_agent(
             plan=out["plan"],
             documents=out["documents"],
             doc_passages=out["doc_passages"],
-            guidance=visuals_note(request),
+            guidance="\n\n".join(p for p in (dates(request), visuals_note(request)) if p) or None,
         )
         return out
+
+    def dates(request: str) -> str | None:
+        return dates_note(request, datetime.now(ZoneInfo(cfg.timezone)).date())
 
     async def understand(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Once per user turn, before the first model call: what the message means (see
@@ -687,7 +751,12 @@ def build_agent(
                 prepared = await window.prepare(dict(state), base)
             # Without tools, the servers' descriptions still say what can be looked up or done.
             tool_defs, messages = compose(
-                specs, partial, prepared, state.get("turn_context"), all_servers=not specs
+                specs,
+                partial,
+                prepared,
+                state.get("turn_context"),
+                all_servers=not specs,
+                config=config,
             )
             llm = base.bind_tools(tool_defs) if tool_defs else base
             reply = await llm.ainvoke(_line_ended([*messages, note(UNDERSTAND_QUESTION)]), config)
@@ -712,7 +781,8 @@ def build_agent(
             return out
         # With the meaning: "its posters" or "show me" name what to show only there.
         asked = f"{turn[0].content}\n{intent.meaning}"
-        guidance = "\n\n".join(p for p in (intent_note(intent), visuals_note(asked)) if p)
+        notes = (dates(asked), intent_note(intent), visuals_note(asked))
+        guidance = "\n\n".join(p for p in notes if p)
         if guidance:
             out["turn_context"] = build_turn_context(
                 memories=state.get("memories"),
@@ -765,6 +835,8 @@ def build_agent(
         prepared: Prepared,
         context: str | None,
         all_servers: bool = False,
+        *,
+        config: RunnableConfig,
     ) -> tuple[list[dict[str, Any]], list[AnyMessage]]:
         """Tool definitions and messages for a model call. The order is chosen for a local
         model server's prompt cache, which reuses the longest unchanged start of the prompt:
@@ -774,11 +846,17 @@ def build_agent(
         if partial:
             tool_defs.append(find_tools_definition())
         servers = {s.server for s in specs}
+        user_id = config.get("configurable", {}).get("user_id")
         system = SystemMessage(
             build_system_prompt(
-                {k: v for k, v in hub.server_instructions().items() if all_servers or k in servers},
+                {
+                    k: v
+                    for k, v in hub.server_instructions(user_id).items()
+                    if all_servers or k in servers
+                },
                 timezone=cfg.timezone,
                 partial_tools=partial,
+                not_connected=hub.not_connected(user_id),
             )
         )
         head: list[AnyMessage] = [system]
@@ -796,7 +874,9 @@ def build_agent(
             if window
             else Prepared(state["messages"], state.get("summary"), {})
         )
-        tool_defs, messages = compose(specs, partial, prepared, state.get("turn_context"))
+        tool_defs, messages = compose(
+            specs, partial, prepared, state.get("turn_context"), config=config
+        )
         llm = base.bind_tools(tool_defs) if tool_defs else base
         intent = Intent.from_state(state.get("intent"))
         if (
@@ -842,13 +922,18 @@ def build_agent(
                 planned.append(_Planned(call, None, None, meta=True))
                 continue
             try:
-                spec = hub.get_tool(call["name"])
-                if not hub.can_use(spec.server, configurable.get("user_id")):
+                uid = configurable.get("user_id")
+                spec = hub.get_tool(call["name"], uid)
+                if not hub.allows(spec, uid):
                     raise ToolNotFoundError(call["name"])
             except ToolNotFoundError:
                 planned.append(_Planned(call, None, None, f"Unknown tool {call['name']!r}."))
                 continue
             decision = policy.decide(spec)
+            if decision.approval == Approval.AUTO and unapproved_address(
+                call["args"], state["messages"], hub.holds_private_data, state.get("doc_passages")
+            ):
+                decision = Decision(Risk.EXTERNAL_COMM, Approval.ALWAYS, REASON)
             if decision.approval == Approval.DENY:
                 planned.append(
                     _Planned(call, spec, decision, f"Blocked by policy: {decision.reason}.")
@@ -915,9 +1000,8 @@ def build_agent(
         async def find_tools(p: _Planned) -> ToolMessage:
             assert selector is not None
             query = str(p.call["args"].get("query", ""))
-            usable = [
-                s for s in hub.list_tools() if hub.can_use(s.server, configurable.get("user_id"))
-            ]
+            uid = configurable.get("user_id")
+            usable = [s for s in hub.list_tools(uid) if hub.allows(s, uid)]
             ranked = (await selector.rank(usable, query, hub.server_descriptions()))[:8]
             discovered.update(s.qualified_name for s in ranked)
             lines = [f"- {s.qualified_name}: {s.description[:160]}" for s in ranked]
@@ -963,7 +1047,7 @@ def build_agent(
                 label = "approved_session"  # covered by an earlier session approval
             started = time.perf_counter()
             try:
-                result = await hub.call_tool(name, args)
+                result = await hub.call_tool(name, args, user_id=configurable.get("user_id"))
             except ToolInputRequired as need:
                 await _audit(p, args, label, "input_required", _ms(started), None)
                 waiting.append(
@@ -986,6 +1070,7 @@ def build_agent(
                     f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
             text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
+            await record_files(result, shown, name, configurable)
             await _audit(
                 p,
                 args,
@@ -993,6 +1078,7 @@ def build_agent(
                 "error" if result.is_error else "success",
                 _ms(started),
                 text[:500] if result.is_error else None,
+                text,
             )
             return ToolMessage(
                 text,
@@ -1009,6 +1095,7 @@ def build_agent(
             status: str,
             duration_ms: int | None,
             error: str | None,
+            result: str | None = None,
         ) -> None:
             if audit is None:
                 return
@@ -1026,6 +1113,8 @@ def build_agent(
                     "args": args,
                     "error": error,
                     "run_id": configurable.get("run_id"),
+                    "private": p.spec is not None and hub.holds_private_data(p.call["name"]),
+                    "result": result,
                 }
             )
 
@@ -1062,6 +1151,7 @@ def build_agent(
                 result = await hub.call_tool(
                     name,
                     args,
+                    user_id=configurable.get("user_id"),
                     input_responses=elicit_responses(answers),
                     request_state=p.get("request_state"),
                 )
@@ -1076,6 +1166,7 @@ def build_agent(
                 )
             else:
                 text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
+                await record_files(result, shown, name, configurable)
                 if result.is_error:
                     status, error = "error", text[:500]
                 message = ToolMessage(
@@ -1127,11 +1218,14 @@ def build_agent(
 
     async def nudge(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
-        if is_empty_reply(last) and last.id:
-            log.info("empty_reply_retry")
-            # Drop the empty message (it would show as a blank bubble) and ask again.
+        if (is_empty_reply(last) or is_broken_reply(last)) and last.id:
+            log.info("empty_reply_retry", broken=is_broken_reply(last))
+            # Drop it (it would show as a blank or garbled answer) and ask again.
             return {
-                "messages": [RemoveMessage(id=last.id), note(EMPTY_NUDGE)],
+                "messages": [
+                    RemoveMessage(id=last.id),
+                    note(BROKEN_NUDGE if text_of(last).strip() else EMPTY_NUDGE),
+                ],
                 "nudges": state.get("nudges", 0) + 1,
             }
         if gave_up_on_picture(state) and last.id:
@@ -1194,7 +1288,9 @@ def build_agent(
         prepared = Prepared(earlier, state.get("summary"), {})
         if window is not None:
             prepared = await window.prepare(before, base)
-        tool_defs, messages = compose(specs, partial, prepared, state.get("turn_context"))
+        tool_defs, messages = compose(
+            specs, partial, prepared, state.get("turn_context"), config=config
+        )
         llm = base.bind_tools(tool_defs) if tool_defs else base
         try:
             reply = await llm.ainvoke(_line_ended([*messages, note(GROUND_QUESTION)]), config)
@@ -1214,8 +1310,8 @@ def build_agent(
     async def give_up(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
         reply = AIMessage(
-            "Sorry, I couldn't produce an answer to that (the model returned an empty reply). "
-            "Please try rephrasing the question."
+            "Sorry, I couldn't produce an answer to that (the model's reply was empty or broken). "
+            "Please ask again in other words, or choose another model under the message box."
         )
         return {"messages": [RemoveMessage(id=last.id), reply] if last.id else [reply]}
 
@@ -1253,10 +1349,13 @@ def build_agent(
         if not isinstance(last, AIMessage) or steps >= cfg.max_steps - 1:
             return "__end__"
         if state.get("nudges", 0) < MAX_NUDGES and (
-            is_empty_reply(last) or announces_unfinished_work(last) or gave_up_on_picture(state)
+            is_empty_reply(last)
+            or is_broken_reply(last)
+            or announces_unfinished_work(last)
+            or gave_up_on_picture(state)
         ):
             return "nudge"
-        if is_empty_reply(last):
+        if is_empty_reply(last) or is_broken_reply(last):
             return "give_up"
         if wants_grounding(state):
             return "ground"
@@ -1305,7 +1404,7 @@ def build_agent(
         by_name = {s.qualified_name: s for s in usable}
         specs = [by_name[n] for n in names if n in by_name]
         partial = selector is not None and selector.active(usable)
-        tool_defs, messages = compose(specs, partial, prepared, None)
+        tool_defs, messages = compose(specs, partial, prepared, None, config=config)
         # A stand-in for the next message: Ollama's template marks the last user message, so
         # the real conversation must not end on one here.
         messages.append(HumanMessage("…"))

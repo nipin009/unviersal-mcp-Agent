@@ -132,6 +132,33 @@ async def google_user(
     return _row_to_user(row) if row["is_active"] else None
 
 
+async def avatar_of(pool: Pool, user_id: uuid.UUID) -> str | None:
+    """The profile photo; apart from `User`, which every request loads."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT avatar FROM users WHERE id = %s", (user_id,))
+        row = await cur.fetchone()
+    return row["avatar"] if row else None
+
+
+async def update_profile(pool: Pool, user_id: uuid.UUID, changes: dict[str, str | None]) -> User:
+    """Change the user's own `display_name` and/or `avatar` (None removes the photo)."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "UPDATE users SET display_name = COALESCE(%(display_name)s, display_name), "
+            "avatar = CASE WHEN %(set_avatar)s THEN %(avatar)s ELSE avatar END "
+            "WHERE id = %(id)s RETURNING id, email, display_name, is_admin",
+            {
+                "id": user_id,
+                "display_name": changes.get("display_name"),
+                "avatar": changes.get("avatar"),
+                "set_avatar": "avatar" in changes,
+            },
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return _row_to_user(row)
+
+
 async def ensure_admin(pool: Pool, settings: Settings) -> None:
     if not settings.admin_email or not settings.admin_password:
         return
@@ -152,7 +179,8 @@ async def current_user(
     unauthorized = HTTPException(
         status.HTTP_401_UNAUTHORIZED, "not authenticated", headers={"WWW-Authenticate": "Bearer"}
     )
-    token = creds.credentials if creds else request.query_params.get("access_token")
+    # Only the header: an address with a token in it ends up in logs and browser history.
+    token = creds.credentials if creds else None
     if not token:
         raise unauthorized
     try:
@@ -168,7 +196,16 @@ async def current_user(
         row = await cur.fetchone()
     if row is None:
         raise unauthorized
-    return _row_to_user(row)
+    user = _row_to_user(row)
+    if (rt := getattr(request.app.state, "runtime", None)) is not None:
+        rt.hub.note_user(str(user.id), user.is_admin)
+    return user
+
+
+async def admin_ids(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM users WHERE is_admin AND is_active")
+        return [str(r["id"]) for r in await cur.fetchall()]
 
 
 async def admin_user(user: Annotated[User, Depends(current_user)]) -> User:

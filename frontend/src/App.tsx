@@ -1,18 +1,19 @@
+import { flushSync } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { ModelOption, ServerStatus, Thread, ToolInfo } from "./api/types";
 import { ChatView } from "./components/chat/ChatView";
 import { preferredModel } from "./components/ModelPicker";
-import { Logo } from "./components/shell/Logo";
-import { MobileMenuButton, ShellContext } from "./components/shell/ShellContext";
+import { ShellContext } from "./components/shell/ShellContext";
 import { SidebarGrip } from "./components/shell/SidebarGrip";
 import { Sidebar, type NavKey } from "./components/Sidebar";
-import { Button, Spinner, useToast, type Tone } from "./components/ui";
+import { Spinner, useToast, type Tone } from "./components/ui";
 import { useAuth } from "./hooks/useAuth";
 import { useSidebar } from "./hooks/useSidebar";
 import { useRoute } from "./lib/route";
-import { useTheme } from "./lib/theme";
+import { useTheme, type ThemePref } from "./lib/theme";
 import { ConnectionBanner } from "./components/shell/ConnectionBanner";
+import { HomeView, type ChatStart } from "./views/HomeView";
 import { LoginPage } from "./views/LoginPage";
 
 // Pages other than the chat load on first visit, keeping the first load small.
@@ -21,15 +22,23 @@ const IntegrationsView = lazy(() => import("./views/IntegrationsView").then((m) 
 const MemoryView = lazy(() => import("./views/MemoryView").then((m) => ({ default: m.MemoryView })));
 const FilesView = lazy(() => import("./views/FilesView").then((m) => ({ default: m.FilesView })));
 const SchedulesView = lazy(() => import("./views/SchedulesView").then((m) => ({ default: m.SchedulesView })));
+const ProfileView = lazy(() => import("./views/ProfileView").then((m) => ({ default: m.ProfileView })));
 const CommandPalette = lazy(() => import("./components/shell/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+
+/** Light and dark fade into each other instead of flashing. */
+function crossFade(change: () => void) {
+  if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) change();
+  else document.startViewTransition(() => flushSync(change));
+}
 
 export default function App() {
   const { user, loading } = useAuth();
-  const theme = useTheme();
+  const { pref, setPref } = useTheme();
+  const theme = { pref, setPref: (p: ThemePref) => crossFade(() => setPref(p)) };
   if (loading)
     return (
       <div className="flex h-full animate-fade-in items-center justify-center">
-        <Spinner className="text-fg-subtle" size={18} />
+        <Spinner className="text-fg-subtle" size={15} />
       </div>
     );
   return user ? <Workspace theme={theme} /> : <LoginPage />;
@@ -87,7 +96,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
 
   const unread = threads.filter((t) => t.unread && t.id !== activeId).length;
   useEffect(() => {
-    document.title = unread ? `(${unread}) Nexus` : "Nexus";
+    document.title = unread ? `(${unread}) Hugo` : "Hugo";
   }, [unread]);
 
   const toolMap = useMemo(() => new Map(tools.map((t) => [t.name, t])), [tools]);
@@ -95,7 +104,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const connected = useMemo(() => servers.filter((s) => s.state === "connected").map((s) => s.name), [servers]);
   const integrationsAlert: Tone | null = servers.some((s) => s.state === "failed")
     ? "danger"
-    : servers.some((s) => s.state === "needs_auth")
+    : servers.some((s) => s.state === "needs_auth" && s.oauth) // a sign-in that expired, not one never made
       ? "warn"
       : null;
 
@@ -103,15 +112,21 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
 
   // Chats made here are known to be empty: they open ready to type, without a loading state.
   const created = useRef(new Set<string>());
-  async function newThread() {
+  // What a chat made from the home page starts with, until its view has taken it.
+  const starts = useRef(new Map<string, ChatStart>());
+  const [homeModel, setHomeModel] = useState<string | null | undefined>(undefined); // undefined = the last one picked
+  async function newThread(start?: ChatStart): Promise<boolean> {
     try {
-      const t = await api.createThread(preferredModel(models.options, models.default));
+      const t = await api.createThread(start && homeModel !== undefined ? homeModel : preferredModel(models.options, models.default));
       created.current.add(t.id);
+      if (start) starts.current.set(t.id, start);
       listSeq.current++; // lists already on their way predate this chat
       setThreads((ts) => [t, ...ts.filter((x) => x.id !== t.id)]);
       openThread(t.id);
+      return true;
     } catch (e) {
       toast.show(`Couldn't start a chat: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" });
+      return false;
     }
   }
 
@@ -141,11 +156,11 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
     navigate(k === "integrations" ? { view: "integrations", server: null } : { view: k });
   }
 
-  // Land on a conversation: the one in the URL, the latest, or none yet.
+  // A conversation in the URL that isn't there (deleted, or an old link): back to the home page.
   useEffect(() => {
     if (route.view !== "chat" || !loaded) return;
-    if (threads.length && (!activeId || !threads.some((t) => t.id === activeId))) openThread(threads[0]!.id, true);
-  }, [route.view, threads, activeId, loaded, openThread]);
+    if (activeId && !threads.some((t) => t.id === activeId)) navigate({ view: "chat", threadId: null }, true);
+  }, [route.view, threads, activeId, loaded, navigate]);
 
   if (!user) return null;
   const sidebarFor = (mobile: boolean) => (
@@ -165,7 +180,8 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
         onSelect={(id) => {
           openThread(id);
         }}
-        onNew={newThread}
+        onNew={() => void newThread()}
+        onHome={() => navigate({ view: "chat", threadId: null })}
         onRename={async (id, title) => {
           try {
             await api.renameThread(id, title);
@@ -227,6 +243,8 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
               <SchedulesView onOpenThread={(id) => void loadThreads().then(() => openThread(id))} />
             ) : route.view === "memory" ? (
               <MemoryView />
+            ) : route.view === "profile" ? (
+              <ProfileView theme={theme.pref} onTheme={theme.setPref} onOpenMemory={() => nav("memory")} />
             ) : route.view === "files" ? (
               <FilesView threads={threads} onOpenThread={(id) => openThread(id)} />
             ) : active ? (
@@ -235,6 +253,7 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
                 threadId={active.id}
                 title={active.title}
                 fresh={created.current.has(active.id)}
+                start={starts.current.get(active.id)}
                 model={active.model}
                 models={models.options}
                 defaultModel={models.default}
@@ -246,22 +265,22 @@ function Workspace({ theme }: { theme: ReturnType<typeof useTheme> }) {
                 connected={connected}
                 onOpenIntegrations={() => navigate({ view: "integrations", server: null })}
                 onRunningChange={(running) => setRunningId((cur) => (running ? active.id : cur === active.id ? null : cur))}
-                onRunFinished={loadThreads}
+                onRunFinished={() => {
+                  starts.current.delete(active.id); // opened again later, it must not be sent again
+                  void loadThreads();
+                }}
               />
-            ) : loaded ? (
-              <div className="relative flex flex-1 animate-fade-in flex-col items-center justify-center gap-4 px-6 text-center">
-                <div className="absolute top-3 left-5">
-                  <MobileMenuButton />
-                </div>
-                <Logo size={40} />
-                <div>
-                  <h1 className="display-type text-[34px] leading-tight">Welcome to Nexus</h1>
-                  <p className="mt-2 text-[16px] text-fg-muted">Start a conversation to put your {tools.length || ""} tools to work.</p>
-                </div>
-                <Button variant="primary" size="lg" onClick={newThread}>
-                  New chat
-                </Button>
-              </div>
+            ) : loaded && !activeId ? (
+              <HomeView
+                connected={connected}
+                toolCount={tools.length}
+                models={models.options}
+                defaultModel={models.default}
+                model={homeModel === undefined ? preferredModel(models.options, models.default) : homeModel}
+                onModelChange={async (m) => setHomeModel(m)}
+                onStart={newThread}
+                onOpenIntegrations={() => navigate({ view: "integrations", server: null })}
+              />
             ) : (
               <div className="flex flex-1 items-center justify-center">
                 <Spinner className="text-fg-subtle" />

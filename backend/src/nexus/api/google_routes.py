@@ -53,9 +53,13 @@ def _to_app(settings: Settings, **params: str) -> RedirectResponse:
 
 @router.get("/auth/providers")
 async def providers(request: Request) -> dict[str, bool]:
-    """Which sign-in methods the login page offers."""
+    """Which sign-in methods the login page offers, and what it must tell people."""
     settings: Settings = request.app.state.settings
-    return {"password": settings.password_login, "google": enabled(settings)}
+    return {
+        "password": settings.password_login,
+        "google": enabled(settings),
+        "admin_sees_private": settings.admin_sees_private,
+    }
 
 
 @router.get("/auth/google/start", include_in_schema=False)
@@ -113,7 +117,11 @@ async def google_callback(
         log.warning("google_signin_failed", error=str(exc))
         return _to_app(settings, login_error=f"Google sign-in failed: {exc}")
     if not google.allowed(
-        who.email, settings.google_allowed_emails, settings.google_allowed_domains
+        who.email,
+        settings.google_allowed_emails,
+        settings.google_allowed_domains,
+        admin_email=settings.admin_email,
+        anyone=settings.google_allow_anyone,
     ):
         log.info("google_signin_not_allowed", domain=who.email.rsplit("@", 1)[-1])
         return _to_app(settings, login_error=f"{who.email} is not allowed to sign in here")
@@ -134,4 +142,4 @@ async def google_exchange(body: ExchangeIn, request: Request) -> TokenOut:
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "the sign-in link has expired")
     token, ttl = issue_token(request.app.state.settings, user)
-    return TokenOut(access_token=token, expires_in=ttl, user=UserOut.of(user))
+    return TokenOut(access_token=token, expires_in=ttl, user=await UserOut.of(pool(request), user))

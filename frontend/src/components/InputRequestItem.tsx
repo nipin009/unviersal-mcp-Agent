@@ -52,12 +52,12 @@ export function InputRequestItem({
   return (
     <div className="">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[15.5px] font-semibold text-fg">{item.title ?? tool}</span>
-        <span className="text-[14px] text-fg-subtle">{server || item.server} asks you to confirm</span>
+        <span className="text-[13.5px] font-semibold text-fg">{item.title ?? tool}</span>
+        <span className="text-[12.5px] text-fg-subtle">{server || item.server} asks you to confirm</span>
       </div>
-      {prompts.length === 0 && <p className="mt-2 text-[15px] text-fg-muted">The server asked for input this app can't show.</p>}
+      {prompts.length === 0 && <p className="mt-2 text-[13px] text-fg-muted">The server asked for input this app can't show.</p>}
       {prompts.map((p) => (
-        <div key={p.key} className="mt-2 text-[15.5px]">
+        <div key={p.key} className="mt-2 text-[13.5px]">
           <Markdown text={p.message} />
           {decided || answers[p.key] ? null : (
             <PromptControls prompt={p} onAnswer={(a, label) => answer(p.key, a, label)} />
@@ -65,7 +65,7 @@ export function InputRequestItem({
         </div>
       ))}
       {(decided || picked.length > 0) && (
-        <p className="mt-2 text-[15px] text-fg-muted">
+        <p className="mt-2 text-[13px] text-fg-muted">
           Answer: {picked.join(", ") || (decided?.decision === "reject" ? "declined" : "sent")}
         </p>
       )}
@@ -81,7 +81,7 @@ function PromptControls({ prompt, onAnswer }: { prompt: InputPrompt; onAnswer: (
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {safe && (
           <a className="inline-flex items-center gap-1 text-accent-fg underline" href={safe} target="_blank" rel="noopener noreferrer">
-            Open page <ExternalLink size={14} />
+            Open page <ExternalLink size={13} />
           </a>
         )}
         <Button variant="primary" onClick={() => onAnswer({ action: "accept" }, "done")}>
@@ -120,7 +120,7 @@ function FormControls({ prompt, onAnswer }: { prompt: InputPrompt; onAnswer: (a:
     Object.fromEntries(fields.filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default])),
   );
   const missing = fields.some(([k]) => required.has(k) && (values[k] === undefined || values[k] === ""));
-  const input = "h-9 w-full rounded-lg border border-border-strong bg-surface-1 px-2.5 text-[15px] text-fg focus:border-accent";
+  const input = "h-8 w-full rounded-lg border border-border-strong bg-surface-1 px-2.5 text-[13px] text-fg focus:border-fg";
 
   return (
     <div className="mt-2 space-y-2">
@@ -130,7 +130,7 @@ function FormControls({ prompt, onAnswer }: { prompt: InputPrompt; onAnswer: (a:
         const choices = choicesOf(f);
         return (
           <label key={name} className="block">
-            <span className="text-[14px] text-fg-muted">
+            <span className="text-[12.5px] text-fg-muted">
               {label}
               {required.has(name) ? " *" : ""}
             </span>
@@ -157,7 +157,7 @@ function FormControls({ prompt, onAnswer }: { prompt: InputPrompt; onAnswer: (a:
                 }
               />
             )}
-            {f.description && <span className="text-[13.5px] text-fg-subtle">{f.description}</span>}
+            {f.description && <span className="text-[12.5px] text-fg-subtle">{f.description}</span>}
           </label>
         );
       })}

@@ -47,15 +47,15 @@ export function ModelPicker({
         disabled={disabled || busy}
         aria-label="Model for this conversation"
         data-testid="model-picker"
-        className="flex h-8 max-w-56 items-center gap-1.5 rounded-lg px-2 text-[14px] font-medium text-fg-muted transition-colors outline-none hover:bg-surface-2 hover:text-fg disabled:opacity-50 data-[state=open]:bg-surface-2 data-[state=open]:text-fg"
+        className="flex h-7 max-w-56 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-fg-muted transition-colors outline-none hover:bg-surface-2 hover:text-fg disabled:opacity-50 data-[state=open]:bg-surface-2 data-[state=open]:text-fg"
       >
-        <Icon size={14} className="shrink-0" aria-hidden />
+        <Icon size={13} className="shrink-0" aria-hidden />
         <span className="truncate">{option?.label ?? current}</span>
-        <ChevronDown size={13} className="shrink-0 opacity-60" aria-hidden />
+        <ChevronDown size={12} className="shrink-0 opacity-60" aria-hidden />
       </M.Trigger>
       <M.Portal>
         <M.Content side="top" align="start" sideOffset={8} className="z-50 w-80 animate-scale-in rounded-xl border border-border-strong bg-surface-1 p-1 shadow-[var(--shadow-pop)]">
-          <M.Label className="px-2.5 pt-2 pb-1.5 text-[13px] font-medium text-fg-subtle">Model for this conversation</M.Label>
+          <M.Label className="px-2.5 pt-2 pb-1.5 text-[12px] font-medium text-fg-subtle">Model for this conversation</M.Label>
           {models.map((m) => (
             <M.Item
               key={m.id}
@@ -63,13 +63,13 @@ export function ModelPicker({
               onSelect={() => void pick(m.id)}
               className="flex cursor-default items-start gap-2.5 rounded-lg px-2.5 py-2 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-surface-2"
             >
-              <span className="mt-0.5 text-fg-muted">{m.local ? <Cpu size={15} /> : <Cloud size={15} />}</span>
+              <span className="mt-0.5 text-fg-muted">{m.local ? <Cpu size={13} /> : <Cloud size={13} />}</span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1.5 text-[15px] font-medium text-fg">
+                <span className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
                   <span className="truncate">{m.label}</span>
-                  {m.local && <span className="rounded bg-ok-soft px-1 text-[12.5px] font-medium text-ok">free</span>}
+                  {m.local && <span className="rounded bg-ok-soft px-1 text-[11.5px] font-medium text-ok">free</span>}
                 </span>
-                <span className="block text-[13.5px] leading-snug text-fg-subtle">
+                <span className="block text-[12.5px] leading-snug text-fg-subtle">
                   {!m.available && m.reason
                     ? m.reason
                     : m.local
@@ -77,7 +77,7 @@ export function ModelPicker({
                       : "Hosted: paid per use; messages and tool results go to the provider."}
                 </span>
               </span>
-              {m.id === current && <Check size={15} className="mt-0.5 text-accent-fg" aria-label="selected" />}
+              {m.id === current && <Check size={13} className="mt-0.5 text-accent-fg" aria-label="selected" />}
             </M.Item>
           ))}
         </M.Content>

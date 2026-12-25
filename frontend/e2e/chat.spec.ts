@@ -1,13 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { env, newChat } from "./env";
+import { newChat, signIn } from "./env";
 
 const SHOTS = process.env.E2E_SCREENSHOTS; // optional dir for review screenshots
 
 test("login, chat with tool use, approve a write, see the result", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
-  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signIn(page);
 
   await newChat(page);
 
@@ -54,7 +52,7 @@ test("login, chat with tool use, approve a write, see the result", async ({ page
   const integrations = page.getByTestId("integrations");
   await expect(integrations).toContainText("nexus-core");
   await expect(integrations).toContainText("filesystem");
-  await integrations.getByRole("button", { name: /Nexus Core/ }).click();
+  await integrations.getByRole("button", { name: /Hugo Core/ }).click();
   await expect(page.getByTestId("integration-detail")).toContainText("notes_save");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/4-servers.png` });
   await page.goBack(); // back to the conversation

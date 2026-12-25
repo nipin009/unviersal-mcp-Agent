@@ -19,7 +19,7 @@ export function CopyButton({ text, label = "Copy", className = "" }: { text: str
         }
       }}
     >
-      {done ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+      {done ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
     </IconButton>
   );
 }

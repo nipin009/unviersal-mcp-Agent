@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const MIN = 220;
+const MIN = 200;
 const MAX = 400;
 const clamp = (w: number) => Math.min(MAX, Math.max(MIN, Math.round(w)));
 
 /** The sidebar's width and whether it is collapsed to icons; both are remembered. */
 export function useSidebar() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("nexus.sidebar") === "collapsed");
-  const [width, setWidth] = useState(() => clamp(Number(localStorage.getItem("nexus.sidebar.width")) || 264));
+  const [width, setWidth] = useState(() => clamp(Number(localStorage.getItem("nexus.sidebar.fine")) || 232));
   useEffect(() => localStorage.setItem("nexus.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
-  useEffect(() => localStorage.setItem("nexus.sidebar.width", String(width)), [width]);
+  useEffect(() => localStorage.setItem("nexus.sidebar.fine", String(width)), [width]);
   /** Dragged well below the smallest width, it folds to icons; dragged out again, it opens. */
   const resize = useCallback((w: number) => {
     setCollapsed(w < MIN - 50);

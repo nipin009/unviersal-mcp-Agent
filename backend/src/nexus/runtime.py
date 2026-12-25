@@ -18,7 +18,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer
 
 from nexus.agent.context import NOSTREAM, turn_start
-from nexus.agent.graph import AgentConfig, AgentState, AuditSink, build_agent
+from nexus.agent.graph import AgentConfig, AgentState, AuditSink, FileSink, build_agent
 from nexus.agent.tool_selection import ToolSelector
 from nexus.config import LLMProvider, Settings
 from nexus.documents.library import DocumentLibrary
@@ -115,7 +115,7 @@ class Runtime:
         neither. Never raises."""
         if self.selector is not None:
             started = time.perf_counter()
-            await self.selector.prepare(self.hub.list_tools(), self.hub.server_descriptions())
+            await self.selector.prepare(self.hub.list_tools(None), self.hub.server_descriptions())
             log.info("tools_prepared", seconds=round(time.perf_counter() - started, 1))
         if not self.settings.llm_warmup or type(self.model).__name__ != "ChatOllama":
             return
@@ -165,6 +165,7 @@ async def open_runtime(
     store: BaseStore | None = None,
     documents: DocumentLibrary | None = None,
     pool: Any = None,
+    files: FileSink | None = None,
 ) -> AsyncIterator[Runtime]:
     """`hub` / `chat_model` overrides exist for tests and embedding."""
     if hub is None:
@@ -212,6 +213,7 @@ async def open_runtime(
         memory=memory,
         documents=documents,
         models=models.get,
+        files=files,
     )
     writer = MemoryWriter(chat, memory) if memory is not None else None
     async with hub:

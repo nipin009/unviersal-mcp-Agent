@@ -79,7 +79,7 @@ export function MessageList({
   }, [editSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="mx-auto w-full max-w-[808px] px-4 pt-6 pb-4 sm:px-6 md:pt-11">
+    <div className="mx-auto w-full max-w-[720px] px-4 pt-6 pb-4 sm:px-6 md:pt-11">
       {turns.map((turn, ti) => {
         const last = ti === turns.length - 1;
         const answerText = turn.replies.map((r) => r.m.content).filter(Boolean).join("\n\n");
@@ -90,7 +90,7 @@ export function MessageList({
         const pictures = live ? [] : picturesOf(found, answerText);
         const pages = live ? [] : citedPages(found, answerText);
         return (
-          <section key={turn.userIndex >= 0 ? turn.userIndex : `t${ti}`} className="mb-10 last:mb-0">
+          <section key={turn.userIndex >= 0 ? turn.userIndex : `t${ti}`} className="mb-9 last:mb-0">
             {turn.user &&
               (last && editing !== null ? (
                 <EditBox
@@ -139,9 +139,9 @@ export function MessageList({
                       </div>
                     </ThreadRow>
                   )}
-                  {live && !draft && !pending && status && <ThreadRow>{status}</ThreadRow>}
+                  {live && !draft && !pending && status && <ThreadRow working>{status}</ThreadRow>}
                 </div>
-                <div className="space-y-3 pl-[62px] empty:hidden max-sm:pl-0">
+                <div className="space-y-3 pl-[44px] empty:hidden max-sm:pl-0">
                   <Outputs onPick={onPick} results={found} />
                   {pictures.length > 0 && <PictureGrid pictures={pictures} />}
                   {pages.length > 0 && <CitedPages pages={pages} />}
@@ -151,7 +151,7 @@ export function MessageList({
                       {answeredAt && <MessageTime at={answeredAt} />}
                       {last && idle && editing === null && (
                         <Button variant="ghost" size="sm" onClick={() => onRetry?.(null)} aria-label="Regenerate">
-                          <RotateCcw size={14} /> Regenerate
+                          <RotateCcw size={13} /> Regenerate
                         </Button>
                       )}
                     </div>
@@ -192,7 +192,7 @@ function MessageTime({ at }: { at: string }) {
   const label = fmtMessageTime(at);
   if (!label) return null;
   return (
-    <time dateTime={at} title={new Date(at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" })} className="px-1.5 text-[14px] text-fg-subtle tabular-nums">
+    <time dateTime={at} title={new Date(at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" })} className="px-1.5 text-[12.5px] text-fg-subtle tabular-nums">
       {label}
     </time>
   );
@@ -202,12 +202,12 @@ function UserMessage({ text, at, canEdit, onEdit }: { text: string; at?: string;
   const long = text.length > 180 || text.includes("\n");
   return (
     <div className="group flex items-start gap-2 pr-10">
-      <h2 className={`min-w-0 break-words whitespace-pre-wrap text-fg ${long ? "text-[16px] leading-[1.55] font-medium" : "display-type text-[22px] leading-[1.25]"}`}>{text}</h2>
+      <h2 className={`min-w-0 break-words whitespace-pre-wrap text-fg ${long ? "text-[13.5px] leading-[1.55] font-medium" : "display-type text-[17px] leading-[1.25]"}`}>{text}</h2>
       <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         <CopyButton text={text} label="Copy message" />
         {canEdit && (
           <IconButton label="Edit message" size="sm" onClick={onEdit}>
-            <Pencil size={14} />
+            <Pencil size={13} />
           </IconButton>
         )}
         {at && <MessageTime at={at} />}
@@ -220,14 +220,14 @@ function EditBox({ initial, onSend, onCancel }: { initial: string; onSend: (text
   const [text, setText] = useState(initial);
   return (
     <form
-      className="flex w-full animate-fade-in flex-col gap-2 rounded-[18px] border-[1.5px] border-accent bg-surface-1 p-3"
+      className="flex w-full animate-fade-in flex-col gap-2 rounded-2xl border border-accent bg-surface-1 p-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (text.trim()) onSend(text.trim());
       }}
     >
       <textarea
-        className="min-h-20 w-full resize-y bg-transparent px-2 py-1.5 text-[16px] leading-relaxed text-fg outline-none"
+        className="min-h-20 w-full resize-y bg-transparent px-2 py-1.5 text-[13.5px] leading-relaxed text-fg outline-none"
         value={text}
         autoFocus
         onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
@@ -242,7 +242,7 @@ function EditBox({ initial, onSend, onCancel }: { initial: string; onSend: (text
         aria-label="Edit message"
       />
       <div className="flex items-center justify-end gap-2">
-        <span className="mr-auto pl-2 text-[13.5px] text-fg-subtle">Replaces the last message and its answer</span>
+        <span className="mr-auto pl-2 text-[12.5px] text-fg-subtle">Replaces the last message and its answer</span>
         <Button variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>

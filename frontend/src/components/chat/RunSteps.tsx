@@ -31,11 +31,11 @@ export function StepRows({ steps, live, onInspect }: { steps: Step[]; live: bool
     <>
       {folds && (
         <ThreadRow icon={Layers}>
-          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="group flex min-h-11 w-full items-center gap-2 text-left text-[15px]">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="group flex min-h-[30px] w-full items-center gap-2 text-left text-[13px]">
             <span className="font-semibold text-fg">Used {steps.length} tools</span>
             {failed > 0 && <span className="text-danger">{failed} failed</span>}
             <span className="text-fg-muted group-hover:text-fg">{open ? "Hide steps" : "Show steps"}</span>
-            <ChevronRight size={16} className={`text-fg-subtle transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+            <ChevronRight size={14} className={`text-fg-subtle transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
           </button>
         </ThreadRow>
       )}
@@ -57,7 +57,7 @@ function StepRow({ step, onInspect }: { step: Step; onInspect?: (id: string) => 
             onInspect?.(step.call.id);
           }}
           aria-expanded={open}
-          className="group/row flex min-h-11 w-full items-start gap-3 py-2.5 text-left text-[15px] leading-6"
+          className="group/row flex min-h-[30px] w-full items-start gap-3 py-[3px] text-left text-[13px] leading-6"
         >
           <span className="line-clamp-2 min-w-0 flex-1 break-words">
             <strong className="font-semibold text-fg">{serverName(step.server)}</strong>{" "}
@@ -67,15 +67,15 @@ function StepRow({ step, onInspect }: { step: Step; onInspect?: (id: string) => 
             </span>
           </span>
           {step.status !== "success" && step.status !== "running" && (
-            <span className={`shrink-0 text-[14px] leading-6 ${step.status === "error" ? "text-danger" : "text-fg-muted"}`}>{STATUS_LABEL[step.status]}</span>
+            <span className={`shrink-0 text-[12.5px] leading-6 ${step.status === "error" ? "text-danger" : "text-fg-muted"}`}>{STATUS_LABEL[step.status]}</span>
           )}
           {step.durationMs != null && !off && step.status !== "awaiting" && (
-            <span className="shrink-0 text-[14px] leading-6 text-fg-subtle tabular-nums max-sm:hidden">{fmtMs(step.durationMs)}</span>
+            <span className="shrink-0 text-[12.5px] leading-6 text-fg-subtle tabular-nums max-sm:hidden">{fmtMs(step.durationMs)}</span>
           )}
-          <ChevronRight size={16} className={`mt-1 shrink-0 text-fg-subtle transition-transform group-hover/row:text-fg ${open ? "rotate-90" : ""}`} aria-hidden />
+          <ChevronRight size={14} className={`mt-[5px] shrink-0 text-fg-subtle transition-transform group-hover/row:text-fg ${open ? "rotate-90" : ""}`} aria-hidden />
         </button>
         {open && (
-          <div className="mt-1 animate-fade-in rounded-2xl bg-surface-1 p-4">
+          <div className="mt-1 animate-fade-in rounded-xl border border-border bg-surface-1 p-3">
             <StepDetail step={step} />
           </div>
         )}
@@ -88,10 +88,10 @@ export function StepDetail({ step }: { step: Step }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-[13.5px] text-fg-muted">{step.call.name}</span>
+        <span className="font-mono text-[12.5px] text-fg-muted">{step.call.name}</span>
         <RiskBadge risk={step.info?.risk} />
         {step.info?.approval && step.info.approval !== "auto" && (
-          <span className="text-[13px] text-fg-subtle">· approval {step.info.approval === "ask" ? "asked first" : step.info.approval}</span>
+          <span className="text-[12px] text-fg-subtle">· approval {step.info.approval === "ask" ? "asked first" : step.info.approval}</span>
         )}
       </div>
       <Block label="Arguments" text={JSON.stringify(step.call.args, null, 2)} />
@@ -103,7 +103,7 @@ export function StepDetail({ step }: { step: Step }) {
           tone={step.status === "error" ? "error" : undefined}
         />
       ) : (
-        <p className="text-[14px] text-fg-subtle">
+        <p className="text-[12.5px] text-fg-subtle">
           {step.status === "running" ? "Waiting for the result…" : step.status === "awaiting" ? "Waiting for your approval." : "This step didn't finish (stopped or interrupted)."}
         </p>
       )}
@@ -119,22 +119,22 @@ function Block({ label, text, note, tone }: { label: string; text: string; note?
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-[13px] font-medium text-fg-subtle">{label}</span>
+        <span className="text-[12px] font-medium text-fg-subtle">{label}</span>
         <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} className="!size-6" />
       </div>
       <pre
-        className={`max-h-80 overflow-auto rounded-lg border p-2.5 font-mono text-[13.5px] leading-relaxed break-words whitespace-pre-wrap ${
+        className={`max-h-80 overflow-auto rounded-lg border p-2.5 font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap ${
           tone === "error" ? "border-danger/25 bg-danger-soft text-danger" : "border-border bg-surface-1 text-fg-muted"
         }`}
       >
         {shown}
       </pre>
       {long && (
-        <button type="button" className="mt-1 text-[13.5px] font-medium text-accent-fg hover:underline" onClick={() => setAll((a) => !a)}>
+        <button type="button" className="mt-1 text-[12.5px] font-medium text-accent-fg hover:underline" onClick={() => setAll((a) => !a)}>
           {all ? "Show less" : `Show all ${lines.length} lines`}
         </button>
       )}
-      {note && <p className="mt-1 text-[13px] text-fg-subtle">{note}</p>}
+      {note && <p className="mt-1 text-[12px] text-fg-subtle">{note}</p>}
     </div>
   );
 }

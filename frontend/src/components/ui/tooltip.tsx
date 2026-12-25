@@ -26,7 +26,7 @@ export function Tooltip({
         <T.Content
           side={side}
           sideOffset={6}
-          className="z-50 flex animate-scale-in items-center gap-2 rounded-md border border-border-strong bg-surface-3 px-2 py-1 text-[14px] text-fg shadow-[var(--shadow-pop)]"
+          className="z-50 flex animate-scale-in items-center gap-2 rounded-md border border-border-strong bg-surface-3 px-2 py-1 text-[12.5px] text-fg shadow-[var(--shadow-pop)]"
         >
           {content}
           {shortcut && <Kbd>{shortcut}</Kbd>}

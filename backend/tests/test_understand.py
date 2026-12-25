@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 from typing import Any
 
 from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from nexus.agent.graph import AgentConfig, build_agent
-from nexus.agent.understand import Intent, intent_note, parse_intent
+from nexus.agent.understand import Intent, dates_note, intent_note, parse_intent
 from nexus.security.policy import PolicyEngine
 
 
@@ -292,3 +293,57 @@ async def test_a_task_missing_a_detail_is_asked_about() -> None:
 def test_an_assumption_is_only_stated_for_facts() -> None:
     task = Intent("task", "total on the receipt", "assume", "the image is a receipt")
     assert intent_note(task) is None
+
+
+def _flight(meaning: str, missing: str) -> Intent:
+    intent = parse_intent(json.dumps({"kind": "task", "meaning": meaning, "missing": missing}))
+    assert intent is not None
+    return intent
+
+
+def test_a_flight_search_with_route_and_day_is_not_questioned() -> None:
+    route = "Find the cheapest flight from Delhi to Mumbai "
+    # what qwen3:8b called missing
+    for day, missing in [
+        ("on 15 January", "Passenger details, return date, class preference, and budget"),
+        ("on January 15", "Passenger details and return date if needed"),
+        ("next Friday", "Specific date for next Friday"),
+        ("on 24/01/2027", "Travel class or airline preference."),
+    ]:
+        assert not _flight(route + day, missing).needs_question()
+
+
+def test_a_flight_search_still_asks_for_what_it_needs() -> None:
+    assert _flight("Find flights to Dubai", "Departure city, travel dates").needs_question()
+    assert _flight("Find flights from Delhi to Dubai", "Travel dates").needs_question()
+    send = "Email Raj the flights from Delhi to Mumbai on 15 January"
+    assert _flight(send, "Raj's email address").needs_question()
+    assert _flight(send, "Travel class, Raj's email address").needs_question()
+    assert _flight("Book a meeting with John on Friday", "The time").needs_question()
+
+
+def test_dates_note() -> None:
+    friday = date(2026, 12, 25)
+    assert dates_note("flights next Friday", friday) == "# Dates\nNext Friday is 2027-01-01."
+    assert dates_note("am I free this friday?", friday) == "# Dates\nThis Friday is 2026-12-25."
+    note = dates_note("move it from next Tuesday to next Wednesday", friday)
+    assert note == "# Dates\nNext Tuesday is 2026-12-29. Next Wednesday is 2026-12-30."
+    assert dates_note("what did I do last Friday?", friday) is None
+    assert dates_note("every Friday at 9", friday) is None
+
+
+def test_dates_note_a_day_without_a_year() -> None:
+    today = date(2026, 12, 25)
+    note = "# Dates\n15 January is 2027-01-15."
+    assert dates_note("cheapest flight Delhi to Mumbai on 15 January", today) == note
+    assert dates_note("fly there on jan 15th", today) == note
+    assert dates_note("flights on 30 December", today) is None  # this year: nothing to add
+    assert dates_note("flights on 15 January 2028", today) is None
+    assert dates_note("flights on 31 February", today) is None
+    assert dates_note("what did I spend on 15 January?", today) is None  # looks back
+
+
+def test_a_missing_account_is_not_asked_for() -> None:
+    reply = '{"kind": "task", "meaning": "List my meetings tomorrow", "missing": "calendar access"}'
+    intent = parse_intent(reply)
+    assert intent is not None and not intent.needs_question()

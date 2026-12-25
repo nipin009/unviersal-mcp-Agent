@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -10,7 +12,9 @@ import pytest
 from conftest import ADMIN
 from langchain_core.messages import AIMessage
 from nexus.config import Settings
+from nexus.db.usage import DailyLimitError, DailyUsage
 from nexus.documents.library import DocumentLibrary
+from nexus.schedules import store
 from nexus.security import google
 from pydantic import SecretStr
 from test_api import login, running_app
@@ -24,6 +28,9 @@ def google_settings(base: Settings, **extra: Any) -> Settings:
             "google_client_id": "cid.apps.googleusercontent.com",
             "google_client_secret": SecretStr("csecret"),
             "app_url": "http://app.test",
+            "google_allowed_emails": [],
+            "google_allowed_domains": ["gmail.com"],
+            "google_allow_anyone": False,
             **extra,
         }
     )
@@ -73,7 +80,11 @@ async def test_google_signin_creates_then_finds_the_user(
 ) -> None:
     calls = fake_google(monkeypatch, "g-guest-1", "guest1@gmail.com")
     async with running_app(google_settings(test_settings), []) as (client, _):
-        assert (await client.get("/auth/providers")).json() == {"password": True, "google": True}
+        assert (await client.get("/auth/providers")).json() == {
+            "password": True,
+            "google": True,
+            "admin_sees_private": True,
+        }
         h, user = await token_for(client)
         assert user["email"] == "guest1@gmail.com" and user["is_admin"] is False
         assert (await client.get("/auth/me", headers=h)).json()["id"] == user["id"]
@@ -117,13 +128,33 @@ async def test_google_callback_refusals(
         assert r.status_code == 401
 
 
+async def test_google_signin_is_admin_only_unless_opened(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed = google_settings(test_settings, google_allowed_domains=[])
+    fake_google(monkeypatch, "g-stranger", "stranger@gmail.com")
+    async with running_app(closed, []) as (client, _):
+        assert "not allowed" in app_params(await google_signin(client))["login_error"]
+        async with client._transport.app.state.pool.connection() as conn:  # type: ignore[attr-defined]
+            cur = await conn.execute("SELECT 1 FROM users WHERE email = 'stranger@gmail.com'")
+            assert await cur.fetchone() is None  # refused before an account is made
+        fake_google(monkeypatch, "g-admin", ADMIN[0])
+        _, user = await token_for(client)
+        assert user["is_admin"] is True
+    fake_google(monkeypatch, "g-stranger", "stranger@gmail.com")
+    opened = closed.model_copy(update={"google_allow_anyone": True})
+    async with running_app(opened, []) as (client, _):
+        _, user = await token_for(client)
+        assert user["email"] == "stranger@gmail.com" and user["is_admin"] is False
+
+
 async def test_google_off_and_password_off(test_settings: Settings) -> None:
     async with running_app(test_settings, []) as (client, _):
         assert (await client.get("/auth/providers")).json()["google"] is False
         assert (await client.get("/auth/google/start")).status_code == 404
     settings = google_settings(test_settings, password_login=False)
     async with running_app(settings, []) as (client, _):
-        assert (await client.get("/auth/providers")).json() == {"password": False, "google": True}
+        assert (await client.get("/auth/providers")).json()["password"] is False
         r = await client.post("/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})
         assert r.status_code == 403
 
@@ -140,7 +171,7 @@ async def test_daily_message_limit(
         url = f"/threads/{t['id']}/messages"
         assert (await client.post(url, json={"content": "hi"}, headers=h)).status_code == 200
         r = await client.post(url, json={"content": "again"}, headers=h)
-        assert r.status_code == 429 and "1 messages" in r.json()["detail"]
+        assert r.status_code == 429 and "all 1 questions" in r.json()["detail"]
         retry = await client.post(f"/threads/{t['id']}/retry", headers=h)
         assert retry.status_code == 429
         admin = await login(client)  # admins are not limited
@@ -149,6 +180,116 @@ async def test_daily_message_limit(
             f"/threads/{at['id']}/messages", json={"content": "x"}, headers=admin
         )
         assert ok.status_code == 200
+
+
+async def test_ten_questions_a_day_even_all_at_once(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_google(monkeypatch, "g-hurry", "hurry@gmail.com")
+    settings = google_settings(test_settings, user_daily_messages=10)
+    async with running_app(settings, []) as (client, _):
+        h, user = await token_for(client)
+        usage = client._transport.app.state.usage  # type: ignore[attr-defined]
+
+        async def take() -> bool:
+            try:
+                await usage.take(user["id"])
+            except DailyLimitError:
+                return False
+            return True
+
+        assert sum(await asyncio.gather(*(take() for _ in range(25)))) == 10
+        assert (await client.get("/auth/usage", headers=h)).json() == {"limit": 10, "used": 10}
+        admin = await login(client)
+        assert (await client.get("/auth/usage", headers=admin)).json()["limit"] is None
+        # A conversation deleted afterwards gives nothing back.
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        await client.delete(f"/threads/{t['id']}", headers=h)
+        r = await client.get("/auth/usage", headers=h)
+        assert r.json()["used"] == 10
+        await usage.give_back(user["id"])
+        assert await take() and not await take()
+
+
+async def test_a_refused_retry_is_not_counted(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_google(monkeypatch, "g-retry", "retry@gmail.com")
+    settings = google_settings(test_settings, user_daily_messages=10)
+    async with running_app(settings, []) as (client, _):
+        h, _user = await token_for(client)
+        t = (await client.post("/threads", json={}, headers=h)).json()
+        assert (await client.post(f"/threads/{t['id']}/retry", headers=h)).status_code == 409
+        assert (await client.get("/auth/usage", headers=h)).json()["used"] == 0
+
+
+async def test_all_guests_together_have_a_limit_too(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = google_settings(test_settings, user_daily_messages=10)
+    async with running_app(settings, []) as (client, _):
+        ids = []
+        for name in ("one", "two"):
+            fake_google(monkeypatch, f"g-{name}", f"{name}@gmail.com")
+            ids.append((await token_for(client))[1]["id"])
+        pool = client._transport.app.state.pool  # type: ignore[attr-defined]
+        async with pool.connection() as conn:
+            await conn.execute("DELETE FROM daily_usage")
+        usage = DailyUsage(pool, settings.model_copy(update={"guests_daily_messages": 5}))
+        results = await asyncio.gather(
+            *(usage.take(ids[i % 2]) for i in range(12)), return_exceptions=True
+        )
+        assert sum(r is None for r in results) == 5
+        assert all(r is None or isinstance(r, DailyLimitError) for r in results)
+
+
+async def test_scheduled_tasks_count_as_questions(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_google(monkeypatch, "g-sched", "sched@gmail.com")
+    settings = google_settings(test_settings, user_daily_messages=1)
+    async with running_app(settings, [AIMessage("ran")]) as (client, _):
+        _, user = await token_for(client)
+        state = client._transport.app.state  # type: ignore[attr-defined]
+        await state.usage.take(user["id"])
+        s = await store.create(state.pool, user["id"], "News", "News.", "8:00", "daily", "UTC")
+        with pytest.raises(DailyLimitError):
+            await state.scheduler.start(s)
+        await store.delete(state.pool, user["id"], str(s["id"]))  # other tests run what is due
+
+
+async def test_guests_open_only_their_own_report_files(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "reports").mkdir()
+    for name in ("mine.png", "old.png"):
+        (tmp_path / "reports" / name).write_bytes(b"png")
+    settings = google_settings(test_settings, workspace_dir=tmp_path)
+    async with running_app(settings, []) as (client, _):
+        fake_google(monkeypatch, "g-maker", "maker@gmail.com")
+        maker, user = await token_for(client)
+        fake_google(monkeypatch, "g-other", "other@gmail.com")
+        other, _u = await token_for(client)
+        admin = await login(client)
+        await client._transport.app.state.files.add(  # type: ignore[attr-defined]
+            user["id"], ["reports/mine.png"]
+        )
+
+        async def status(headers: dict[str, str], name: str) -> int:
+            r = await client.get(f"/files/reports?path=reports/{name}", headers=headers)
+            return r.status_code
+
+        assert await status(maker, "mine.png") == 200
+        assert await status(other, "mine.png") == 404
+        assert await status(admin, "mine.png") == 404  # users' files are private from the admin
+        assert await status(admin, "old.png") == 200  # made before owners were recorded
+        assert await status(maker, "old.png") == 404
+
+
+async def test_a_token_in_the_address_is_not_accepted(test_settings: Settings) -> None:
+    async with running_app(test_settings, []) as (client, _):
+        token = (await login(client))["Authorization"].removeprefix("Bearer ")
+        assert (await client.get(f"/auth/me?access_token={token}")).status_code == 401
 
 
 async def test_old_uploads_of_non_admins_are_deleted(

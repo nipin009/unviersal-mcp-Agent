@@ -1,7 +1,9 @@
-import { ArrowUp, Plus, Square } from "lucide-react";
+import { ArrowUp, Mic, Plus, Square, X } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ACCEPT } from "../Attachments";
-import { IconButton } from "../ui";
+import { useUsage } from "../../hooks/useUsage";
+import { useVoice } from "../../hooks/useVoice";
+import { IconButton, Spinner } from "../ui";
 
 export interface ComposerHandle {
   focus: () => void;
@@ -9,6 +11,8 @@ export interface ComposerHandle {
   insert: (line: string) => void;
   /** Replace the message with a suggested one, ready to edit or send. */
   fill: (text: string) => void;
+  /** What is typed right now. */
+  text: () => string;
 }
 
 /** The message box: grows with its text; attachments above, controls in its footer. */
@@ -37,10 +41,23 @@ export const Composer = forwardRef<
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const blocked = running || awaitingApproval;
+  const usage = useUsage(running);
+  const voice = useVoice((heard, send) => {
+    const all = text.trim() ? `${text.trim()} ${heard}` : heard;
+    if (send && !blocked) {
+      setText("");
+      onSend(all);
+    } else {
+      setText(all);
+      area.current?.focus();
+    }
+  });
+  const recording = voice.state === "recording";
   useImperativeHandle(
     ref,
     () => ({
       focus: () => area.current?.focus(),
+      text: () => area.current?.value ?? "",
       fill: (draft: string) => {
         setText(draft);
         area.current?.focus();
@@ -71,6 +88,8 @@ export const Composer = forwardRef<
   }, [blocked]);
 
   function submit() {
+    if (recording) return voice.finish("send");
+    if (voice.state !== "idle") return;
     const content = text.trim();
     if (!content || blocked) return;
     setText("");
@@ -80,10 +99,9 @@ export const Composer = forwardRef<
   return (
     <>
     <div
-      className={`rounded-[18px] border-[1.5px] bg-surface-1 transition-colors duration-200 ${
-        awaitingApproval ? "border-border" : "border-border-strong focus-within:border-accent"
-      }`}
-    >
+      className={`rounded-2xl border bg-surface-1 transition-[border-color,box-shadow] duration-200 ${
+        recording ? "border-danger" : awaitingApproval ? "border-border" : "border-border-strong shadow-[var(--shadow-raised)] focus-within:border-fg-subtle"
+      }`}>
       {attachments}
       <input
         ref={files}
@@ -97,16 +115,16 @@ export const Composer = forwardRef<
           e.target.value = "";
         }}
       />
-      <div className="flex items-end gap-1 p-[7px]">
-      <IconButton label="Attach files or pictures" className="!size-[46px] !rounded-xl !text-fg" onClick={() => files.current?.click()} disabled={awaitingApproval}>
-        <Plus size={22} strokeWidth={1.8} />
+      <div className="flex items-end gap-1 p-[6px]">
+      <IconButton label="Attach files or pictures" className="!size-[30px] !rounded-lg !text-fg" onClick={() => files.current?.click()} disabled={awaitingApproval}>
+        <Plus size={17} />
       </IconButton>
       <textarea
         ref={area}
-        className="block max-h-[40vh] min-h-[46px] min-w-0 flex-1 resize-none bg-transparent py-[10px] text-[16px] leading-[26px] text-fg outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-fg-muted disabled:cursor-not-allowed"
+        className="block max-h-[40vh] min-h-[30px] min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[13.5px] leading-[20px] text-fg outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-fg-muted disabled:cursor-not-allowed"
         rows={1}
         placeholder={
-          awaitingApproval ? "Answer the question above first" : hasDocs ? "Ask about your files, or anything else" : started ? "Reply" : "Ask Nexus to do something"
+          recording ? "Listening…" : voice.state === "transcribing" ? "Writing down what you said…" : awaitingApproval ? "Answer the question above first" : hasDocs ? "Ask about your files, or anything else" : started ? "Reply" : "Ask Hugo to do something"
         }
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -133,23 +151,58 @@ export const Composer = forwardRef<
         disabled={awaitingApproval}
         aria-label="Message"
       />
-        {running ? (
-          <IconButton label="Stop" shortcut="Esc" variant="secondary" className="!size-[46px] !rounded-xl" onClick={onStop}>
-            <Square size={14} className="fill-current" />
+        {recording && (
+          <>
+            <span className="flex h-[30px] items-center gap-2 px-1 text-[12.5px] text-fg-muted tabular-nums" role="timer" aria-label="Recording time">
+              <span className="size-2 animate-pulse rounded-full bg-danger" />
+              {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, "0")}
+            </span>
+            <IconButton label="Cancel recording" shortcut="Esc" className="!size-[30px] !rounded-lg" onClick={() => voice.finish("cancel")}>
+              <X size={16} />
+            </IconButton>
+          </>
+        )}
+        {voice.enabled && (
+          <IconButton
+            label={recording ? (blocked ? "Stop and keep the text" : "Stop and send") : voice.state === "transcribing" ? "Writing down what you said" : "Speak your message"}
+            variant={recording ? "primary" : "ghost"}
+            className={`!size-[30px] !rounded-lg ${recording ? "" : "!text-fg"}`}
+            onClick={() => (recording ? voice.finish("send") : voice.state === "idle" ? void voice.start() : undefined)}
+            disabled={!recording && (awaitingApproval || voice.state === "transcribing")} // "starting" too would drop the focus
+          >
+            {recording ? <ArrowUp size={15} /> : voice.state === "idle" ? <Mic size={16} /> : <Spinner size={15} />}
           </IconButton>
-        ) : (
-          <IconButton label="Send" shortcut="⏎" variant="primary" className="!size-[46px] !rounded-xl" onClick={submit} disabled={blocked || !text.trim()}>
-            <ArrowUp size={21} strokeWidth={2.2} />
+        )}
+        {running ? (
+          <IconButton label="Stop" shortcut="Esc" variant="secondary" className="!size-[30px] !rounded-lg" onClick={onStop}>
+            <Square size={13} className="fill-current" />
+          </IconButton>
+        ) : recording ? null : ( // the microphone is the send button now
+          <IconButton label="Send" shortcut="⏎" variant="primary" className="!size-[30px] !rounded-lg" onClick={submit} disabled={blocked || voice.state !== "idle" || !text.trim()}>
+            <ArrowUp size={15} />
           </IconButton>
         )}
       </div>
     </div>
-    <div className="mt-1.5 flex min-h-8 items-center gap-1 px-1 text-[14px] text-fg-muted">
+    {voice.error && (
+      <p role="alert" className="mt-1.5 flex items-center gap-1 px-2 text-[12.5px] text-danger">
+        {voice.error}
+        <IconButton label="Dismiss" size="sm" onClick={voice.clearError}>
+          <X size={13} />
+        </IconButton>
+      </p>
+    )}
+    <div className="mt-1 flex min-h-6 items-center gap-1 px-1 text-[12px] text-fg-muted">
       {modelPicker}
       {toolCount > 0 && (
-        <button type="button" onClick={onOpenIntegrations} className="h-8 rounded-[10px] px-2 transition-colors hover:bg-surface-2 hover:text-fg">
+        <button type="button" onClick={onOpenIntegrations} className="h-6 rounded-md px-1.5 transition-colors hover:bg-surface-2 hover:text-fg">
           {toolCount} tools in {serverCount} apps
         </button>
+      )}
+      {usage && (
+        <span className={`ml-auto px-1.5 tabular-nums ${usage.left === 0 ? "text-danger" : ""}`} data-testid="questions-left">
+          {usage.left === 0 ? "No questions left today" : `${usage.left} of ${usage.limit} questions left today`}
+        </span>
       )}
     </div>
     </>

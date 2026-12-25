@@ -111,7 +111,7 @@ def resolve(raw: str, roots: Sequence[Path]) -> Path:
     path = path.resolve()
     if not allowed(path, roots):
         names = ", ".join(str(r) for r in roots)
-        raise LaptopError(f"{path} is outside the folders Nexus may read ({names}) or private")
+        raise LaptopError(f"{path} is outside the folders Hugo may read ({names}) or private")
     if not path.exists():
         raise LaptopError(f"{path} does not exist")
     return path

@@ -15,6 +15,7 @@ Event types (each a dict with "type"):
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Protocol
@@ -85,6 +86,17 @@ def _input_text(inp: Any) -> Any:
         return {"resume": inp.resume}
     msgs = inp.get("messages", []) if isinstance(inp, dict) else []
     return msgs[-1].get("content") if msgs and isinstance(msgs[-1], dict) else str(inp)[:2000]
+
+
+def public_error(error: str, *, admin: bool) -> str:
+    """What the user is told. Only an admin sees the details, which can name hosts, paths, the
+    API project and its quota."""
+    if re.search(r"RESOURCE_EXHAUSTED|\b429\b|rate.?limit", error, re.IGNORECASE):
+        return (
+            "The AI model is getting too many requests right now. Please wait a minute and try "
+            "again."
+        )
+    return error if admin else "Hugo couldn't finish this answer. Please try again in a moment."
 
 
 class RunManager:
@@ -214,6 +226,7 @@ class RunManager:
             }
             stopped_by_user = False
             try:
+                await self.hub.open_accounts(user_id)  # their Gmail, Drive ... if signed in
                 status = await self._stream(inp, config, emit, counts)
             except asyncio.CancelledError:
                 status = "cancelled"
@@ -230,7 +243,8 @@ class RunManager:
                 status, error = "error", f"{type(exc).__name__}: {exc}"
                 log.exception("run_failed", thread_id=thread_id)
                 span.record_exception(exc)
-                emit({"type": "error", "message": error})
+                admin = self.hub.is_admin(user_id)
+                emit({"type": "error", "message": public_error(error, admin=admin)})
             finally:
                 span.set_attribute("nexus.status", status)
                 if status == "error":
@@ -334,7 +348,13 @@ class RunManager:
                 elif isinstance(update, dict):
                     if node == "agent":
                         counts["partial"] = ""  # that answer is saved now
-                    for event in self._translate(update.get("messages", [])):
+                    if node in ("nudge", "give_up"):  # a faulty answer, already streamed
+                        for m in update.get("messages", []):
+                            if isinstance(m, RemoveMessage):
+                                emit({"type": "message_removed", "id": m.id})
+                    for event in self._translate(
+                        update.get("messages", []), config["configurable"].get("user_id")
+                    ):
                         if event["type"] == "message" and event["message"].get("content"):
                             counts["output"] = str(event["message"]["content"])[:4000]
                         if event["type"] == "tool_result":
@@ -343,12 +363,12 @@ class RunManager:
                         emit(event)
         return status
 
-    def _translate(self, messages: list[Any]) -> list[dict[str, Any]]:
+    def _translate(self, messages: list[Any], user_id: str | None = None) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
         for m in messages:
             if isinstance(m, AIMessage):
                 for c in m.tool_calls:
-                    events.append({"type": "tool_call", **self._describe_call(c)})
+                    events.append({"type": "tool_call", **self._describe_call(c, user_id)})
                 serialized = serialize_message(m)
                 if serialized:
                     events.append({"type": "message", "message": serialized})
@@ -370,10 +390,10 @@ class RunManager:
                 )
         return events
 
-    def _describe_call(self, call: Any) -> dict[str, Any]:
+    def _describe_call(self, call: Any, user_id: str | None) -> dict[str, Any]:
         info: dict[str, Any] = {"id": call["id"], "name": call["name"], "args": call["args"]}
         try:
-            spec = self.hub.get_tool(call["name"])
+            spec = self.hub.get_tool(call["name"], user_id)
             info |= {"server": spec.server, "risk": self.policy.decide(spec).risk.value}
         except ToolNotFoundError:
             info |= {"server": None, "risk": None}

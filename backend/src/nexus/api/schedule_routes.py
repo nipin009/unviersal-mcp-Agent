@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from nexus.api.deps import pool, runtime
-from nexus.api.thread_routes import check_daily_limit
+from nexus.db.usage import DailyLimitError
 from nexus.schedules import store
 from nexus.schedules.runner import Scheduler
 from nexus.schedules.timing import ScheduleError
@@ -87,8 +87,10 @@ async def run_now(schedule_id: uuid.UUID, user: CurrentUser, request: Request) -
     s = await store.get(pool(request), str(user.id), str(schedule_id))
     if s is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "schedule not found")
-    await check_daily_limit(request, user)
-    return {"thread_id": await sched.start(s)}
+    try:
+        return {"thread_id": await sched.start(s)}
+    except DailyLimitError as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
 
 
 @router.delete("/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -102,15 +102,15 @@ export function AttachmentBar({
           data-testid="attachment"
           data-status={d.status}
           title={d.error ?? d.notes ?? d.filename}
-          className={`group/chip relative flex max-w-[260px] animate-scale-in items-center gap-2.5 rounded-xl border py-1.5 pr-2 pl-1.5 text-[14px] ${
+          className={`group/chip relative flex max-w-[260px] animate-scale-in items-center gap-2.5 rounded-xl border py-1.5 pr-2 pl-1.5 text-[12.5px] ${
             d.status === "error" ? "border-danger/30 bg-danger-soft" : "border-border bg-surface-2"
           }`}
         >
-          <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-1 ring-1 ring-border">
+          <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-1 ring-1 ring-border">
             {d.status === "processing" ? (
               <Spinner className="text-accent-fg" />
             ) : d.status === "error" ? (
-              <AlertCircle size={15} className="text-danger" aria-hidden />
+              <AlertCircle size={13} className="text-danger" aria-hidden />
             ) : d.kind === "image" ? (
               <Thumbnail id={d.id} name={d.filename} />
             ) : (
@@ -121,13 +121,13 @@ export function AttachmentBar({
           </span>
           <div className="min-w-0 flex-1">
             {d.status === "ready" ? (
-              <button type="button" onClick={() => void opener.open(d)} className="block max-w-full truncate text-left text-[14px] font-medium text-fg hover:text-accent-fg hover:underline" title={`Open ${d.filename}`}>
+              <button type="button" onClick={() => void opener.open(d)} className="block max-w-full truncate text-left text-[12.5px] font-medium text-fg hover:text-accent-fg hover:underline" title={`Open ${d.filename}`}>
                 {d.filename}
               </button>
             ) : (
-              <div className="truncate text-[14px] font-medium text-fg">{d.filename}</div>
+              <div className="truncate text-[12.5px] font-medium text-fg">{d.filename}</div>
             )}
-            <div className={`truncate text-[13px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
+            <div className={`truncate text-[12px] ${d.status === "error" ? "text-danger" : "text-fg-subtle"}`}>
               {d.status === "processing" ? (
                 <span className="text-shimmer">{d.kind === "image" ? "Looking at the picture…" : "Reading and indexing…"}</span>
               ) : d.status === "error" ? (
@@ -148,8 +148,8 @@ export function AttachmentBar({
         </div>
       ))}
       {error && (
-        <div className="flex w-full items-center gap-2 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[14px] text-danger" role="alert">
-          <AlertCircle size={13} className="shrink-0" />
+        <div className="flex w-full items-center gap-2 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[12.5px] text-danger" role="alert">
+          <AlertCircle size={12} className="shrink-0" />
           <span className="min-w-0 flex-1">{error}</span>
           <button type="button" onClick={onDismissError} className="shrink-0 font-medium hover:underline">
             Dismiss
@@ -183,9 +183,9 @@ export function sizeLabel(d: DocumentInfo): string {
 
 export function KindIcon({ kind }: { kind: DocumentInfo["kind"] }) {
   const cls = "shrink-0 text-accent-fg";
-  if (kind === "xlsx") return <FileSpreadsheet size={15} className={cls} aria-hidden />;
-  if (kind === "pptx") return <Presentation size={15} className={cls} aria-hidden />;
-  return <FileText size={15} className={cls} aria-hidden />;
+  if (kind === "xlsx") return <FileSpreadsheet size={13} className={cls} aria-hidden />;
+  if (kind === "pptx") return <Presentation size={13} className={cls} aria-hidden />;
+  return <FileText size={13} className={cls} aria-hidden />;
 }
 
 /** A small preview of an uploaded picture (fetched with the session's token). */
@@ -207,7 +207,7 @@ export function Thumbnail({ id, name }: { id: string; name: string }) {
       if (made) URL.revokeObjectURL(made);
     };
   }, [id]);
-  if (!url) return <ImageIcon size={15} className="shrink-0 text-accent-fg" aria-hidden />;
+  if (!url) return <ImageIcon size={13} className="shrink-0 text-accent-fg" aria-hidden />;
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" title={`Open ${name}`} className="size-full">
       <img src={url} alt={name} className="size-full object-cover" />

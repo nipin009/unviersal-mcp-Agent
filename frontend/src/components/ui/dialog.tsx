@@ -33,16 +33,16 @@ export function Dialog({
         >
           <div className="flex items-start gap-3 px-5 pt-5">
             <div className="min-w-0 flex-1">
-              <D.Title className="text-[15px] font-semibold text-fg">{title}</D.Title>
+              <D.Title className="text-[13px] font-semibold text-fg">{title}</D.Title>
               {description ? (
-                <D.Description className="mt-1 text-[15px] text-fg-muted">{description}</D.Description>
+                <D.Description className="mt-1 text-[13px] text-fg-muted">{description}</D.Description>
               ) : (
                 <D.Description className="sr-only">{title}</D.Description>
               )}
             </div>
             <D.Close asChild>
               <IconButton label="Close" size="sm" tooltip={false} className="-mt-1 -mr-1">
-                <X size={15} />
+                <X size={13} />
               </IconButton>
             </D.Close>
           </div>
@@ -84,9 +84,9 @@ export function Sheet({
         >
           <div className="flex items-start gap-3 border-b border-border px-5 py-4">
             <div className="min-w-0 flex-1">
-              <D.Title className="text-[15px] font-semibold text-fg">{title}</D.Title>
+              <D.Title className="text-[13px] font-semibold text-fg">{title}</D.Title>
               {description ? (
-                <D.Description className="mt-0.5 text-[14px] text-fg-muted">{description}</D.Description>
+                <D.Description className="mt-0.5 text-[12.5px] text-fg-muted">{description}</D.Description>
               ) : (
                 <D.Description className="sr-only">{title}</D.Description>
               )}
@@ -94,7 +94,7 @@ export function Sheet({
             {actions}
             <D.Close asChild>
               <IconButton label="Close" size="sm" tooltip={false}>
-                <X size={15} />
+                <X size={13} />
               </IconButton>
             </D.Close>
           </div>

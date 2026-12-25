@@ -1,6 +1,6 @@
-# Nexus: a universal MCP-powered AI agent
+# Hugo: a universal MCP-powered AI agent
 
-Nexus is a self-hosted AI assistant that does real work through
+Hugo is a self-hosted AI assistant that does real work through
 [Model Context Protocol](https://modelcontextprotocol.io) servers: it queries databases, browses
 the web, reads and writes files, runs Python in a sandbox, analyzes CSV and Excel files,
 looks things up on Wikipedia, in research papers and in YouTube videos, checks the weather,
@@ -22,6 +22,10 @@ by default (Ollama), so your data stays on your machine.
   Word, PowerPoint, Excel and text files. Text in pictures and scans is read with OCR, and a
   local vision model describes each picture and answers questions about it. Answers cite the
   file and page, slide or sheet.
+- **Voice messages:** tap the microphone, speak and tap again: the request is sent. Answers are
+  text only. Speech is recognized on your machine (Whisper), in English, Hindi and many other
+  languages; recordings are not stored.
+- **Profile:** change your name, photo and light or dark look (account menu → Edit profile).
 - **Scheduled tasks and reminders:** "every weekday at 8, give me the top tech news" runs by
   itself, and so does "remind me tomorrow at 9 to call the bank"; each answer opens as a new,
   unread conversation (Schedules page, or just ask in the chat).
@@ -139,17 +143,32 @@ To serve it beyond localhost, put a TLS proxy in front of the `web` service and 
 
 A setup anyone can try: visitors sign in with their Google account, chat runs on a hosted model
 (no GPU needed), and only servers that are safe for strangers are connected. It runs on one
-free VM, for example Oracle Cloud's Always Free ARM instance (4 cores, 24 GB), behind a free
+free VM, for example Oracle Cloud's Always Free ARM instance (2 cores, 12 GB
+since June 2026), behind a free
 Cloudflare Tunnel for HTTPS.
 
-**What is different from your own instance.** Integrations connect once per server and every
+**The full server list works too.** Users who are not admins reach only the tools marked
+`guest_tools` in `config/mcp_servers.yaml` (search, Wikipedia, maps, charts, the sample store,
+weather ...). Mail, files, GitHub, notes, the browser and Python over the workspace stay the
+admin's. Safest for a public server is still to leave them off it, as the demo list does.
+
+**What is different in the demo list.** Integrations connect once per server and every
 user shares them, so the demo leaves out everything tied to an account or to the host:
-Gmail, Calendar, Drive, Notion, GitHub, Swiggy, the laptop, filesystem and git tools,
+Notion, GitHub, the laptop, filesystem and git tools,
 Playwright and searxng's `web_url_read` (they can open addresses inside the server's network;
 `fetch_url` refuses those), and the shared notes and tasks.
 [`config/mcp_servers.demo.yaml`](config/mcp_servers.demo.yaml) lists what stays: web search,
 Wikipedia and papers, maps, charts and reports, Python, the sample store database, weather,
 currency, time and library docs.
+Gmail, Calendar, Drive, Tasks, Docs and Sheets are on it too: every visitor connects their own
+account, once you have set up a Google client for several people
+([docs/connect-accounts.md](docs/connect-accounts.md)).
+
+**The short way.** With a server (Ubuntu, ports 80 and 443 open in the cloud console), a name
+pointing at it (free from [DuckDNS](https://www.duckdns.org)) and the values of steps 1 and 2,
+run `make deploy HOST=ubuntu@<server-ip> KEY=<ssh-key>` on your computer. It installs Docker,
+asks for those values, generates all other secrets and starts everything with HTTPS. Run it
+again to update; `.env` and the data on the server stay. Steps 3 to 5 are the manual way.
 
 1. **Google sign-in.** In [Google Cloud Console](https://console.cloud.google.com/apis/credentials)
    create an OAuth client ("Web application") with the redirect URI
@@ -162,13 +181,16 @@ currency, time and library docs.
    `.env.example`, with at least:
 
    ```bash
-   NEXUS_SECRET_KEY=...            # python -c "import secrets; print(secrets.token_urlsafe(48))"
-   NEXUS_JWT_SECRET=...            # another one
+   NEXUS_SECRET_KEY=...            # python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+   NEXUS_JWT_SECRET=...            # python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+   POSTGRES_PASSWORD=...           # your own, letters and digits; set it before the first start
+   SEARXNG_SECRET=...              # any random text
    NEXUS_ADMIN_EMAIL=you@gmail.com # your Google account becomes the admin
    NEXUS_ADMIN_PASSWORD=...        # 12+ characters (unused when password login is off)
    NEXUS_PUBLIC_URL_PROD=https://<your-host>
    NEXUS_GOOGLE_CLIENT_ID=...
    NEXUS_GOOGLE_CLIENT_SECRET=...
+   NEXUS_GOOGLE_ALLOW_ANYONE=true  # any Google account; without it only the admin gets in
    NEXUS_PASSWORD_LOGIN=false
    GOOGLE_API_KEY=...
    NEXUS_LLM_PROVIDER=google_genai
@@ -178,7 +200,9 @@ currency, time and library docs.
    NEXUS_OLLAMA_BASE_URL_DOCKER=http://ollama:11434   # embeddings only (nomic-embed-text)
    NEXUS_MCP_CONFIG_PATH=/app/config/mcp_servers.demo.yaml
    NEXUS_SCHEDULER_ENABLED=false
-   NEXUS_USER_DAILY_MESSAGES=30
+   NEXUS_SPEECH_MODEL=             # voice input is heavy for a small VM
+   NEXUS_USER_DAILY_MESSAGES=10    # per person; you, the admin, have no limit
+   NEXUS_GUESTS_DAILY_MESSAGES=200 # all of them together
    NEXUS_UPLOAD_RETENTION_HOURS=24
    ```
 
@@ -189,9 +213,9 @@ currency, time and library docs.
    domain). Use that address in `NEXUS_PUBLIC_URL_PROD` and in Google's redirect URI, then
    `make demo` again.
 
-Admins (your account) have no message limit and keep their uploads. Each user's
-conversations, uploads and memories are their own; charts and reports are files in one shared
-folder, served to any signed-in user who has the link.
+Admins (your account) have no limits and keep their uploads. Each user's conversations,
+uploads, memories, charts and reports are their own. Others see how many questions they have
+left under the message box.
 
 ## Using the app
 
@@ -210,7 +234,8 @@ fold it to icons. In a new chat, pick an app on the thread to put an idea in the
 - **Pictures and diagrams.** Ask for pictures ("show me photos of the Taj Mahal") and they appear
   under the answer; click one to enlarge it. Ask for a flowchart, mind map or other diagram and it
   is drawn in the chat, to open full size or download. Web pages an answer cites show their preview
-  picture when the search found one. Your browser loads these pictures from the sites they are on.
+  picture when the search found one. Your browser loads these pictures from the sites they are on. A picture the answer
+  itself links to shows as a button first.
 - **Inspector** (the panel button at the top right, or ⌘.): every tool call of the
   conversation with timing bars, the full arguments and results, and the attached files.
 - **Model** for each conversation: the menu under the message box.
@@ -249,9 +274,10 @@ On a phone the sidebar opens from the menu button at the top left.
 | Context7 (library documentation) | works out of the box | optional `CONTEXT7_API_KEY` raises its rate limits |
 | Documents (uploads: PDF, pictures, Word, PowerPoint, Excel, text) | built in | optional vision model (`ollama pull qwen3-vl:8b-instruct`) |
 | Notion | needs sign-in | click **Connect account** on its Integrations page |
-| Swiggy Food, Instamart, Dineout, Scenes (India: food delivery, groceries, table bookings, events; official Swiggy servers) | needs sign-in | **Connect account** on each one's Integrations page (Swiggy phone number + OTP). Orders, bookings and payments always ask you first; food and groceries are cash on delivery only. Free for local use; a public deployment needs Swiggy's approval ([builders](https://mcp.swiggy.com/builders/)) |
 | GitHub | needs a token | `GITHUB_PERSONAL_ACCESS_TOKEN` (free) |
-| Gmail, Calendar, Drive | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
+| Flights (Kiwi.com: fares, times, booking links; it only searches) | works out of the box | — |
+| DeepWiki (how a public GitHub repository works) | works out of the box | — |
+| Gmail, Calendar, Drive, Tasks, Docs, Sheets | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 
 The free tools use public APIs that need no key: exchange rates from the European Central Bank
 (frankfurter.dev), weather from Open-Meteo, maps from OpenStreetMap (Nominatim for places,
@@ -268,7 +294,7 @@ built in the background: about 10 minutes for 12,000 documents, then only change
 They can only read. Hidden files and folders (`.ssh`, `.env`, `.git`), `Library`,
 dependency folders and files named like keys or credentials are never listed or read. What
 they read is sent to the conversation's model, so with Gemini it leaves your computer.
-On macOS the terminal running Nexus needs access to these folders (System Settings →
+On macOS the terminal running Hugo needs access to these folders (System Settings →
 Privacy & Security → Files and Folders).
 
 Charts appear in the chat under the tool call, and spreadsheets and documents get a download
@@ -282,7 +308,7 @@ minutes", "on Friday at 5 pm" (one-time tasks switch themselves off after runnin
 a new conversation titled with the task and time, marked unread (a dot in the sidebar, the
 count in the tab title) until you open it, and works like a message you sent: a step that
 needs approval waits there for you. Times use `NEXUS_AGENT_TIMEZONE`; a run missed while
-Nexus was stopped happens once when it starts again.
+Hugo was stopped happens once when it starts again.
 
 Read-only lookups of public data (web search, page reads, Wikipedia, papers, maps, weather,
 exchange rates, Context7) are cached for a while (`cache:` per server in the YAML), so asking
@@ -353,17 +379,17 @@ re-test them with a stronger model.
 On a local model, nearly all response time is the model reading the prompt and writing the
 answer (tools take well under a second). The Activity dashboard shows the split for your runs
 under **Where the time goes**, and hovering a turn's duration in **Conversations** shows it per
-message. Nexus keeps the time down by:
+message. Hugo keeps the time down by:
 
 - **Reusing Ollama's prompt cache.** Ollama keeps what it has read and reuses the longest
-  unchanged start of the next prompt. Nexus orders the prompt for that: system prompt and tool
+  unchanged start of the next prompt. Hugo orders the prompt for that: system prompt and tool
   definitions first (identical within a conversation), the running summary, the conversation,
   and per-message context (clock, memories, file passages) after the user's message.
 - **A tool list that stays put.** Tool definitions sit at the very start of the prompt, so any
   change there makes the model read the whole conversation again. The list changes only when a
   message clearly needs a tool it lacks (small talk and follow-ups like "thanks!" or "and in
   London?" never change it), and new tools are appended.
-- **Reading ahead while you read.** After each reply, Nexus has the local model read the
+- **Reading ahead while you read.** After each reply, Hugo has the local model read the
   conversation as your next message will send it, so that message only reads its own words.
   Summarizing older turns of a long chat also happens then, not while you wait. A new message
   cancels this work.
@@ -408,11 +434,14 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, Gemini Flash-Lite | models offered in the chat header |
 | `NEXUS_VISION_MODEL` | `ollama:qwen3-vl:8b-instruct` | describes pictures; empty turns it off |
 | `NEXUS_OCR_ENABLED` | `true` | text recognition in pictures and scanned PDFs |
+| `NEXUS_SPEECH_MODEL` | `auto` | Whisper model for voice messages, downloaded on first use: `large-v3-turbo` (1.6 GB) on an Apple Silicon Mac's GPU, `small` (0.5 GB) in Docker and elsewhere; empty turns the microphone off |
+| `NEXUS_SPEECH_LANGUAGE` | — | language spoken, e.g. `en` or `hi`; empty = detected in each recording |
 | `NEXUS_CONTEXT_BUDGET_TOKENS` | `6000` | conversation sent per call; older turns are summarized |
 | `NEXUS_OLLAMA_KEEP_ALIVE_S` | `3600` | how long Ollama keeps the chat model loaded |
 | `NEXUS_OLLAMA_NUM_PREDICT` | `4096` | most tokens one reply may generate |
 | `NEXUS_OLLAMA_TIMEOUT_S` | `180` | seconds without any response from Ollama before a call fails |
 | `NEXUS_LLM_TIMEOUT_S` | `10` | hosted models (Gemini, OpenAI, Anthropic): seconds without a response before the request is retried once |
+| `NEXUS_LLM_SPARE_AFTER_S` | `1.5` | Gemini: seconds without the first word before a spare request is sent (at most two; the first to answer is used, the rest are cancelled). A hung request then costs a moment instead of 3–12 s, for a little more quota; no spares are sent in a busy minute (10 requests; Google's free plan allows 15) or after a rate limit; `0` = never |
 | `NEXUS_TOOL_RESULT_MAX_CHARS_LOCAL` | `8000` | how much of one tool result a local model reads (hosted models: `NEXUS_TOOL_RESULT_MAX_CHARS`, 30000) |
 | `NEXUS_LAPTOP_DIRS` | Documents, Desktop, Downloads, Pictures, Movies, Music | folders the laptop tools may search and read (comma-separated) |
 | `NEXUS_AGENT_TIMEZONE` | `UTC` | the clock and calendar time zone of the agent |
@@ -425,9 +454,13 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_AGENT_GROUND_ANSWERS` | `true` | answers about the world must come from a lookup tool, not the model's memory |
 | `NEXUS_AGENT_UNDERSTAND` | `true` | work out what each message means first: follow-ups, abbreviations, facts to look up, when to ask |
 | `NEXUS_GOOGLE_CLIENT_ID`, `NEXUS_GOOGLE_CLIENT_SECRET` | — | Sign in with Google (see [Public demo](#public-demo)) |
-| `NEXUS_GOOGLE_ALLOWED_EMAILS`, `NEXUS_GOOGLE_ALLOWED_DOMAINS` | `[]`, `[]` | who may sign in with Google; both empty = anyone |
+| `NEXUS_GOOGLE_ALLOWED_EMAILS`, `NEXUS_GOOGLE_ALLOWED_DOMAINS` | `[]`, `[]` | who may sign in with Google besides `NEXUS_ADMIN_EMAIL`; both empty = only the admin |
+| `NEXUS_GOOGLE_ALLOW_ANYONE` | `false` | let any Google account sign in; they get only `guest_tools` and the daily limits (production refuses it without a daily limit) |
 | `NEXUS_PASSWORD_LOGIN` | `true` | the email + password sign-in form |
-| `NEXUS_USER_DAILY_MESSAGES` | `0` | messages a non-admin may send per 24 hours (0 = unlimited) |
+| `NEXUS_USER_DAILY_MESSAGES` | `10` | questions a non-admin may ask per day, retries and scheduled tasks included (0 = unlimited; admins always are) |
+| `NEXUS_ADMIN_SEES_PRIVATE` | `true` | Activity shows the admin other users' answers and tool results from their linked accounts and uploads |
+| `NEXUS_USER_DAILY_UPLOADS`, `NEXUS_USER_DAILY_VOICE` | `10`, `30` | a non-admin's file uploads and voice messages per day (0 = unlimited) |
+| `NEXUS_GUESTS_DAILY_MESSAGES` | `0` | questions all non-admins together may ask per day (0 = no such limit) |
 | `NEXUS_UPLOAD_RETENTION_HOURS` | `0` | non-admins' uploads are deleted after this many hours (0 = kept) |
 | `NEXUS_MCP_CONFIG_PATH` | `config/mcp_servers.yaml` | the server list (`config/mcp_servers.demo.yaml` for a public demo) |
 | `NEXUS_OTEL_ENDPOINT` | — | send traces to Phoenix or another OpenTelemetry collector |
@@ -459,7 +492,22 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 ## Security model
 
 - Sign-in with JWT; failed sign-ins are throttled per account and per client address.
-- Users see only their own conversations, memories, documents, activity and connected accounts.
+- Users see only their own conversations, memories, documents, report files, activity and
+  connected accounts. Everyone signs in to Google apps with their own account.
+- **What the admin sees of others:** in Activity, their questions, the answers and the start of
+  what each tool returned (2,000 characters), including from their mail, calendar, files and
+  uploads. The admin can't use their accounts, open their conversations or ask Hugo about their
+  data. The login page says so, and people agree before they link an account.
+  `NEXUS_ADMIN_SEES_PRIVATE=false` hides everything that comes from linked accounts and uploads.
+- Every tool is for admins only unless `guest_tools` in the server list says otherwise. Other
+  users don't see the rest, nor the servers' errors, and can't call them by name.
+- Daily limits for non-admins are counted in one database step, so messages sent at the same
+  moment can't slip past them.
+- **Prompt injection** (hidden instructions in a mail, file or web page) can't be ruled out with
+  any language model, so the damage is limited: sending, changing and deleting need your
+  approval; once a conversation holds private data, so does opening an address that neither you
+  nor a public source gave exactly; pictures an answer links to load only when clicked. Read
+  approval cards before you accept them.
 - Tool risk comes from MCP annotations plus policy overrides. Reads run automatically, writes
   ask, destructive actions and external communication always ask, and `deny` rules block a tool
   outright. Approvals survive restarts.
@@ -470,6 +518,9 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 - Model-written Python runs in a separate sandboxed worker (Monty) with memory and time limits
   and no network; SQL over files can only read inside `workspace/`.
 - Every tool call is written to an audit log, with secrets redacted from its arguments.
+- In production the API refuses to start with weak or missing secrets, plain HTTP, or open
+  sign-in without a daily limit. The site sends a strict Content-Security-Policy, and Postgres
+  and SearXNG listen on the computer itself only.
 - Traces contain no prompt or tool content unless `NEXUS_OTEL_CAPTURE_CONTENT=true`.
 
 ## Observability and testing
@@ -478,7 +529,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   [docs/observability.md](docs/observability.md) for it and for traces (`make phoenix`).
 - **Tests:** `make check` runs lint, types and unit tests; `make test-int` runs the integration
   tests against Postgres; `make e2e` runs browser end-to-end tests against the real stack.
-- **Evaluations:** `uv run nexus eval` runs 30 real tasks (SQL, multi-step SQL to file and to
+- **Evaluations:** `uv run nexus eval` runs 32 real tasks (SQL, multi-step SQL to file and to
   note, time zones, browser, PDF, a receipt picture (OCR), counting shapes in a picture (vision
   model), web search, library docs, interest calculation, currency, weather, Wikipedia, paper
   lookup, YouTube, directions, a CSV file, a chart, a schedule, a reminder, Python, git
@@ -490,6 +541,10 @@ only in `.env`, which git ignores. MCP servers are added or changed in
 
 ## Troubleshooting
 
+- **No microphone button.** Browsers allow the microphone only on `https://` and `localhost`.
+  It is also hidden when `NEXUS_SPEECH_MODEL` is empty. The first voice message waits for the
+  model to download.
+- **Voice messages come out in the wrong language.** Set `NEXUS_SPEECH_LANGUAGE` (e.g. `en`).
 - **"Ollama isn't reachable" or "model not found".** Start the Ollama app and pull the models
   listed in the quick start. In Docker, Ollama must run on the host.
 - **Pictures get only their text, no description.** The vision model isn't pulled
@@ -500,7 +555,7 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   permission first: answer the card in the chat (Allow once / Always allow).
 - **A Notion or Google server shows "needs sign-in".** Click **Connect account** on its Integrations page;
   see [docs/connect-accounts.md](docs/connect-accounts.md).
-- **Paper search is slow.** arXiv often refuses automated queries; Nexus then uses OpenAlex
+- **Paper search is slow.** arXiv often refuses automated queries; Hugo then uses OpenAlex
   for 5 minutes, without anything to do on your side.
 - **`make prod` refuses to start.** Production mode checks its settings at startup and names
   the unsafe one (short admin password, wildcard CORS, a non-HTTPS public URL, content capture

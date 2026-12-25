@@ -6,7 +6,7 @@ const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 export function themePref(): ThemePref {
   const v = localStorage.getItem(KEY);
-  return v === "light" || v === "dark" || v === "system" ? v : "light";
+  return v === "light" || v === "dark" || v === "system" ? v : "dark";
 }
 
 function apply(pref: ThemePref) {
@@ -26,5 +26,5 @@ export function useTheme() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [pref]);
-  return { pref, setPref };
+  return { pref, setPref: setPref as (pref: ThemePref) => void };
 }

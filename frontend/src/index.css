@@ -12,6 +12,7 @@
 
   --color-bg: var(--c-bg);
   --color-side: var(--c-side);
+  --color-panel: var(--c-panel);
   --color-surface-1: var(--c-surface-1);
   --color-surface-2: var(--c-surface-2);
   --color-surface-3: var(--c-surface-3);
@@ -36,6 +37,11 @@
   --color-info-soft: var(--c-info-soft);
   --color-violet: var(--c-violet);
   --color-violet-soft: var(--c-violet-soft);
+
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-xl: 13px;
+  --radius-2xl: 18px;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --animate-fade-in: fade-in 180ms var(--ease-out) both;
@@ -81,6 +87,20 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Fine icon lines, whatever size an icon is drawn at. */
+.lucide {
+  stroke-width: 1.6;
+}
+
+/* iPhones zoom the page into any field with text under 16px. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 ::selection {
   background: var(--c-accent-soft-strong);
 }
@@ -91,7 +111,7 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--c-ring);
+  outline: 1.5px solid var(--c-ring);
   outline-offset: 2px;
 }
 /* Text fields show focus with their own border or glow. */

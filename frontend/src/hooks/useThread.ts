@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { ApprovalDecision, ApprovalRequest, AuditEntry, Message, RunEvent, RunPhase } from "../api/types";
 
 /** When a tool call started and finished (ms since epoch): live in this tab, or from the audit log. */
@@ -26,6 +26,8 @@ export interface ThreadView {
   pending: ApprovalRequest | null;
   running: boolean;
   error: string | null;
+  limited: boolean; // the error is "no questions left today", not a failure
+  unsent: string | null; // a message the server refused, to put back in the box
   loading: boolean;
 }
 
@@ -39,6 +41,8 @@ const EMPTY: ThreadView = {
   pending: null,
   running: false,
   error: null,
+  limited: false,
+  unsent: null,
   loading: true,
 };
 
@@ -108,6 +112,8 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
       switch (e.type) {
         case "message":
           return { ...v, messages: [...v.messages, e.message], draft: "" };
+        case "message_removed":
+          return { ...v, messages: v.messages.filter((m) => m.id !== e.id), draft: "" };
         case "run_started":
           return { ...v, runStartedAt: Date.now() };
         case "phase":
@@ -157,7 +163,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
   }, [flush]);
 
   const run = useCallback(
-    async (start: (signal: AbortSignal) => Promise<void>) => {
+    async (start: (signal: AbortSignal) => Promise<void>, text: string | null = null) => {
       const id = idRef.current;
       if (!id) return;
       const ctrl = new AbortController();
@@ -165,7 +171,13 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
       try {
         await start(ctrl.signal);
       } catch (e) {
-        if (!ctrl.signal.aborted) setView((v) => ({ ...v, error: e instanceof Error ? e.message : String(e) }));
+        if (!ctrl.signal.aborted)
+          setView((v) => ({
+            ...v,
+            error: e instanceof Error ? e.message : String(e),
+            limited: e instanceof ApiError && e.status === 429,
+            unsent: e instanceof ApiError ? text : null,
+          }));
       } finally {
         if (abortRef.current === ctrl) abortRef.current = null;
         if (!ctrl.signal.aborted) {
@@ -186,12 +198,14 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
         messages: [...v.messages, { id: null, role: "user", content: text }],
         running: true,
         error: null,
+        limited: false,
+        unsent: null,
         draft: "",
         activeCalls: [],
         serverPhase: null,
         runStartedAt: Date.now(),
       }));
-      return run((signal) => api.sendMessage(id, text, apply, signal));
+      return run((signal) => api.sendMessage(id, text, apply, signal), text);
     },
     [run, apply],
   );
@@ -211,13 +225,15 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           pending: null,
           running: true,
           error: null,
+          limited: false,
+          unsent: null,
           draft: "",
           activeCalls: [],
           serverPhase: null,
           runStartedAt: Date.now(),
         };
       });
-      return run((signal) => api.retry(id, content, apply, signal));
+      return run((signal) => api.retry(id, content, apply, signal), content);
     },
     [run, apply],
   );
@@ -234,6 +250,8 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
           pending: null,
           running: true,
           error: null,
+          limited: false,
+          unsent: null,
           serverPhase: null,
           timings: { ...v.timings, ...Object.fromEntries(approved.map((r) => [r.tool_call_id, { start: now }])) },
           activeCalls: approved.map((r) => ({ id: r.tool_call_id, name: r.tool, server: r.server })),

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ModelOption, ToolInfo } from "../../api/types";
 import { useThread } from "../../hooks/useThread";
 import { AttachmentBar, useAttachments } from "../Attachments";
+import type { ChatStart } from "../../views/HomeView";
 import { ModelPicker } from "../ModelPicker";
 import { MobileTopBar } from "../shell/ShellContext";
 import { Button, Callout, IconButton, Skeleton } from "../ui";
@@ -16,6 +17,7 @@ export function ChatView({
   threadId,
   title,
   fresh,
+  start,
   model,
   models,
   defaultModel,
@@ -29,6 +31,7 @@ export function ChatView({
   threadId: string;
   title: string;
   fresh: boolean; // just created here, so known to be empty
+  start?: ChatStart; // what the home page made this conversation for
   model: string | null;
   models: ModelOption[];
   defaultModel: string | null;
@@ -60,7 +63,8 @@ export function ChatView({
   const att = useAttachments(threadId);
   const blocked = view.running || view.pending !== null;
   const loading = view.loading && !fresh;
-  const empty = view.messages.length === 0 && !view.running && !loading;
+  const starting = start?.send !== undefined && view.messages.length === 0 && !view.error; // about to be sent
+  const empty = view.messages.length === 0 && !view.running && !loading && !starting;
   const state = view.loading ? "loading" : view.pending ? "awaiting_approval" : view.running ? "running" : "idle";
   useEffect(() => onRunningChange(view.running), [view.running]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -89,6 +93,21 @@ export function ChatView({
     void send(text);
   }
 
+  // Started from the home page: send or attach what was given there, once the chat is ready.
+  const begun = useRef(false);
+  useEffect(() => {
+    if (!start || begun.current || view.loading) return;
+    begun.current = true;
+    if (start.draft) composer.current?.fill(start.draft);
+    if (start.files) void att.upload(start.files);
+    if (start.send) sendText(start.send);
+  }, [start, view.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A message the server refused (no questions left, a run still going) isn't lost.
+  useEffect(() => {
+    if (view.unsent && !view.loading && !composer.current?.text()) composer.current?.fill(view.unsent);
+  }, [view.unsent, view.loading]);
+
   // The message box sits under the headline of a new chat, and below the thread after that.
   const dock = (
         <div className="space-y-3">
@@ -97,18 +116,18 @@ export function ChatView({
               tone="danger"
               action={
                 <div className="flex shrink-0 items-center gap-1">
-                  {!view.running && view.messages.some((m) => m.role === "user") && (
+                  {!view.running && !view.limited && view.messages.some((m) => m.role === "user") && (
                     <Button size="sm" variant="secondary" onClick={() => void retry(null)}>
-                      <RotateCcw size={13} /> Retry
+                      <RotateCcw size={12} /> Retry
                     </Button>
                   )}
                   <IconButton label="Dismiss" size="sm" onClick={dismissError}>
-                    <X size={14} />
+                    <X size={13} />
                   </IconButton>
                 </div>
               }
             >
-              <span className="font-medium">Something went wrong.</span> <span className="text-fg-muted">{view.error}</span>
+              {!view.limited && <span className="font-medium">Something went wrong.</span>} <span className="text-fg-muted">{view.error}</span>
             </Callout>
           )}
           <Composer
@@ -156,7 +175,7 @@ export function ChatView({
       {!empty && (
         <div className="absolute top-3 right-3 z-10 max-md:top-[60px]">
           <IconButton label={inspector ? "Close inspector" : "Open inspector"} shortcut="⌘." side="left" onClick={() => setInspector((o) => !o)} aria-pressed={inspector} className={inspector ? "!bg-surface-2 !text-fg" : "bg-bg"}>
-            <PanelRight size={18} />
+            <PanelRight size={15} />
           </IconButton>
         </div>
       )}
@@ -191,7 +210,7 @@ export function ChatView({
       </div>
 
       {!empty && (
-      <div className="relative mx-auto w-full max-w-[808px] shrink-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+      <div className="relative mx-auto w-full max-w-[720px] shrink-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
         {!atBottom && (
           <div className="pointer-events-none absolute -top-12 left-0 flex w-full justify-center">
             <Button
@@ -203,7 +222,7 @@ export function ChatView({
                 toBottom(true);
               }}
             >
-              <ArrowDown size={13} /> {view.running ? "Follow the answer" : "Jump to latest"}
+              <ArrowDown size={12} /> {view.running ? "Follow the answer" : "Jump to latest"}
             </Button>
           </div>
         )}
@@ -212,12 +231,12 @@ export function ChatView({
       )}
 
       {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-30 flex animate-fade-in flex-col items-center justify-center gap-3 rounded-[18px] border-[2.5px] border-dashed border-accent bg-bg/90">
+        <div className="pointer-events-none absolute inset-3 z-30 flex animate-fade-in flex-col items-center justify-center gap-3 rounded-2xl border-[2.5px] border-dashed border-accent bg-bg/90">
           <div className="bead bead-changed">
-            <FileUp size={22} />
+            <FileUp size={17} />
           </div>
-          <p className="text-[15px] font-medium text-fg">Drop files to chat with them</p>
-          <p className="text-[15px] text-fg-muted">PDFs, pictures, Word, PowerPoint, Excel and text files</p>
+          <p className="text-[13px] font-medium text-fg">Drop files to chat with them</p>
+          <p className="text-[13px] text-fg-muted">PDFs, pictures, Word, PowerPoint, Excel and text files</p>
         </div>
       )}
     </div>
@@ -257,11 +276,11 @@ function useNow(active: boolean): number {
 
 function MessagesSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-[808px] px-4 pt-11 sm:px-6" aria-label="Loading conversation">
-      <Skeleton className="mb-7 h-9 w-3/5 !rounded-xl" />
+    <div className="mx-auto w-full max-w-[720px] px-4 pt-11 sm:px-6" aria-label="Loading conversation">
+      <Skeleton className="mb-7 h-8 w-3/5 !rounded-xl" />
       {[44, 60, 52].map((w) => (
         <div key={w} className="mb-6 flex items-center gap-[18px]">
-          <Skeleton className="size-11 !rounded-full" />
+          <Skeleton className="size-9 !rounded-full" />
           <Skeleton className="h-4" style={{ width: `${w}%` }} />
         </div>
       ))}

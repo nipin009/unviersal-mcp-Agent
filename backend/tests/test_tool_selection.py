@@ -284,3 +284,22 @@ async def test_the_rewritten_request_ranks_only_when_the_words_match_nothing() -
     # a follow-up that matches nothing is ranked by its rewrite
     chosen = await sel.select(CATALOGUE, "and then?", alt_query="click the button in the browser")
     assert "playwright__browser_click" in {s.qualified_name for s in chosen}
+
+
+def test_hide_params_drops_definitions_nothing_uses() -> None:
+    schema = {
+        "$defs": {
+            "Time": {"type": "object", "properties": {"zone": {"$ref": "#/$defs/Zone"}}},
+            "Zone": {"type": "string"},
+            "Rule": {"type": "object", "properties": {"zone": {"$ref": "#/$defs/Zone"}}},
+            "File": {"type": "object"},
+        },
+        "properties": {
+            "at": {"$ref": "#/$defs/Time"},
+            "rule": {"$ref": "#/$defs/Rule"},
+            "files": {"type": "array", "items": {"$ref": "#/$defs/File"}},
+        },
+    }
+    assert list(_hide_params(schema, ["rule", "files"])["$defs"]) == ["Time", "Zone"]
+    assert "$defs" not in _hide_params(schema, ["at", "rule", "files"])
+    assert len(schema["$defs"]) == 4  # the server's own schema is left alone

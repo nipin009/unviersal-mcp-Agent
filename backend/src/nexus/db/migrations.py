@@ -235,6 +235,48 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         ALTER TABLE users ADD COLUMN google_sub TEXT UNIQUE;
         """,
     ),
+    (
+        14,
+        "profile photo, a small picture as a data URL",
+        "ALTER TABLE users ADD COLUMN avatar TEXT;",
+    ),
+    (
+        15,
+        "daily allowance of non-admin users; who a report file was made for",
+        """
+        CREATE TABLE daily_usage (
+            user_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            day      DATE NOT NULL,
+            kind     TEXT NOT NULL,           -- question | upload | voice
+            used     INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, day, kind)
+        );
+        CREATE INDEX daily_usage_day ON daily_usage (day, kind);
+        CREATE TABLE report_files (
+            path        TEXT NOT NULL,        -- as the reports server returns it: reports/x.png
+            user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (path, user_id)
+        );
+        """,
+    ),
+    (
+        16,
+        "every user signs in to OAuth servers with their own account; private tool results",
+        """
+        ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_pkey;
+        CREATE UNIQUE INDEX oauth_grants_account
+            ON oauth_grants (server, owner_user_id) NULLS NOT DISTINCT;
+        -- private: the call read the user's own data (mail, uploads ...). Its result is never
+        -- stored here, and nobody else sees its arguments or the answers built on it.
+        ALTER TABLE audit_log ADD COLUMN private BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE audit_log ADD COLUMN result TEXT;
+        UPDATE audit_log SET private = true WHERE server IN
+            ('gmail', 'calendar', 'drive', 'google-tasks', 'google-docs', 'google-sheets',
+             'notion', 'documents', 'filesystem', 'laptop', 'git', 'github')
+            OR tool LIKE 'documents\\_\\_%';
+        """,
+    ),
 ]
 
 

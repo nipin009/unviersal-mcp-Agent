@@ -14,6 +14,7 @@ from conftest import ADMIN
 from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage
 from langgraph.store.memory import InMemoryStore
+from mcp.types import CallToolResult, TextContent
 from nexus.api.app import create_app
 from nexus.config import Settings
 from nexus.runtime import Runtime, open_runtime
@@ -417,3 +418,90 @@ async def test_conversation_model_can_be_chosen_and_is_used(
             assert r.status_code == 409 and "GOOGLE_API_KEY" in r.json()["detail"]
             r = await client.patch(f"/threads/{t['id']}", json={"model": None}, headers=h)
             assert r.json()["model"] is None  # back to the default
+
+
+@pytest.mark.parametrize("shown", [True, False])
+async def test_what_an_admin_sees_of_other_peoples_data(
+    test_settings: Settings, shown: bool
+) -> None:
+    """Everything by default; with the setting off nothing from linked accounts or uploads.
+    Either way an admin can't open the conversation itself."""
+    from nexus.db.pool import create_pool
+    from nexus.security.auth import create_user
+
+    script = [
+        AIMessage("", tool_calls=[call("demo__lookup", {"q": "weather"}, "c1")]),
+        AIMessage("Sunny, says the zebra forecast."),
+        AIMessage("", tool_calls=[call("demo__inbox", {"q": "from:bank"}, "c2")]),
+        AIMessage("Your balance is 4210 pelican."),
+        AIMessage("As I said, 4210 pelican."),
+    ]
+    hub = FakeHub()
+    hub.add_tool("inbox", read_only=True)
+    hub.private = {"demo__inbox"}
+    hub.results["demo__inbox"] = CallToolResult(
+        content=[TextContent(type="text", text="secret mail pelican")]
+    )
+    settings = test_settings.model_copy(update={"admin_sees_private": shown})
+    async with running_app(settings, script, hub) as (client, _):
+        pool = create_pool(test_settings.database_url)
+        await pool.open()
+        email = f"p{uuid.uuid4().hex[:8]}@test.local"
+        await create_user(pool, email, "another long password")
+        user = await login(client, email, "another long password")
+        t = (await client.post("/threads", json={}, headers=user)).json()
+        for text in ("weather?", "what does my bank say?", "repeat that"):
+            sse(
+                (
+                    await client.post(
+                        f"/threads/{t['id']}/messages", json={"content": text}, headers=user
+                    )
+                ).text
+            )
+
+        async def seen(headers: dict[str, str], q: str = "") -> list[dict[str, Any]]:
+            r = await client.get(f"/metrics/conversations?days=1&q={q}", headers=headers)
+            return [c for c in r.json()["conversations"] if c["thread_id"] == t["id"]]
+
+        admin = await login(client)
+        [conv] = await seen(admin)
+        one, two, three = conv["turns"]
+        assert [x["input"] for x in conv["turns"]] == [
+            "weather?",
+            "what does my bank say?",
+            "repeat that",
+        ]
+        assert "zebra" in one["output"] and not one["hidden"]  # question, answer, tool result
+        assert "demo__lookup ok" in one["tools"][0]["result"]
+        inbox = two["tools"][0]
+        assert inbox["tool"] == "demo__inbox" and inbox["private"]
+        assert len(await seen(admin, "zebra")) == 1
+        if shown:
+            assert "4210 pelican" in two["output"] and "4210 pelican" in three["output"]
+            assert not two["hidden"] and not three["hidden"]
+            assert "secret mail" in inbox["result"] and "from:bank" in inbox["args"]
+            assert len(await seen(admin, "pelican")) == 1
+        else:
+            assert two["hidden"] and two["output"] is None
+            assert inbox["args"] is None and inbox["result"] is None
+            assert three["hidden"] and three["output"] is None  # it repeats the mail
+            assert "pelican" not in str(conv) and "from:bank" not in str(conv)
+            # The search doesn't give the hidden words away.
+            assert await seen(admin, "pelican") == []
+
+        [own] = await seen(user)  # the person sees their own
+        assert "pelican" in own["turns"][1]["output"] and len(await seen(user, "pelican")) == 1
+        async with pool.connection() as conn:  # hidden results aren't even stored
+            rows = await (
+                await conn.execute(
+                    "SELECT tool, result FROM audit_log WHERE thread_id = %s", (t["id"],)
+                )
+            ).fetchall()
+        await pool.close()
+        assert {r["tool"]: r["result"] is None for r in rows} == {
+            "demo__lookup": False,
+            "demo__inbox": not shown,
+        }
+        for path in (f"/threads/{t['id']}", f"/threads/{t['id']}/audit"):
+            assert (await client.get(path, headers=admin)).status_code == 404
+        assert user and hub.opened  # a run connects the person's own accounts first

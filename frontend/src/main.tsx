@@ -1,4 +1,4 @@
-import "@fontsource-variable/familjen-grotesk";
+import "@fontsource-variable/gabarito";
 import "@fontsource-variable/instrument-sans";
 import "@fontsource-variable/jetbrains-mono";
 import { StrictMode } from "react";

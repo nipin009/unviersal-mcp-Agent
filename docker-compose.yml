@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nexus}
       POSTGRES_DB: ${POSTGRES_DB:-nexus}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"   # this computer only
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -26,7 +26,7 @@ services:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-change-me-in-env}
       SEARXNG_BASE_URL: http://localhost:${SEARXNG_PORT:-8888}/
     ports:
-      - "${SEARXNG_PORT:-8888}:8080"
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
     volumes:
       - ./infra/searxng/settings.yml:/etc/searxng/settings.yml:ro
     healthcheck:
@@ -46,6 +46,9 @@ services:
     env_file: .env
     environment:
       NEXUS_ENV: prod
+      # The visitor's address comes from the web container's headers (sign-in throttling).
+      # Only containers on this private network can reach the API.
+      FORWARDED_ALLOW_IPS: 127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       NEXUS_DATABASE_URL: postgresql://${POSTGRES_USER:-nexus}:${POSTGRES_PASSWORD:-nexus}@postgres:5432/${POSTGRES_DB:-nexus}
       NEXUS_MCP_DATABASE_URL: postgresql://nexus_readonly:nexus_readonly@postgres:5432/${POSTGRES_DB:-nexus}
       SEARXNG_URL: http://searxng:8080
@@ -85,6 +88,22 @@ services:
     volumes:
       - ollamadata:/root/.ollama
 
+  # `make deploy` (public server): HTTPS on ports 80/443, certificate included.
+  caddy:
+    image: caddy:2.11-alpine
+    profiles: ["deploy"]
+    restart: unless-stopped
+    environment:
+      HUGO_DOMAIN: ${HUGO_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on:
+      web: { condition: service_started }
+
   # Optional LLM trace viewer (Arize Phoenix, open source). Started only with
   # `make phoenix` / `docker compose --profile observability up -d phoenix`.
   # Then set NEXUS_OTEL_ENDPOINT=http://localhost:6006/v1/traces and open http://localhost:6006
@@ -107,3 +126,4 @@ volumes:
   appdata:
   phoenixdata:
   ollamadata:
+  caddydata:

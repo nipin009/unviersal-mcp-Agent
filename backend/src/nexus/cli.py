@@ -123,7 +123,7 @@ async def _tools() -> None:
         tools = Table(title="Tools")
         for col in ("tool", "risk", "approval", "description"):
             tools.add_column(col, overflow="fold")
-        for spec in rt.hub.list_tools():
+        for spec in rt.hub.list_tools(None):
             d = rt.policy.decide(spec)
             tools.add_row(spec.qualified_name, d.risk, d.approval, spec.description[:90])
         console.print(tools)
@@ -147,9 +147,9 @@ async def _chat(args: argparse.Namespace) -> None:
     ):
         connected = [s for s in rt.hub.status() if s["state"] == "connected"]
         console.print(
-            f"[bold]Nexus[/] · model [cyan]{args.provider or settings.llm_provider}:"
+            f"[bold]Hugo[/] · model [cyan]{args.provider or settings.llm_provider}:"
             f"{args.model or settings.llm_model}[/] · "
-            f"{len(connected)} servers, {len(rt.hub.list_tools())} tools · /exit to quit"
+            f"{len(connected)} servers, {len(rt.hub.list_tools(None))} tools · /exit to quit"
         )
         for s in rt.hub.status():
             if s["state"] != "connected":

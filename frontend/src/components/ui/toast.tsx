@@ -34,9 +34,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 
   const icon = {
-    success: <CircleCheck size={16} className="text-ok" />,
-    error: <CircleAlert size={16} className="text-danger" />,
-    info: <Info size={16} className="text-info" />,
+    success: <CircleCheck size={14} className="text-ok" />,
+    error: <CircleAlert size={14} className="text-danger" />,
+    info: <Info size={14} className="text-info" />,
   };
 
   return (
@@ -47,14 +47,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             role={t.kind === "error" ? "alert" : "status"}
-            className="pointer-events-auto flex animate-rise-in items-start gap-2.5 rounded-xl border border-border-strong bg-surface-1 px-3.5 py-3 text-[15px] text-fg shadow-[var(--shadow-pop)]"
+            className="pointer-events-auto flex animate-rise-in items-start gap-2.5 rounded-xl border border-border-strong bg-surface-1 px-3.5 py-3 text-[13px] text-fg shadow-[var(--shadow-pop)]"
           >
             <span className="mt-px">{icon[t.kind]}</span>
             <div className="min-w-0 flex-1 break-words">{t.message}</div>
             {t.action && (
               <button
                 type="button"
-                className="shrink-0 rounded-md px-1.5 text-[15px] font-medium text-accent-fg hover:bg-accent-soft"
+                className="shrink-0 rounded-md px-1.5 text-[13px] font-medium text-accent-fg hover:bg-accent-soft"
                 onClick={() => {
                   t.action!.onClick();
                   dismiss(t.id);
@@ -64,7 +64,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               </button>
             )}
             <button type="button" className="shrink-0 text-fg-subtle hover:text-fg" onClick={() => dismiss(t.id)} aria-label="Dismiss">
-              <X size={14} />
+              <X size={13} />
             </button>
           </div>
         ))}

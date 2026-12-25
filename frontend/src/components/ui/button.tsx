@@ -6,7 +6,7 @@ type Size = "sm" | "md" | "lg" | "icon";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-45",
+    "bg-accent text-on-accent hover:bg-accent-hover disabled:bg-surface-3 disabled:text-fg-subtle",
   secondary:
     "bg-surface-2 text-fg hover:bg-surface-3 disabled:opacity-50",
   subtle: "bg-surface-2 text-fg hover:bg-surface-3 disabled:opacity-50",
@@ -16,9 +16,9 @@ const VARIANTS: Record<ButtonVariant, string> = {
 
 const SIZES: Record<Size, string> = {
   icon: "", // IconButton sets its own square
-  sm: "h-8 gap-1.5 rounded-[10px] px-3 text-[14px]",
-  md: "h-9 gap-1.5 rounded-[10px] px-3.5 text-[14.5px]",
-  lg: "h-[46px] gap-2 rounded-xl px-5 text-[16px]",
+  sm: "h-7 gap-1.5 rounded-lg px-3 text-[12.5px]",
+  md: "h-[30px] gap-1.5 rounded-lg px-3 text-[13px]",
+  lg: "h-[34px] gap-2 rounded-lg px-4 text-[13px]",
 };
 
 export const Button = forwardRef<
@@ -30,7 +30,7 @@ export const Button = forwardRef<
       ref={ref}
       type={type}
       {...props}
-      className={`inline-flex shrink-0 items-center justify-center font-semibold whitespace-nowrap transition-[background-color,color,box-shadow,opacity,transform] duration-150 select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${SIZES[size]} ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center font-medium whitespace-nowrap transition-[background-color,color,box-shadow,opacity,transform] duration-150 select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${SIZES[size]} ${VARIANTS[variant]} ${className}`}
     />
   );
 });
@@ -48,7 +48,7 @@ export const IconButton = forwardRef<
     children: ReactNode;
   }
 >(function IconButton({ label, shortcut, variant = "ghost", size = "md", tooltip = true, side, className = "", ...props }, ref) {
-  const dim = size === "sm" ? "size-8 rounded-[10px]" : size === "lg" ? "size-11 rounded-xl" : "size-9 rounded-[10px]";
+  const dim = size === "sm" ? "size-7 rounded-lg" : size === "lg" ? "size-8 rounded-lg" : "size-[30px] rounded-lg";
   const button = (
     <Button ref={ref} variant={variant} size="icon" aria-label={label} className={`!px-0 ${dim} ${className}`} {...props} />
   );

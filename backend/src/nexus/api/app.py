@@ -25,6 +25,7 @@ from nexus.api import (
     oauth_routes,
     schedule_routes,
     server_routes,
+    speech_routes,
     thread_routes,
 )
 from nexus.config import Settings, get_settings
@@ -32,14 +33,16 @@ from nexus.db.audit import PostgresAuditSink
 from nexus.db.migrations import migrate
 from nexus.db.pool import Pool, create_pool
 from nexus.db.runs import PostgresRunStore
+from nexus.db.usage import DailyUsage, FileOwners
 from nexus.mcp.oauth import OAuthManager, PostgresTokenStore
 from nexus.observability.logging import configure_logging, get_logger
 from nexus.observability.tracing import configure_tracing, shutdown_tracing
 from nexus.runtime import Runtime, open_document_library, open_memory_store, open_runtime
 from nexus.schedules.runner import Scheduler
-from nexus.security.auth import ensure_admin
+from nexus.security.auth import admin_ids, ensure_admin
 from nexus.security.google import LoginCodes
 from nexus.security.hardening import LoginThrottle, production_problems, security_headers
+from nexus.speech import Transcriber
 
 log = get_logger(__name__)
 
@@ -116,18 +119,23 @@ def create_app(
                 stack.push_async_callback(_cancel, sweeper)
         await checkpointer.setup()
         tokens = PostgresTokenStore(pool, settings.secret_key.get_secret_value())
+        app.state.usage = DailyUsage(pool, settings)
+        app.state.files = FileOwners(pool)
         app.state.oauth = OAuthManager(tokens, f"{settings.public_url.rstrip('/')}/oauth/callback")
         rt = await stack.enter_async_context(
             factory(
                 settings,
                 checkpointer=checkpointer,
-                audit=PostgresAuditSink(pool),
+                audit=PostgresAuditSink(pool, keep_private=settings.admin_sees_private),
                 token_store=tokens,
                 store=await open_memory_store(pool, settings),
                 documents=documents,
                 pool=pool if settings.scheduler_enabled else None,
+                files=app.state.files.add,
             )
         )
+        for admin in await admin_ids(pool):
+            rt.hub.note_user(admin, True)
         run_store = PostgresRunStore(pool)
         await run_store.close_stale()
         runs = RunManager(
@@ -140,7 +148,9 @@ def create_app(
         stack.push_async_callback(_cancel, warmup)
         app.state.scheduler = None
         if settings.scheduler_enabled:
-            scheduler = Scheduler(pool, runs, rt.new_turn, settings.scheduler_interval_s)
+            scheduler = Scheduler(
+                pool, runs, rt.new_turn, settings.scheduler_interval_s, usage=app.state.usage
+            )
             app.state.scheduler = scheduler
             stack.push_async_callback(scheduler.shutdown)
             loop = asyncio.create_task(scheduler.run_forever(), name="scheduler")
@@ -148,9 +158,23 @@ def create_app(
 
     if problems := production_problems(settings):
         raise RuntimeError("unsafe production settings:\n- " + "\n- ".join(problems))
-    app = FastAPI(title="Nexus", version=__version__, lifespan=lifespan)
+    public_docs = settings.env != "prod"  # the API's own documentation pages
+    app = FastAPI(
+        title="Hugo",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if public_docs else None,
+        redoc_url="/redoc" if public_docs else None,
+        openapi_url="/openapi.json" if public_docs else None,
+    )
     app.state.login_throttle = LoginThrottle()
     app.state.login_codes = LoginCodes()
+    app.state.transcriber = (
+        Transcriber(settings.speech_model, settings.data_dir / "models", settings.speech_language)
+        if settings.speech_model
+        else None
+    )
+    app.state.transcribing = set()
     app.middleware("http")(security_headers)
     app.add_middleware(
         CORSMiddleware,
@@ -171,6 +195,7 @@ def create_app(
     app.include_router(document_routes.router)
     app.include_router(file_routes.router)
     app.include_router(schedule_routes.router)
+    app.include_router(speech_routes.router)
     return app
 
 

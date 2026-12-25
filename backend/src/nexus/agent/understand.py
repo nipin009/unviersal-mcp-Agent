@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict, dataclass
+from datetime import date, timedelta
 from typing import Any
 
 KINDS = ("fact", "task", "chat", "writing", "concept")
@@ -73,6 +74,86 @@ _FILE_WHEREABOUTS = re.compile(
     r"|\b(?:file|document|folder|directory|resume|cv)s?\b.*\b(?:location|path|name)\b",
     re.IGNORECASE,
 )
+# An account that isn't connected is not a detail to ask for ("could you tell me the calendar
+# access?"): the answer itself says where to connect it.
+_ACCESS = re.compile(
+    r"\b(?:access|permissions?|connect(?:ed|ion)?|sign(?:ed)?[- ]?in|log[- ]?in|credentials"
+    r"|authori[sz]\w*)\b",
+    re.IGNORECASE,
+)
+# A flight search that already names both places and a day. qwen3:8b then still asked for "the
+# passenger details, return date, class preference, and budget", or "the specific date for next
+# Friday"; telling it in the prompt that these are optional made it ask for more of them.
+_FLIGHT_ROUTE = re.compile(r"\b(?:flights?|air ?fares?|fly)\b.*\bfrom\s+\w.*\bto\s+\w", re.I | re.S)
+_DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_DAY_GIVEN = re.compile(
+    r"\b(?:today|tonight|tomorrow|" + "|".join(_DAY_NAMES) + r"|\d{1,2}[/.-]\d{1,2}|\d{4}-\d\d-\d\d"
+    r"|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+    r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})\b",
+    re.IGNORECASE,
+)
+_FLIGHT_EXTRA = re.compile(
+    r"\b(?:passengers?|travell?ers?|adults|return|round|one-way|class|cabin|airlines?|budget"
+    r"|dates?|days?|times?|preferences?|specifics|details)\b",
+    re.IGNORECASE,
+)
+
+
+def _only_flight_extras(meaning: str, missing: str) -> bool:
+    """Whether everything `missing` is optional for this flight search. Anything else in it
+    (an email address to send the result to) still needs asking."""
+    if not (_FLIGHT_ROUTE.search(meaning) and _DAY_GIVEN.search(meaning)):
+        return False
+    parts = [p for p in re.split(r",|;|\band\b|\bor\b", missing) if p.strip(" .?")]
+    return bool(parts) and all(_FLIGHT_EXTRA.search(p) for p in parts)
+
+
+_COMING_DAY = re.compile(
+    rf"\b(this|next|coming|upcoming)\s+({'|'.join(_DAY_NAMES)})\b", re.IGNORECASE
+)
+
+
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_DAY_MONTH = re.compile(
+    rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({'|'.join(_MONTHS)})[a-z]*\b(?!,?\s+\d{{4}})"
+    rf"|\b({'|'.join(_MONTHS)})[a-z]*\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s+\d{{4}})",
+    re.IGNORECASE,
+)
+_AHEAD = re.compile(r"\b(?:flights?|fly|air ?fares?|book|remind)\b", re.IGNORECASE)
+
+
+def _next_year_days(request: str, today: date) -> list[str]:
+    """Days given without a year that fall next year, for requests that look ahead: in December
+    qwen3:8b searched flights "on 15 January" in the January already gone."""
+    lines = []
+    for d1, m1, m2, d2 in _DAY_MONTH.findall(request) if _AHEAD.search(request) else []:
+        month = _MONTHS.index((m1 or m2).lower()) + 1
+        try:
+            if date(today.year, month, int(d1 or d2)) < today:
+                day = date(today.year + 1, month, int(d1 or d2))
+                lines.append(f"{day.day} {day:%B} is {day:%Y-%m-%d}.")
+        except ValueError:  # 31 February, or 29 February of another year
+            continue
+    return list(dict.fromkeys(lines))
+
+
+def dates_note(request: str, today: date) -> str | None:
+    """The dates of "next Friday" and the like. The system prompt gives only today's date, and
+    qwen3:8b counts badly from it: on Friday 25 December it searched flights for "next Friday"
+    on the 25th, or asked whether that was the 28th."""
+    lines = []
+    for word, name in dict.fromkeys(
+        (w.lower(), d.lower()) for w, d in _COMING_DAY.findall(request)
+    ):
+        ahead = (_DAY_NAMES.index(name) - today.weekday()) % 7
+        if ahead == 0 and word != "this":
+            ahead = 7
+        day = today + timedelta(days=ahead)
+        lines.append(f"{word.capitalize()} {name.capitalize()} is {day:%Y-%m-%d}.")
+    lines += _next_year_days(request, today)
+    return "# Dates\n" + " ".join(lines) if lines else None
+
+
 _DETERMINERS = ("the ", "a ", "an ", "which ", "what ", "where ", "when ", "who ", "how ", "your ")
 
 
@@ -143,6 +224,10 @@ def parse_intent(text: str) -> Intent | None:
     if not changes and _FILE_WHEREABOUTS.search(missing or question):
         # where the user's own file is, or what it is called, is what the search finds:
         # qwen3:8b asked "the specific location or name of the resume file" for "find my resume"
+        missing = question = ""
+        if ambiguity == "ask":
+            ambiguity = "none"
+    if _ACCESS.search(missing) or _only_flight_extras(meaning, missing):
         missing = question = ""
         if ambiguity == "ask":
             ambiguity = "none"

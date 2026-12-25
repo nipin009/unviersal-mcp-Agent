@@ -25,9 +25,12 @@ def test_settings() -> Settings:
     return base.model_copy(
         update={
             "database_url": test_dsn,
+            "google_client_id": None,  # whatever the developer's .env turns on
+            "google_client_secret": None,
             "admin_email": ADMIN[0],
             "admin_password": SecretStr(ADMIN[1]),
             "memory_enabled": False,  # the test factory supplies an in-memory store
+            "agent_understand": False,  # nor to the "what did they mean" step
             "llm_warmup": False,  # scripted test models must not lose a reply to it
             "jwt_secret": SecretStr("x" * 48),
         }

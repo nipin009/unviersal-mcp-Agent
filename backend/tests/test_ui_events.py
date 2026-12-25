@@ -75,3 +75,17 @@ async def test_a_run_stores_times_that_the_api_returns() -> None:
         "tool_calls": [],
     }
     await runs.shutdown()
+
+
+async def test_a_faulty_answer_is_taken_off_the_screen() -> None:
+    agent, hub = _agent([AIMessage("]}", id="bad"), AIMessage("Two documents.")])
+    runs = RunManager(agent, hub, PolicyEngine())  # type: ignore[arg-type]
+    events = [e async for e in runs.start("t3", "u1", {"messages": [HumanMessage("docs?")]})]
+    shown: list[str] = []
+    for e in events:
+        if e["type"] == "message":
+            shown.append(e["message"]["id"])
+        elif e["type"] == "message_removed":
+            shown.remove(e["id"])
+    assert "bad" not in shown and len(shown) == 1
+    await runs.shutdown()

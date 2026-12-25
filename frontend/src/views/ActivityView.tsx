@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { MetricsOverview, TimelinePoint } from "../api/types";
 import { ConversationsView } from "./ConversationsView";
@@ -56,9 +56,9 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
           <div className="min-w-[min(100%,20rem)] flex-1">
             <div className="flex items-center gap-2">
               <MobileMenuButton />
-              <h1 className="display-type text-[34px] leading-tight text-fg">Activity</h1>
+              <h1 className="display-type text-[22px] leading-tight text-fg">Activity</h1>
             </div>
-            <p className="mt-0.5 text-[15px] text-fg-muted">
+            <p className="mt-0.5 text-[13px] text-fg-muted">
               {data?.scope === "all" ? "All users" : "Your runs"} · tool calls, model time, approvals and failures
             </p>
           </div>
@@ -70,14 +70,14 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                   type="button"
                   onClick={() => setDays(r.days)}
                   aria-pressed={days === r.days}
-                  className={`h-7 rounded-md px-3 text-[14px] font-medium transition-colors ${days === r.days ? "bg-surface-3 text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+                  className={`h-7 rounded-md px-3 text-[12.5px] font-medium transition-colors ${days === r.days ? "bg-surface-3 text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
                 >
                   {r.label}
                 </button>
               ))}
             </div>
             {isAdmin && (
-              <label className="flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 text-[14px] text-fg-muted select-none">
+              <label className="flex h-7 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 text-[12.5px] text-fg-muted select-none">
                 <input type="checkbox" className="accent-[var(--c-accent)]" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Only mine
               </label>
             )}
@@ -90,7 +90,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
               }}
               disabled={loading}
             >
-              {loading ? <Spinner /> : <RefreshCw size={14} />}
+              {loading ? <Spinner /> : <RefreshCw size={13} />}
             </IconButton>
           </div>
         </div>
@@ -102,7 +102,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
               role="tab"
               aria-selected={tab === k}
               onClick={() => setTab(k)}
-              className={`-mb-px border-b-2 px-3 py-2.5 text-[15px] capitalize transition-colors ${tab === k ? "border-accent font-medium text-fg" : "border-transparent text-fg-subtle hover:text-fg"}`}
+              className={`-mb-px border-b-2 px-3 py-2.5 text-[13px] capitalize transition-colors ${tab === k ? "border-accent font-medium text-fg" : "border-transparent text-fg-subtle hover:text-fg"}`}
             >
               {k}
             </button>
@@ -115,7 +115,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
           {tab === "conversations" && (
             <ConversationsView days={days} mine={mine} refreshKey={refreshKey} onOpenThread={onOpenThread} />
           )}
-          {tab === "overview" && error && <p className="rounded-lg bg-danger-soft p-2.5 text-[14px] text-danger">{error}</p>}
+          {tab === "overview" && error && <p className="rounded-lg bg-danger-soft p-2.5 text-[12.5px] text-danger">{error}</p>}
           {tab === "overview" && !data && !error && <OverviewSkeleton />}
           {tab === "overview" && data && t && (
             <>
@@ -154,9 +154,9 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                   {data.servers.length === 0 ? (
                     <Empty>No tool calls in this period.</Empty>
                   ) : (
-                    <table className="w-full text-[15px]">
+                    <table className="w-full text-[13px]">
                       <thead>
-                        <tr className="text-left text-[14px] text-fg-subtle">
+                        <tr className="text-left text-[12.5px] text-fg-subtle">
                           <th className="py-1 font-medium">Server</th>
                           <th className="py-1 text-right font-medium">Calls</th>
                           <th className="py-1 text-right font-medium">Errors</th>
@@ -173,7 +173,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                                 <span title={serverName(s.server)}>{s.server}</span>
                               </span>
                               {s.state && s.state !== "connected" && (
-                                <span className="ml-1.5 text-[14px] text-warn">({s.state.replace("_", " ")})</span>
+                                <span className="ml-1.5 text-[12.5px] text-warn">({s.state.replace("_", " ")})</span>
                               )}
                             </td>
                             <td className="py-1.5 text-right tabular-nums">{fmtNum(s.calls)}</td>
@@ -202,7 +202,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                   ) : (
                     <ul className="space-y-2">
                       {approvals.map(([decision, n]) => (
-                        <li key={decision} className="grid grid-cols-[8rem_1fr_3rem] items-center gap-2 text-[15.5px]" title={`${decision}: ${n}`}>
+                        <li key={decision} className="grid grid-cols-[8rem_1fr_3rem] items-center gap-2 text-[13.5px]" title={`${decision}: ${n}`}>
                           <span className="text-fg-muted">{DECISION_LABEL[decision] ?? decision}</span>
                           <span className="h-2.5 rounded-r bg-surface-3">
                             <span className="block h-full rounded-r bg-accent" style={{ width: `${(n / approvalMax) * 100}%` }} />
@@ -221,7 +221,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     {data.tools.map((x) => (
-                      <span key={x.tool} className="rounded-lg border border-border bg-surface-1 px-2 py-1 text-[14px]" title={`median ${fmtMs(x.p50_ms)}`}>
+                      <span key={x.tool} className="rounded-lg border border-border bg-surface-1 px-2 py-1 text-[12.5px]" title={`median ${fmtMs(x.p50_ms)}`}>
                         <span className="font-mono">{x.tool}</span> <span className="tabular-nums text-fg-subtle">×{x.calls}</span>
                         {x.errors > 0 && <span className="ml-1 text-danger">{x.errors} failed</span>}
                       </span>
@@ -232,23 +232,23 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
 
               <Section title="Recent failures">
                 {data.failures.length === 0 ? (
-                  <p className="flex items-center gap-1.5 text-[15.5px] text-fg-subtle">
-                    <CheckCircle2 size={14} className="text-ok" aria-hidden /> No failures in this period.
+                  <p className="flex items-center gap-1.5 text-[13.5px] text-fg-subtle">
+                    <CheckCircle2 size={13} className="text-ok" aria-hidden /> No failures in this period.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-border text-[15.5px]">
+                  <ul className="divide-y divide-border text-[13.5px]">
                     {data.failures.map((f, i) => (
                       <li key={i} className="flex items-start gap-3 py-2">
-                        <span className="w-28 shrink-0 text-[14px] text-fg-subtle">{new Date(f.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</span>
+                        <span className="w-28 shrink-0 text-[12.5px] text-fg-subtle">{new Date(f.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <Badge tone="danger">{f.kind === "run" ? "run failed" : "tool error"}</Badge>
-                            {f.tool && <span className="font-mono text-[14px]">{f.tool}</span>}
+                            {f.tool && <span className="font-mono text-[12.5px]">{f.tool}</span>}
                           </div>
-                          <p className="mt-0.5 line-clamp-2 text-[14px] text-fg-muted">{f.error || "(no message)"}</p>
+                          <p className="mt-0.5 line-clamp-2 text-[12.5px] text-fg-muted">{f.error || "(no message)"}</p>
                         </div>
                         {f.thread_id && (
-                          <button type="button" className="shrink-0 text-[14px] text-accent-fg hover:underline" onClick={() => onOpenThread(f.thread_id!)}>
+                          <button type="button" className="shrink-0 text-[12.5px] text-accent-fg hover:underline" onClick={() => onOpenThread(f.thread_id!)}>
                             Open chat
                           </button>
                         )}
@@ -277,9 +277,9 @@ const DECISION_LABEL: Record<string, string> = {
 function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
     <div className="rounded-2xl bg-surface-1 p-4">
-      <div className="text-[14px] text-fg-subtle">{label}</div>
-      <div className="mt-1.5 text-[22px] font-semibold tracking-[-0.02em] text-fg tabular-nums">{value}</div>
-      <div className="mt-0.5 text-[13px] text-fg-subtle">{sub}</div>
+      <div className="text-[12.5px] text-fg-subtle">{label}</div>
+      <div className="mt-1.5 text-[17px] font-semibold tracking-[-0.02em] text-fg tabular-nums">{value}</div>
+      <div className="mt-0.5 text-[12px] text-fg-subtle">{sub}</div>
     </div>
   );
 }
@@ -287,8 +287,8 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section>
-      <h3 className="text-[15.5px] font-semibold text-fg">{title}</h3>
-      {hint && <p className="mb-2 text-[14px] text-fg-subtle">{hint}</p>}
+      <h3 className="text-[13.5px] font-semibold text-fg">{title}</h3>
+      {hint && <p className="mb-2 text-[12.5px] text-fg-subtle">{hint}</p>}
       <div className={hint ? "" : "mt-2"}>{children}</div>
     </section>
   );
@@ -309,28 +309,35 @@ function OverviewSkeleton() {
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="text-[15.5px] text-fg-subtle">{children}</p>;
+  return <p className="text-[13.5px] text-fg-subtle">{children}</p>;
 }
 
 function Timeline({ points, bucket }: { points: TimelinePoint[]; bucket: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...points.map((p) => p.runs));
-  const W = 720;
-  const H = 140;
+  // Drawn at its real width, so the labels keep their size on any screen.
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(720);
+  useEffect(() => {
+    const watch = new ResizeObserver(([e]) => e && setW(Math.max(200, Math.round(e.contentRect.width))));
+    if (box.current) watch.observe(box.current);
+    return () => watch.disconnect();
+  }, []);
+  const H = 150;
   const slot = W / Math.max(points.length, 1);
-  const bar = Math.max(2, Math.min(28, slot - 2));
+  const bar = Math.max(2, Math.min(22, slot - 2));
   const label = (iso: string) =>
     new Date(iso).toLocaleString([], bucket === "hour" ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" });
-  const tickEvery = Math.ceil(points.length / 8);
+  const tickEvery = Math.max(1, Math.ceil(points.length / Math.min(8, Math.floor(W / 56))));
   const h = hover != null ? points[hover] : null;
 
   return (
-    <div className="relative">
+    <div ref={box} className="relative">
       <svg viewBox={`0 0 ${W} ${H + 20}`} className="w-full" role="img" aria-label={`Runs per ${bucket}`} onMouseLeave={() => setHover(null)}>
         {[0.5, 1].map((f) => (
           <g key={f}>
             <line x1={0} x2={W} y1={H - H * f} y2={H - H * f} className="stroke-[var(--c-border)]" strokeWidth={1} />
-            <text x={0} y={H - H * f + 11} className="fill-[var(--c-fg-subtle)] text-[12px]">
+            <text x={0} y={H - H * f + 11} className="fill-[var(--c-fg-subtle)] text-[11px]">
               {Math.round(max * f)}
             </text>
           </g>
@@ -350,7 +357,7 @@ function Timeline({ points, bucket }: { points: TimelinePoint[]; bucket: string 
                 </>
               )}
               {i % tickEvery === 0 && (
-                <text x={i * slot + slot / 2} y={H + 14} textAnchor="middle" className="fill-[var(--c-fg-subtle)] text-[12px]">
+                <text x={i * slot + slot / 2} y={H + 14} textAnchor="middle" className="fill-[var(--c-fg-subtle)] text-[11px]">
                   {label(p.t)}
                 </text>
               )}
@@ -360,7 +367,7 @@ function Timeline({ points, bucket }: { points: TimelinePoint[]; bucket: string 
       </svg>
       {h && hover != null && (
         <div
-          className="pointer-events-none absolute top-0 z-10 rounded-lg border border-border-strong bg-surface-1 px-2.5 py-1.5 text-[14px] shadow-[var(--shadow-pop)]"
+          className="pointer-events-none absolute top-0 z-10 rounded-lg border border-border-strong bg-surface-1 px-2.5 py-1.5 text-[12.5px] shadow-[var(--shadow-pop)]"
           style={{ left: `${Math.min(((hover + 0.5) / points.length) * 100, 80)}%` }}
         >
           <div className="font-medium">{new Date(h.t).toLocaleString([], bucket === "hour" ? { dateStyle: "short", timeStyle: "short" } : { dateStyle: "medium" })}</div>

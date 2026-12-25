@@ -315,6 +315,25 @@ async def _check_directions(o: Outcome, t: Truth) -> list[str]:
     return errs
 
 
+async def _check_flights(o: Outcome, t: Truth) -> list[str]:
+    errs = _used(o, "flights__search-flight")
+    day = _flight_day()
+    dates = [a.get("departureDate") for name, a in o.calls if name == "flights__search-flight"]
+    if dates and f"{day:%d/%m/%Y}" not in dates:
+        errs.append(f"searched {dates}, not {day:%d/%m/%Y}")
+    if not any(n > 500 for n in _numbers(o.answer)):  # fares change by the minute
+        errs.append("answer gives no fare in rupees")
+    return errs
+
+
+def _flight_day() -> dt.date:
+    return dt.date.today() + dt.timedelta(days=30)
+
+
+async def _check_repo(o: Outcome, t: Truth) -> list[str]:
+    return _used(o, "deepwiki__ask_wiki_question") + _has(o.answer, "compile")
+
+
 async def _check_chart(o: Outcome, t: Truth) -> list[str]:
     totals: dict[str, float] = t.db["sales_totals"]
     charts = [a for name, a in o.calls if name == "reports__make_chart"]
@@ -563,6 +582,20 @@ TASKS = [
         ["maps", "network"],
     ),
     Task(
+        "flights",
+        f"Find the cheapest flight from Delhi to Mumbai on {_flight_day():%d %B %Y}, with the "
+        "price in rupees.",
+        _check_flights,
+        ["flights", "network"],
+    ),
+    Task(
+        "repo_wiki",
+        "Ask DeepWiki about the GitHub repository langchain-ai/langgraph: which method turns a "
+        "StateGraph into something that can be run?",
+        _check_repo,
+        ["deepwiki", "network"],
+    ),
+    Task(
         "data_file",
         "The file eval/sales.csv in my workspace has sales records. Which region had the "
         "highest total sales amount, and what was that total?",
@@ -658,6 +691,8 @@ async def check_selection(
         eval_user = str(admin["id"]) if admin else None
         async with open_runtime(settings, checkpointer=InMemorySaver(), pool=pool) as rt:
             servers = set(rt.hub.server_descriptions())
+            if eval_user:
+                rt.hub.note_user(eval_user, True)
             results = []
             for task in tasks:
                 user = eval_user if "schedules" in task.tags else None
@@ -689,6 +724,8 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
     }
     started = time.perf_counter()
     decision = "approve" if task.approve else "reject"
+    # The user's own accounts (Google Tasks, Gmail, ...): an eval never changes them.
+    accounts = {name for name, s in rt.hub.servers.items() if s.config.auth == "oauth"}
     for text in [*task.before, task.request]:
         started = time.perf_counter()  # the last turn is timed
         inp: Any = rt.new_turn(text)
@@ -698,7 +735,14 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
             if not state.interrupts:
                 break
             requests = state.interrupts[0].value["requests"]
-            inp = Command(resume={r["tool_call_id"]: {"decision": decision} for r in requests})
+            inp = Command(
+                resume={
+                    r["tool_call_id"]: {
+                        "decision": "reject" if r.get("server") in accounts else decision
+                    }
+                    for r in requests
+                }
+            )
     everything = state.values["messages"]
     # the last turn starts at the user's last message (nudges are human messages too)
     last = max(
@@ -761,6 +805,8 @@ async def run_evals(
     async with open_runtime(
         settings, checkpointer=InMemorySaver(), documents=documents, pool=pool
     ) as rt:
+        if truth.db["eval_user"]:
+            rt.hub.note_user(truth.db["eval_user"], True)
         for task in tasks:
             for i in range(repeat):
                 _reset_side_effects(settings)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-SYSTEM_TEMPLATE = """You are Nexus, a capable AI assistant that gets real work done by calling \
+SYSTEM_TEMPLATE = """You are Hugo, a capable AI assistant that gets real work done by calling \
 tools provided by connected MCP servers.
 
 Current date: {date} ({timezone}, {weekday}).
@@ -39,11 +39,19 @@ You are shown the tools most relevant to this request, not every tool that exist
 need a capability you don't see, call find_tools with a short description of it."""
 
 
+NOT_CONNECTED_NOTE = """
+
+The user has not connected these accounts of theirs: {servers}. If a request needs one of them, \
+don't guess or look elsewhere: say it isn't connected yet and that they can connect it on the \
+Integrations page."""
+
+
 def build_system_prompt(
     server_instructions: dict[str, str],
     *,
     timezone: str = "UTC",
     partial_tools: bool = False,
+    not_connected: list[str] | None = None,
 ) -> str:
     """The stable part of the prompt. It must not change between messages of a conversation
     (only the date, no clock, no per-message retrieval): local servers like Ollama then reuse
@@ -61,6 +69,8 @@ def build_system_prompt(
     )
     if partial_tools:
         prompt += TOOLS_SUBSET_NOTE
+    if not_connected:
+        prompt += NOT_CONNECTED_NOTE.format(servers=", ".join(not_connected))
     return prompt
 
 

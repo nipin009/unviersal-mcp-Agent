@@ -7,6 +7,8 @@ interface AuthState {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  /** Save changes to the user's own profile. */
+  updateProfile: (changes: { display_name?: string; avatar?: string | null }) => Promise<void>;
   /** Why the last Google sign-in failed (shown on the login page). */
   loginError: string | null;
 }
@@ -61,7 +63,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.user);
   }, []);
 
-  return <AuthContext value={{ user, loading, login, logout, loginError }}>{children}</AuthContext>;
+  const updateProfile = useCallback(async (changes: { display_name?: string; avatar?: string | null }) => setUser(await api.updateMe(changes)), []);
+
+  return <AuthContext value={{ user, loading, login, logout, updateProfile, loginError }}>{children}</AuthContext>;
 }
 
 export function useAuth(): AuthState {

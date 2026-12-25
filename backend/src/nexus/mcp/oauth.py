@@ -2,7 +2,7 @@
 
 Two halves:
 
-* **Connect** (`OAuthManager`): an admin clicks "Connect". We discover the server's protected
+* **Connect** (`OAuthManager`): a user clicks "Connect". We discover the server's protected
   resource metadata (RFC 9728) and its authorization server metadata (RFC 8414), register a
   client dynamically (RFC 7591) or use a pre-registered one from config, build an authorization
   URL with PKCE (S256) + state (+ RFC 8707 `resource`), and later complete the code exchange
@@ -13,7 +13,10 @@ Two halves:
   fails it raises `AuthorizationRequired` and the server shows as "needs_auth".
 
 Grants are stored encrypted (Fernet, key = NEXUS_SECRET_KEY) and are owned by the user who
-connected them; only that user's runs can use the server's tools.
+connected them: every user has their own account on a server, and only that user's runs use it.
+
+A sign-in is bound to the browser that started it (`browser`, a cookie). Otherwise someone could
+start one, send the provider's link to another person, and receive that person's account.
 """
 
 from __future__ import annotations
@@ -105,24 +108,32 @@ def _expiry(expires_in: int | None) -> float | None:
 
 # --------------------------------------------------------------------------- storage
 class TokenStore(Protocol):
-    async def load(self, server: str) -> Grant | None: ...
+    """Grants by server and owner: every user has their own account on a server."""
+
+    async def load(self, server: str, owner: str | None) -> Grant | None: ...
     async def save(self, grant: Grant) -> None: ...
-    async def delete(self, server: str) -> None: ...
+    async def delete(self, server: str, owner: str | None) -> None: ...
+    async def accounts(self, owner: str | None) -> list[tuple[str, str | None]]:
+        """(server, owner) of a user's grants; for None, the local operator, the admins'."""
+        ...
 
 
 class MemoryTokenStore:
     def __init__(self) -> None:
-        self._grants: dict[str, Grant] = {}
+        self._grants: dict[tuple[str, str | None], Grant] = {}
 
-    async def load(self, server: str) -> Grant | None:
-        g = self._grants.get(server)
+    async def load(self, server: str, owner: str | None) -> Grant | None:
+        g = self._grants.get((server, owner))
         return g.model_copy(deep=True) if g else None
 
     async def save(self, grant: Grant) -> None:
-        self._grants[grant.server] = grant.model_copy(deep=True)
+        self._grants[grant.server, grant.owner_user_id] = grant.model_copy(deep=True)
 
-    async def delete(self, server: str) -> None:
-        self._grants.pop(server, None)
+    async def delete(self, server: str, owner: str | None) -> None:
+        self._grants.pop((server, owner), None)
+
+    async def accounts(self, owner: str | None) -> list[tuple[str, str | None]]:
+        return [k for k in self._grants if k[1] == owner]
 
 
 class PostgresTokenStore:
@@ -134,34 +145,64 @@ class PostgresTokenStore:
         self._pool = pool
         self._fernet = Fernet(secret_key.encode())
 
-    async def load(self, server: str) -> Grant | None:
+    async def load(self, server: str, owner: str | None) -> Grant | None:
         async with self._pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT ciphertext FROM oauth_grants WHERE server = %s", (server,)
+                "SELECT ciphertext FROM oauth_grants "
+                "WHERE server = %s AND owner_user_id IS NOT DISTINCT FROM %s::uuid",
+                (server, owner),
             )
             row = await cur.fetchone()
         if row is None:
             return None
         try:
-            return Grant.model_validate_json(self._fernet.decrypt(bytes(row["ciphertext"])))
+            grant = Grant.model_validate_json(self._fernet.decrypt(bytes(row["ciphertext"])))
         except (InvalidToken, ValidationError) as exc:
             # Wrong/rotated key or an old format: treat as not connected, never crash startup.
             log.warning("oauth_grant_unreadable", server=server, error=type(exc).__name__)
             return None
+        if grant.owner_user_id != owner or grant.server != server:
+            # The encrypted part says whose it is: a row moved to another user is refused.
+            log.error("oauth_grant_wrong_owner", server=server)
+            return None
+        return grant
 
     async def save(self, grant: Grant) -> None:
         blob = self._fernet.encrypt(grant.model_dump_json().encode())
         async with self._pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO oauth_grants (server, owner_user_id, ciphertext) VALUES (%s, %s, %s) "
-                "ON CONFLICT (server) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, "
+                "ON CONFLICT (server, owner_user_id) DO UPDATE SET "
                 "ciphertext = EXCLUDED.ciphertext, updated_at = now()",
                 (grant.server, grant.owner_user_id, blob),
             )
 
-    async def delete(self, server: str) -> None:
+    async def delete(self, server: str, owner: str | None) -> None:
         async with self._pool.connection() as conn:
-            await conn.execute("DELETE FROM oauth_grants WHERE server = %s", (server,))
+            await conn.execute(
+                "DELETE FROM oauth_grants "
+                "WHERE server = %s AND owner_user_id IS NOT DISTINCT FROM %s::uuid",
+                (server, owner),
+            )
+
+    async def accounts(self, owner: str | None) -> list[tuple[str, str | None]]:
+        async with self._pool.connection() as conn:
+            if owner is None:
+                cur = await conn.execute(
+                    "SELECT server, owner_user_id FROM oauth_grants WHERE owner_user_id IS NULL "
+                    "OR owner_user_id IN (SELECT id FROM users WHERE is_admin) ORDER BY created_at"
+                )
+            else:
+                cur = await conn.execute(
+                    "SELECT server, owner_user_id FROM oauth_grants "
+                    "WHERE owner_user_id = %s::uuid ORDER BY created_at",
+                    (owner,),
+                )
+            rows = await cur.fetchall()
+        return [
+            (str(r["server"]), str(r["owner_user_id"]) if r["owner_user_id"] else None)
+            for r in rows
+        ]
 
 
 # --------------------------------------------------------------------------- runtime auth
@@ -230,6 +271,7 @@ class _Pending:
     resource: str | None
     redirect_uri: str
     created: float
+    browser: str | None = None  # secret of the browser that started the sign-in
 
 
 def _pkce() -> tuple[str, str]:
@@ -245,7 +287,7 @@ class OAuthManager:
         redirect_uri: str,
         *,
         http: httpx2.AsyncBaseTransport | None = None,
-        client_name: str = "Nexus",
+        client_name: str = "Hugo",
     ) -> None:
         self.store = store
         self.redirect_uri = redirect_uri
@@ -262,7 +304,12 @@ class OAuthManager:
 
     # ------------------------------------------------------------------ begin
     async def begin(
-        self, server: str, server_url: str, cfg: OAuthClientConfig, owner_user_id: str | None
+        self,
+        server: str,
+        server_url: str,
+        cfg: OAuthClientConfig,
+        owner_user_id: str | None,
+        browser: str | None = None,
     ) -> str:
         """Discover, register and return the URL the user must open to grant access."""
         self._prune()
@@ -304,6 +351,7 @@ class OAuthManager:
             resource=resource,
             redirect_uri=self.redirect_uri,
             created=time.time(),
+            browser=browser,
         )
         log.info("oauth_flow_started", server=server, issuer=str(asm.issuer), dcr=not cfg.client_id)
         return f"{asm.authorization_endpoint}?{urlencode(params)}"
@@ -399,11 +447,20 @@ class OAuthManager:
         iss: str | None = None,
         error: str | None = None,
         error_description: str | None = None,
+        browser: str | None = None,
     ) -> Grant:
         self._prune()
         pending = self._pending.pop(state, None)
         if pending is None:
             raise OAuthError("unknown or expired sign-in attempt; start again")
+        if pending.browser is not None and not secrets.compare_digest(
+            pending.browser, browser or ""
+        ):
+            log.warning("oauth_other_browser", server=pending.server)
+            raise OAuthError(
+                "this sign-in was started in another browser. If someone sent you the link, "
+                "close this page: it would have given them your account"
+            )
         if error:
             raise OAuthError(f"{pending.server}: {error} {error_description or ''}".strip())
         if not code:
@@ -449,9 +506,9 @@ class OAuthManager:
         log.info("oauth_connected", server=pending.server, scopes=tokens.scope)
         return grant
 
-    async def disconnect(self, server: str) -> None:
-        grant = await self.store.load(server)
-        await self.store.delete(server)
+    async def disconnect(self, server: str, owner: str | None) -> None:
+        grant = await self.store.load(server, owner)
+        await self.store.delete(server, owner)
         if grant and grant.oauth_metadata.revocation_endpoint:
             # Best effort: tell the provider to revoke (RFC 7009).
             token = grant.tokens.refresh_token or grant.tokens.access_token

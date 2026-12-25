@@ -8,6 +8,7 @@ export interface User {
   email: string;
   display_name: string;
   is_admin: boolean;
+  avatar: string | null; // data URL
 }
 
 export interface Thread {
@@ -181,6 +182,8 @@ export interface ToolCallActivity {
   duration_ms: number | null;
   error: string | null;
   args: string | null;
+  result: string | null; // the start of what it returned; null when hidden or not kept
+  private: boolean; // it read the person's own data (mail, files, uploads)
 }
 
 export interface TurnActivity {
@@ -191,6 +194,7 @@ export interface TurnActivity {
   duration_ms: number | null;
   input: string | null;
   output: string | null;
+  hidden: boolean; // another person's answer that may hold their own data
   llm_calls: number;
   model: string | null;
   llm_ms: number | null;
@@ -317,6 +321,7 @@ export type RunEvent =
   | { type: "tool_call"; id: string; name: string; args: Record<string, unknown>; server: string | null; risk: Risk | null }
   | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean; images?: string[]; payment?: Payment | null; cards?: ResultCards | null; map?: MapData | null }
   | { type: "message"; message: Message }
+  | { type: "message_removed"; id: string } // a faulty answer: the model is asked again
   | { type: "approval_required"; requests: ApprovalRequestItem[] }
   | { type: "error"; message: string }
   | { type: "done"; status: "completed" | "awaiting_approval" | "error" | "cancelled" };
@@ -336,4 +341,10 @@ export interface Schedule {
   last_thread_id: string | null;
   last_status: string | null;
   created_at: string;
+}
+
+export interface AuthProviders {
+  password: boolean;
+  google: boolean;
+  admin_sees_private: boolean; // the admin's Activity page shows answers from linked accounts and files too
 }

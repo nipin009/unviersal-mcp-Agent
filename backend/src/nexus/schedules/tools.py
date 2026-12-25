@@ -41,7 +41,7 @@ def wants_schedule(request: str) -> bool:
 
 _TOOLS: dict[str, tuple[str, dict[str, Any], ToolAnnotations]] = {
     "create": (
-        "Schedule a task that Nexus runs by itself at a set time, repeating (e.g. every "
+        "Schedule a task that Hugo runs by itself at a set time, repeating (e.g. every "
         "weekday at 08:00) or once later (a reminder); each run's answer appears as a new "
         "conversation. Use it when the user asks for something regularly ('every morning', "
         "'each Monday', 'daily at 6 pm') or to be reminded ('remind me tomorrow at 9 to ...', "
@@ -110,8 +110,9 @@ def _brief(s: dict[str, Any]) -> dict[str, Any]:
 
 class ScheduleTools:
     name = NAME
+    private_data = False
     description = (
-        "Scheduled tasks and reminders: requests Nexus runs by itself at set times (daily, on "
+        "Scheduled tasks and reminders: requests Hugo runs by itself at set times (daily, on "
         "weekdays, on chosen days, or once later), each answer in a new conversation."
     )
     instructions = ""

@@ -21,11 +21,15 @@ from nexus_core.datafiles import DataError, DataFiles
 from nexus_core.sandbox import Sandbox, SandboxError
 
 WORKSPACE = Path(os.environ.get("NEXUS_ANALYSIS_WORKSPACE") or Path.cwd()).resolve()
+# "none": computation only, for a server shared with people who must not read the files.
+NO_FILES = os.environ.get("NEXUS_ANALYSIS_WORKSPACE", "").strip().lower() == "none"
 
 mcp = MCPServer(
     name="analysis",
     version=__version__,
-    instructions=(
+    instructions="Exact computation: run_python runs Python code. There are no files to read."
+    if NO_FILES
+    else (
         f"Computation and data analysis. The workspace folder is {WORKSPACE}; relative paths "
         "start there, and files can only be read. For a data file (CSV, Excel, Parquet, JSON), "
         "call describe_data_file first, then answer with query_data_files (SQL). Use "
@@ -39,13 +43,15 @@ _data: DataFiles | None = None
 def sandbox() -> Sandbox:
     global _sandbox
     if _sandbox is None:
-        _sandbox = Sandbox(WORKSPACE if WORKSPACE.is_dir() else None)
+        _sandbox = Sandbox(WORKSPACE if WORKSPACE.is_dir() and not NO_FILES else None)
     return _sandbox
 
 
 def data() -> DataFiles:
     global _data
     if _data is None:
+        if NO_FILES:
+            raise ToolError("this server has no files")
         if not WORKSPACE.is_dir():
             raise ToolError(f"the workspace folder {WORKSPACE} does not exist")
         os.chdir(WORKSPACE)  # DuckDB resolves relative paths from the working directory

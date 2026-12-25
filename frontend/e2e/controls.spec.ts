@@ -1,13 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { env, newChat } from "./env";
+import { newChat, signIn } from "./env";
 
 const SHOTS = process.env.E2E_SCREENSHOTS; // optional dir for review screenshots
 
 test("stop a reply, regenerate, edit the last message, search conversations", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
-  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signIn(page);
   await newChat(page);
   const chat = page.getByTestId("chat");
   const answers = page.getByTestId("assistant-message");

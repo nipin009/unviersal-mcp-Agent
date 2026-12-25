@@ -37,15 +37,28 @@ class Settings(BaseSettings):
     # user on first sign-in; it is an admin only if its email is NEXUS_ADMIN_EMAIL.
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
-    # Who may sign in with Google: any account when both are empty, else accounts whose email
-    # is listed or whose domain (the part after @) is listed.
+    # Who may sign in with Google: NEXUS_ADMIN_EMAIL, plus accounts whose email is listed or
+    # whose domain (the part after @) is listed. Both empty = the admin only.
     google_allowed_emails: list[str] = []
     google_allowed_domains: list[str] = []
+    # Let any Google account in. Non-admins reach only the tools marked `guest_tools` in the
+    # server list, and at most NEXUS_USER_DAILY_MESSAGES questions a day.
+    google_allow_anyone: bool = False
     # The email + password form. Off for a public demo where everyone signs in with Google.
     password_login: bool = True
-    # Messages a non-admin user may send per 24 hours (0 = unlimited): a public demo shares one
-    # model API key between everyone.
-    user_daily_messages: int = 0
+    # What each non-admin user may do per day (0 = unlimited; admins always are): questions
+    # (messages, retries, scheduled tasks), file uploads and voice messages. Everyone shares one
+    # model API key and one machine. A day starts at midnight in NEXUS_AGENT_TIMEZONE.
+    user_daily_messages: int = 10
+    user_daily_uploads: int = 10
+    user_daily_voice: int = 30
+    # Questions all non-admin users together may ask per day (0 = no such limit): the per-user
+    # limit doesn't stop one person with many Google accounts.
+    guests_daily_messages: int = 0
+    # Whether an admin's Activity page shows answers and tool results that hold other users' own
+    # data (linked accounts, uploads). Users are told, and agree before linking an account.
+    # Off: those are hidden, and such results are not stored. Admins can never use the accounts.
+    admin_sees_private: bool = True
     # Files non-admin users upload are deleted after this many hours (0 = kept).
     upload_retention_hours: int = 0
 
@@ -77,6 +90,10 @@ class Settings(BaseSettings):
     # request is retried (once). They normally answer within 1-3 s; without a limit a stalled
     # request was waited on for over a minute.
     llm_timeout_s: float = 10.0
+    # Gemini: seconds without the first token before a spare request goes out (at most two; the
+    # first to answer is used). About one request in four hangs for 3-12 s while an identical one
+    # is answered in half a second. 0 = never.
+    llm_spare_after_s: float = 1.5
     # Ollama: seconds without a response byte before a call fails. Long on purpose (a cold read
     # of a full prompt can take over a minute on a laptop); it only stops a stuck Ollama from
     # hanging a conversation forever.
@@ -124,6 +141,11 @@ class Settings(BaseSettings):
     # "google_genai:gemini-3.1-flash-lite" (pictures then go to Google).
     vision_model: str = "ollama:qwen3-vl:8b-instruct"
     vision_keep_alive_s: int = 600  # how long Ollama keeps the vision model loaded after use
+    # Voice messages: a Whisper model that runs locally (faster-whisper: tiny, base, small,
+    # medium, large-v3-turbo), downloaded to data/models on first use. auto = large-v3-turbo on
+    # an Apple Silicon Mac's GPU, small on a CPU. Empty = off.
+    speech_model: str = "auto"
+    speech_language: str = ""  # e.g. "en" or "hi"; empty = detected in each recording
     # Observability: OTLP/HTTP traces endpoint, e.g. Phoenix http://localhost:6006/v1/traces.
     otel_endpoint: str | None = None
     # Extra exporter headers, "k=v,k2=v2", e.g. "authorization=Bearer <phoenix api key>".

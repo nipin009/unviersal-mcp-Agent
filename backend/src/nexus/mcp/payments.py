@@ -1,6 +1,6 @@
 """UPI payments a tool started (Swiggy's place_food_order / checkout / book_table /
 place_event_order return status PENDING_PAYMENT with a `upi://pay?...` link). Claude and
-ChatGPT show Swiggy's own payment widget; Nexus shows a card instead: a QR code drawn from the
+ChatGPT show Swiggy's own payment widget; Hugo shows a card instead: a QR code drawn from the
 link (any UPI app can scan it), the amount, and a button that opens a UPI app on a phone.
 
 The QR goes under workspace/reports/images like the images tools return (`mcp/images.py`)."""
@@ -96,7 +96,7 @@ def payment_for(structured: Any, workspace: Path | None) -> dict[str, Any] | Non
 
 
 NOTE = (
-    "[Nexus is showing the user a UPI payment card with a QR code and an 'Open in UPI app' "
+    "[Hugo is showing the user a UPI payment card with a QR code and an 'Open in UPI app' "
     "button. Tell them to scan it or tap the button and pay, and that the order is not placed "
     "until the payment succeeds. Do not paste the payment link.]"
 )

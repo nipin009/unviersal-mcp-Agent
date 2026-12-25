@@ -87,7 +87,8 @@ def to_llm_tool(spec: ToolSpec) -> dict[str, Any]:
     # Full descriptions on purpose: shortening them (about 20% fewer prompt tokens) changed how
     # qwen3:8b approached SQL tasks (exploring schemas instead of following the server's
     # instructions), so the eval suite failed. Prompt caching recovers most of that cost.
-    desc = spec.description
+    # The few with a `brief` in the YAML (long texts on running the server) are the exception.
+    desc = spec.brief or spec.description
     if required_note:
         desc = desc[: MAX_DESCRIPTION - len(required_note) - 1].rstrip() + required_note
     if len(desc) > MAX_DESCRIPTION:

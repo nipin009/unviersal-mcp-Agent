@@ -98,13 +98,24 @@ SELECT decision, count(*) AS n FROM audit_log
 WHERE at >= %(since)s AND (%(uid)s::uuid IS NULL OR user_id = %(uid)s::uuid) GROUP BY 1
 """
 
-FAILURES = """
-(SELECT started_at AS at, 'run' AS kind, thread_id, NULL AS tool, NULL AS server, error,
+# An admin sees other users' questions, answers and tool results. With NEXUS_ADMIN_SEES_PRIVATE
+# off (`hide`), not what comes from a user's own data: a call that read some (mail, files,
+# uploads) is `private`, and so is every answer from then on in that conversation, since it may
+# repeat it. Searching must not reach the hidden answers either, or it would give them away.
+PRIVATE_RUN = """(%(hide)s AND r.user_id IS DISTINCT FROM %(viewer)s::uuid AND EXISTS (
+    SELECT 1 FROM audit_log p WHERE p.thread_id = r.thread_id AND p.private
+       AND p.at <= coalesce(r.ended_at, now())))"""
+
+FAILURES = f"""
+(SELECT started_at AS at, 'run' AS kind, thread_id, NULL AS tool, NULL AS server,
+        CASE WHEN {PRIVATE_RUN} THEN '(hidden: private data)' ELSE error END AS error,
         id AS run_id
-   FROM runs WHERE status = 'error' AND started_at >= %(since)s
+   FROM runs r WHERE status = 'error' AND started_at >= %(since)s
      AND (%(uid)s::uuid IS NULL OR user_id = %(uid)s::uuid))
 UNION ALL
-(SELECT at, 'tool' AS kind, thread_id, tool, server, error, run_id
+(SELECT at, 'tool' AS kind, thread_id, tool, server,
+        CASE WHEN %(hide)s AND private AND user_id IS DISTINCT FROM %(viewer)s::uuid
+             THEN '(hidden: private data)' ELSE error END AS error, run_id
    FROM audit_log WHERE status = 'error' AND at >= %(since)s
      AND (%(uid)s::uuid IS NULL OR user_id = %(uid)s::uuid))
 ORDER BY at DESC LIMIT 15
@@ -130,6 +141,8 @@ async def overview(
     params = {
         "since": since,
         "uid": uid,
+        "viewer": str(user.id),
+        "hide": not request.app.state.settings.admin_sees_private,
         "bucket": "hour" if hourly else "day",
         "step": "1 hour" if hourly else "1 day",
     }
@@ -145,7 +158,9 @@ async def overview(
     finished = (totals.get("completed") or 0) + (totals.get("errors") or 0)
     tool_ms = sum(int(s["total_ms"] or 0) for s in servers)
     live = (
-        {s["name"]: s for s in runtime(request).hub.status()} if request.app.state.runtime else {}
+        {s["name"]: s for s in runtime(request).hub.status(str(user.id))}
+        if request.app.state.runtime
+        else {}
     )
     return {
         "scope": "all" if uid is None else "mine",
@@ -202,7 +217,7 @@ async def overview(
     }
 
 
-CONV_THREADS = """
+CONV_THREADS = f"""
 SELECT t.id, t.title, t.user_id, u.email,
        max(r.started_at)                              AS last_at,
        count(r.id)                                    AS runs,
@@ -213,21 +228,23 @@ JOIN threads t ON t.id = r.thread_id
 JOIN users u ON u.id = t.user_id
 WHERE r.started_at >= %(since)s
   AND (%(uid)s::uuid IS NULL OR r.user_id = %(uid)s::uuid)
-  AND (%(q)s::text IS NULL OR t.title ILIKE %(q)s OR r.input ILIKE %(q)s OR r.output ILIKE %(q)s)
+  AND (%(q)s::text IS NULL OR t.title ILIKE %(q)s OR r.input ILIKE %(q)s
+       OR (r.output ILIKE %(q)s AND NOT {PRIVATE_RUN}))
 GROUP BY t.id, t.title, t.user_id, u.email
 ORDER BY last_at DESC
 LIMIT %(limit)s
 """
 
-CONV_RUNS = """
+CONV_RUNS = f"""
 SELECT id, thread_id, kind, status, started_at, duration_ms, input, output, llm_calls, error, model,
-       llm_ms, load_ms, prompt_ms, gen_ms, input_tokens
-FROM runs WHERE thread_id = ANY(%(threads)s::uuid[]) AND started_at >= %(since)s
+       llm_ms, load_ms, prompt_ms, gen_ms, input_tokens, {PRIVATE_RUN} AS hidden
+FROM runs r WHERE thread_id = ANY(%(threads)s::uuid[]) AND started_at >= %(since)s
 ORDER BY started_at
 """
 
 CONV_TOOLS = """
-SELECT run_id, tool, server, risk, decision, status, duration_ms, error, args
+SELECT run_id, tool, server, risk, decision, status, duration_ms, error, args, result, private,
+       (%(hide)s AND private AND user_id IS DISTINCT FROM %(viewer)s::uuid) AS hidden
 FROM audit_log WHERE run_id = ANY(%(runs)s::uuid[]) ORDER BY at, id
 """
 
@@ -242,24 +259,31 @@ async def conversations(
     limit: int = Query(30, ge=1, le=100),
 ) -> dict[str, Any]:
     """Recent conversations with each turn's request, the tools called (in order, with
-    decision, status, duration and redacted arguments) and the answer."""
+    decision, status, duration, redacted arguments and result) and the answer. An admin sees
+    every user's; what comes from their own data depends on a setting (see PRIVATE_RUN)."""
+    who = {"viewer": str(user.id), "hide": not request.app.state.settings.admin_sees_private}
     uid = None if (user.is_admin and not mine) else str(user.id)
     since = datetime.now(UTC) - timedelta(days=days)
     pattern = f"%{q.strip()}%" if q and q.strip() else None
     async with pool(request).connection() as conn:
         threads = await (
             await conn.execute(
-                CONV_THREADS, {"since": since, "uid": uid, "q": pattern, "limit": limit}
+                CONV_THREADS,
+                {"since": since, "uid": uid, "q": pattern, "limit": limit, **who},
             )
         ).fetchall()
         tids = [t["id"] for t in threads]
         runs = (
-            await (await conn.execute(CONV_RUNS, {"threads": tids, "since": since})).fetchall()
+            await (
+                await conn.execute(CONV_RUNS, {"threads": tids, "since": since, **who})
+            ).fetchall()
             if tids
             else []
         )
         rids = [r["id"] for r in runs]
-        tools = await (await conn.execute(CONV_TOOLS, {"runs": rids})).fetchall() if rids else []
+        tools = (
+            await (await conn.execute(CONV_TOOLS, {"runs": rids, **who})).fetchall() if rids else []
+        )
 
     by_run: dict[Any, list[dict[str, Any]]] = {}
     for c in tools:
@@ -271,10 +295,12 @@ async def conversations(
                 "decision": c["decision"],
                 "status": c["status"],
                 "duration_ms": c["duration_ms"],
-                "error": (c["error"] or "")[:300] or None,
+                "error": None if c["hidden"] else (c["error"] or "")[:300] or None,
                 "args": json.dumps(c["args"], ensure_ascii=False, default=str)[:300]
-                if c["args"]
+                if c["args"] and not c["hidden"]
                 else None,
+                "result": None if c["hidden"] else c["result"],
+                "private": c["private"],
             }
         )
     by_thread: dict[Any, list[dict[str, Any]]] = {}
@@ -287,7 +313,8 @@ async def conversations(
                 "started_at": r["started_at"].isoformat(),
                 "duration_ms": r["duration_ms"],
                 "input": r["input"],
-                "output": r["output"],
+                "output": None if r["hidden"] else r["output"],
+                "hidden": r["hidden"],
                 "llm_calls": r["llm_calls"],
                 "model": r["model"],
                 "llm_ms": r["llm_ms"],
@@ -295,7 +322,7 @@ async def conversations(
                 "prompt_ms": r["prompt_ms"],
                 "gen_ms": r["gen_ms"],
                 "input_tokens": r["input_tokens"],
-                "error": (r["error"] or "")[:300] or None,
+                "error": None if r["hidden"] else (r["error"] or "")[:300] or None,
                 "tools": by_run.get(r["id"], []),
             }
         )

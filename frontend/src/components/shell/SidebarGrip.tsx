@@ -20,7 +20,7 @@ export function SidebarGrip({ panel }: { panel: SidebarPanel }) {
       }}
       className="group absolute inset-y-0 -right-2 z-20 hidden w-4 cursor-col-resize touch-none items-center justify-center md:flex"
     >
-      <span className="h-11 w-1 rounded-full bg-border-strong transition-colors group-hover:bg-accent" />
+      <span className="h-full w-[2px] bg-transparent transition-colors delay-100 group-hover:bg-accent group-active:bg-accent" />
     </div>
   );
 }

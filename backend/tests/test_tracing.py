@@ -45,9 +45,11 @@ class Recorder:
 
 
 class SpyHub(FakeHub):
-    async def call_tool(self, name: str, args: dict[str, Any], timeout: float | None = None) -> Any:
+    async def call_tool(
+        self, name: str, args: dict[str, Any], timeout: float | None = None, **kwargs: Any
+    ) -> Any:
         with tracing.tool_span(name, "demo", args):
-            return await super().call_tool(name, args, timeout)
+            return await super().call_tool(name, args, timeout, **kwargs)
 
 
 async def test_run_produces_trace_and_metrics() -> None:

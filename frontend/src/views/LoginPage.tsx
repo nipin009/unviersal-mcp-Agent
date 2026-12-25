@@ -1,21 +1,92 @@
 import { ArrowRight } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import type { AuthProviders } from "../api/types";
 import { api, GOOGLE_SIGNIN_URL } from "../api/client";
-import { Logo } from "../components/shell/Logo";
-import { Button, Spinner } from "../components/ui";
+import { DemoRun } from "../components/login/DemoRun";
+import { SketchStreet } from "../components/login/SketchStreet";
+import { HugoFace } from "../components/shell/HugoFace";
+import { Button, Skeleton, Spinner } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
 
+/** Sign-in: Google first. The password form stays behind a link (or is the only way in when
+ * Google isn't set up), so a problem with Google never locks the owner out. */
 export function LoginPage() {
-  const { login, loginError } = useAuth();
-  // Until /auth/providers answers, show the password form (the long-standing default).
-  const [providers, setProviders] = useState({ password: true, google: false });
+  const { loginError } = useAuth();
+  const [providers, setProviders] = useState<AuthProviders | null>(null);
+  const [byPassword, setByPassword] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [example, setExample] = useState("Calendar");
   useEffect(() => {
-    api.authProviders().then(setProviders).catch(() => {});
+    api.authProviders().then(setProviders, () => setProviders({ password: true, google: false, admin_sees_private: true }));
+    // Back from Google with the browser's back button: the page may be restored as it was left.
+    const back = () => setLeaving(false);
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
   }, []);
+  const form = providers?.password && (byPassword || !providers.google);
+
+  return (
+    <div className="relative h-full overflow-x-hidden overflow-y-auto bg-bg lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
+      <main className="flex min-h-[calc(100svh-104px)] flex-col px-6 py-7 lg:min-h-full sm:px-12 lg:px-[clamp(48px,6vw,104px)]">
+        <div className="my-auto w-full max-w-[370px] animate-rise-in py-12">
+          <HugoFace size={64} alive className="mb-6" />
+          <h1 className="display-type text-[clamp(30px,3vw,41px)] leading-[1.07] !tracking-[-0.02em] text-fg">
+            <span className="block sm:whitespace-nowrap">Say what you need.</span> <span className="block sm:whitespace-nowrap">Hugo gets it done.</span>
+          </h1>
+          <p className="mt-4 text-[14.5px] leading-[1.5] text-fg-muted">It works through your mail, calendar, files and the web, and asks you before it sends or changes anything.</p>
+          <div className="mt-7">
+            {loginError && <ErrorNote text={loginError} />}
+            {providers === null && <Skeleton className="h-11 w-full !rounded-2xl" />}
+            {providers?.google && (
+              <a
+                href={GOOGLE_SIGNIN_URL}
+                onClick={() => setLeaving(true)}
+                aria-busy={leaving}
+                className="group flex h-11 w-full items-center gap-3 rounded-xl bg-fg pr-4 pl-1.5 text-[14px] font-semibold text-bg transition-transform duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0"
+              >
+                <span className="grid size-8 place-items-center rounded-lg bg-white">{leaving ? <Spinner className="text-[#17171b]" /> : <GoogleMark />}</span>
+                <span className="flex-1">{leaving ? "Opening Google…" : "Continue with Google"}</span>
+                <ArrowRight size={16} className="transition-transform duration-200 ease-out group-hover:translate-x-1" aria-hidden />
+              </a>
+            )}
+            {form && <PasswordForm className={providers.google ? "mt-6" : ""} />}
+            {providers?.google && providers.password && !byPassword && (
+              <button type="button" onClick={() => setByPassword(true)} className="mt-4 text-[13px] text-fg-muted underline decoration-border-strong underline-offset-4 transition-colors hover:text-fg">
+                Use a password instead
+              </button>
+            )}
+            {providers && (
+              <p className="mt-5 text-[12px] leading-[1.5] text-fg-subtle">
+                The person who runs this Hugo can see your questions, the answers and what the tools return
+                {providers.admin_sees_private ? ", including from accounts you link and files you upload." : ". What comes from your linked accounts and files is hidden from them."}
+              </p>
+            )}
+          </div>
+        </div>
+      </main>
+      <aside className="on-panel bg-panel px-6 py-8 sm:px-12 lg:px-[clamp(40px,5vw,88px)] lg:py-8">
+        <DemoRun onExample={setExample} />
+      </aside>
+      {/* On a wide screen it runs along the foot of both halves, only where there is room under
+          the content (it would lie over the password form). */}
+      <div className={`bg-panel lg:pointer-events-none lg:absolute lg:inset-x-0 lg:bottom-0 lg:hidden lg:bg-transparent ${form ? "" : "lg:[@media(min-height:740px)]:block"}`}>
+        <div className="on-panel lg:[clip-path:inset(0_0_0_48.077%)]">
+          <SketchStreet active={example} />
+        </div>
+        {/* The same street again for the plain half, in that half's colours. */}
+        <div className="absolute inset-0 hidden lg:block lg:[clip-path:inset(0_51.923%_0_0)]">
+          <SketchStreet active={example} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PasswordForm({ className }: { className: string }) {
+  const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const shownError = error ?? loginError;
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
@@ -32,60 +103,28 @@ export function LoginPage() {
   }
 
   const input =
-    "h-11 w-full rounded-xl border-[1.5px] border-border-strong bg-surface-1 px-3 text-[14px] text-fg outline-none transition-colors placeholder:text-fg-subtle focus:border-accent";
-
+    "h-10 w-full rounded-xl border border-border-strong bg-surface-1 px-3.5 text-[13.5px] text-fg outline-none transition-colors placeholder:text-fg-subtle focus:border-fg";
   return (
-    <div className="relative flex h-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto p-6">
-      <svg viewBox="0 0 1000 230" preserveAspectRatio="none" className="absolute inset-x-0 top-[6vh] h-[180px] w-full max-md:hidden" aria-hidden>
-        <path d="M0 70C50 70 80 130 140 130S260 56 320 56 430 140 500 140 610 62 680 62 790 126 860 126 950 80 1000 80" fill="none" stroke="var(--c-accent)" strokeWidth="3" vectorEffect="non-scaling-stroke" />
-      </svg>
-      <div className="relative w-full max-w-[380px] animate-rise-in">
-        <div className="mb-8 flex flex-col items-center text-center">
-          <Logo size={56} className="bg-bg" />
-          <h1 className="display-type mt-4 text-[38px] leading-tight text-fg">Sign in to Nexus</h1>
-          <p className="mt-1.5 text-[14px] text-fg-muted">Your self-hosted agent workspace</p>
-        </div>
-        <div className="space-y-4 rounded-[18px] bg-surface-1 p-6">
-          {providers.google && (
-            <a
-              href={GOOGLE_SIGNIN_URL}
-              className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl bg-surface-2 text-[16px] font-semibold text-fg transition-colors hover:bg-surface-3"
-            >
-              <GoogleMark /> Continue with Google
-            </a>
-          )}
-          {providers.google && providers.password && (
-            <div className="flex items-center gap-3 text-[13.5px] text-fg-subtle" aria-hidden>
-              <span className="h-px flex-1 bg-border" /> or with email <span className="h-px flex-1 bg-border" />
-            </div>
-          )}
-          {!providers.password && shownError && <ErrorNote text={shownError} />}
-          {providers.password && (
-        <form onSubmit={submit} className="space-y-4">
-          <label className="block space-y-1.5">
-            <span className="text-[14px] font-medium text-fg-muted">Email</span>
-            <input className={input} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-[14px] font-medium text-fg-muted">Password</span>
-            <input className={input} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </label>
-          {shownError && <ErrorNote text={shownError} />}
-          <Button variant="primary" size="lg" type="submit" className="w-full" disabled={busy}>
-            {busy ? <Spinner /> : null} Sign in {!busy && <ArrowRight size={15} />}
-          </Button>
-        </form>
-          )}
-        </div>
-        <p className="mt-6 text-center text-[15px] text-fg-muted">Runs on your machine and asks before it acts.</p>
-      </div>
-    </div>
+    <form onSubmit={submit} className={`animate-rise-in space-y-4 ${className}`}>
+      <label className="block space-y-1.5">
+        <span className="text-[13px] font-medium text-fg-muted">Email</span>
+        <input className={input} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+      </label>
+      <label className="block space-y-1.5">
+        <span className="text-[13px] font-medium text-fg-muted">Password</span>
+        <input className={input} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+      </label>
+      {error && <ErrorNote text={error} />}
+      <Button variant="primary" size="lg" type="submit" className="w-full" disabled={busy}>
+        {busy && <Spinner />} Sign in
+      </Button>
+    </form>
   );
 }
 
 function ErrorNote({ text }: { text: string }) {
   return (
-    <p className="animate-fade-in rounded-lg bg-danger-soft px-3 py-2 text-[15px] text-danger" role="alert">
+    <p className="mb-4 animate-fade-in rounded-xl bg-danger-soft px-3.5 py-2.5 text-[13.5px] text-danger" role="alert">
       {text}
     </p>
   );
@@ -94,7 +133,7 @@ function ErrorNote({ text }: { text: string }) {
 /** Google's "G" mark, as its sign-in button guidelines ask. */
 function GoogleMark() {
   return (
-    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
+    <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden>
       <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
       <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
       <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />

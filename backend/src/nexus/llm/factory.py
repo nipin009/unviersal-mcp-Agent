@@ -74,7 +74,7 @@ def create_chat_model(
         )
     elif provider == "google_genai":
         try:
-            from langchain_google_genai import ChatGoogleGenerativeAI
+            from nexus.llm.spare import GeminiWithSpare
         except ImportError as exc:
             raise LLMConfigError(f"Gemini needs langchain-google-genai: {exc}") from exc
         key = api_key(provider)
@@ -84,8 +84,13 @@ def create_chat_model(
         # make them loop. Older Gemini models get the configured temperature.
         extra: dict[str, Any] = {} if model.startswith("gemini-3") else {"temperature": temperature}
         # max_retries counts attempts here: 2 = one retry (after a timeout, 429 or 5xx).
-        return ChatGoogleGenerativeAI(
-            model=model, api_key=key, max_retries=2, timeout=settings.llm_timeout_s, **extra
+        return GeminiWithSpare(
+            model=model,
+            api_key=key,
+            max_retries=2,
+            timeout=settings.llm_timeout_s,
+            spare_after_s=settings.llm_spare_after_s,
+            **extra,
         )
     else:
         key = api_key(provider)

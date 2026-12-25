@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User, AuditEntry } from "./types";
+import type { ApprovalDecision, AuthProviders, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User, AuditEntry } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -94,7 +94,11 @@ export const api = {
   login: (email: string, password: string) =>
     request<{ access_token: string; user: User }>("POST", "/auth/login", { email, password }),
   me: () => request<User>("GET", "/auth/me"),
-  authProviders: () => request<{ password: boolean; google: boolean }>("GET", "/auth/providers"),
+  /** Today's questions; `limit` null means unlimited. */
+  usage: () => request<{ limit: number | null; used: number }>("GET", "/auth/usage"),
+  /** Change the signed-in user's own name or photo (null removes the photo). */
+  updateMe: (changes: { display_name?: string; avatar?: string | null }) => request<User>("PATCH", "/auth/me", changes),
+  authProviders: () => request<AuthProviders>("GET", "/auth/providers"),
   googleExchange: (code: string) =>
     request<{ access_token: string; user: User }>("POST", "/auth/google/exchange", { code }),
 
@@ -131,6 +135,15 @@ export const api = {
     const res = await fetch(BASE + "/documents", { method: "POST", headers: headers(false), body: form });
     if (!res.ok) throw await errorFrom(res);
     return (await res.json()) as DocumentInfo;
+  },
+  speech: () => request<{ enabled: boolean }>("GET", "/speech"),
+  /** The text of a voice recording ("" when nobody speaks). */
+  transcribe: async (recording: Blob): Promise<{ text: string }> => {
+    const form = new FormData();
+    form.append("file", recording, "voice");
+    const res = await fetch(BASE + "/speech/transcribe", { method: "POST", headers: headers(false), body: form });
+    if (!res.ok) throw await errorFrom(res);
+    return (await res.json()) as { text: string };
   },
   deleteDocument: (id: string) => request<void>("DELETE", `/documents/${id}`),
   /** The picture of an image upload, as an object URL (revoke it when done). */

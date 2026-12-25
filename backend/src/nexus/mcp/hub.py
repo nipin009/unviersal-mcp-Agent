@@ -44,6 +44,7 @@ from nexus.mcp.cache import ResultCache, cache_key, ttl_for
 from nexus.mcp.config import ServerConfig
 from nexus.mcp.local import LocalToolset
 from nexus.mcp.oauth import AuthorizationRequired, Grant, StoredGrantAuth, TokenStore
+from nexus.mcp.shorten import shorten
 from nexus.observability.logging import get_logger
 from nexus.observability.tracing import content, run_span, tool_span
 
@@ -53,6 +54,8 @@ ServerState = Literal[
     "disabled", "unavailable", "needs_auth", "connecting", "connected", "failed", "stopped"
 ]
 SEP = "__"
+NOBODY = ""  # no user at all: sees the shared servers, never anyone's account
+IDLE_S = 1800  # a user's account connections are closed after this long without use
 _SAFE = re.compile(r"[^a-zA-Z0-9_-]")
 
 
@@ -119,6 +122,7 @@ class ToolSpec:
     input_schema: dict[str, Any]
     annotations: ToolAnnotations | None
     title: str | None = None
+    brief: str | None = None  # shown to the model instead of `description`
 
     @property
     def read_only(self) -> bool:
@@ -172,6 +176,8 @@ class ServerConnection:
     breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
     token_store: TokenStore | None = None
     grant: Grant | None = None  # OAuth servers: the stored grant in use
+    owner: str | None = None  # OAuth servers: whose account this connection uses
+    used_at: float = field(default_factory=time.monotonic)
     identity_note: str | None = None  # who the connected account is (config `identity`)
 
     _client: Client | None = None
@@ -204,7 +210,9 @@ class ServerConnection:
             log.warning("mcp_server_unavailable", server=self.name, missing=cfg.missing_env)
             return
         if cfg.auth == "oauth":
-            self.grant = await self.token_store.load(self.name) if self.token_store else None
+            self.grant = (
+                await self.token_store.load(self.name, self.owner) if self.token_store else None
+            )
             if self.grant is None:
                 async with self._lock:
                     await self._stop_task()
@@ -369,6 +377,8 @@ class ServerConnection:
             schema = dict(t.input_schema or {"type": "object", "properties": {}})
             if hidden := cfg.hide_params.get(t.name):
                 schema = _hide_params(schema, hidden)
+            if texts := cfg.brief_params.get(t.name):
+                schema = _describe_params(schema, texts)
             specs[q] = ToolSpec(
                 server=self.name,
                 name=t.name,
@@ -377,6 +387,7 @@ class ServerConnection:
                 input_schema=schema,
                 annotations=t.annotations,
                 title=t.title,
+                brief=cfg.brief.get(t.name),
             )
         self.tools = specs
 
@@ -436,6 +447,15 @@ class ServerConnection:
         return result
 
 
+def _describe_params(schema: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
+    """Shorter parameter descriptions (ServerConfig.brief_params); unknown names are ignored."""
+    props = {
+        k: {**v, "description": texts[k]} if k in texts and isinstance(v, dict) else v
+        for k, v in (schema.get("properties") or {}).items()
+    }
+    return {**schema, "properties": props}
+
+
 def _hide_params(schema: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
     required = set(schema.get("required") or [])
     props = {
@@ -443,7 +463,32 @@ def _hide_params(schema: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
         for k, v in (schema.get("properties") or {}).items()
         if k not in hidden or k in required
     }
-    return {**schema, "properties": props}
+    out = {**schema, "properties": props}
+    if defs := schema.get("$defs"):  # definitions only the hidden parameters used
+        kept: dict[str, Any] = {}
+        todo = _refs(props)
+        while todo:
+            name = todo.pop()
+            if name in defs and name not in kept:
+                kept[name] = defs[name]
+                todo |= _refs(defs[name])
+        out["$defs"] = {k: v for k, v in defs.items() if k in kept}
+        if not kept:
+            del out["$defs"]
+    return out
+
+
+def _refs(node: Any) -> set[str]:
+    """Names of the `$defs` entries a JSON schema fragment refers to."""
+    if isinstance(node, list):
+        return set().union(*(_refs(x) for x in node))
+    if not isinstance(node, dict):
+        return set()
+    out = set().union(*(_refs(v) for v in node.values()))
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        out.add(ref.removeprefix("#/$defs/"))
+    return out
 
 
 def _matches(name: str, patterns: list[str]) -> bool:
@@ -483,11 +528,19 @@ class MCPHub:
     ) -> None:
         self._log_dir = log_dir
         self.token_store = token_store
+        # One connection per server; for an OAuth server only its settings and the state "sign
+        # in", since each user has an account and a connection of their own in `_accounts`.
         self._servers: dict[str, ServerConnection] = {
-            c.name: ServerConnection(c, log_dir, token_store=token_store) for c in configs
+            c.name: ServerConnection(c, log_dir) for c in configs
         }
+        self._accounts: dict[tuple[str, str | None], ServerConnection] = {}
+        self._operator: dict[str, str | None] = {}  # server -> whose account the CLI uses
+        self._opening: dict[tuple[str, str | None], asyncio.Task[None]] = {}
         self._local: dict[str, LocalToolset] = {}
         self.cache = ResultCache()
+        # Ids of the admin users. Anyone not in it is a guest, so forgetting to fill it takes
+        # tools away instead of giving them to strangers.
+        self._admins: set[str] = set()
 
     def add_local(self, toolset: LocalToolset) -> None:
         """Register an in-process tool set (see mcp/local.py)."""
@@ -499,10 +552,16 @@ class MCPHub:
     async def start(self) -> None:
         # One trace for startup, instead of a root trace per SDK initialize/list call.
         with run_span("mcp.connect", {"nexus.servers": len(self._servers)}):
-            await asyncio.gather(*(s.start() for s in self._servers.values()))
+            await asyncio.gather(
+                *(s.start() for s in self._servers.values()), self.open_accounts(None)
+            )
 
     async def stop(self) -> None:
-        await asyncio.gather(*(s.stop() for s in self._servers.values()), return_exceptions=True)
+        for task in self._opening.values():
+            task.cancel()
+        await asyncio.gather(*self._opening.values(), return_exceptions=True)
+        conns = [*self._servers.values(), *self._accounts.values()]
+        await asyncio.gather(*(s.stop() for s in conns), return_exceptions=True)
 
     async def __aenter__(self) -> MCPHub:
         await self.start()
@@ -514,7 +573,7 @@ class MCPHub:
     async def add_server(self, config: ServerConfig) -> ServerConnection:
         if config.name in self._servers:
             await self._servers[config.name].stop()
-        conn = ServerConnection(config, self._log_dir, token_store=self.token_store)
+        conn = ServerConnection(config, self._log_dir)
         self._servers[config.name] = conn
         await conn.start()
         return conn
@@ -524,39 +583,158 @@ class MCPHub:
         if conn:
             await conn.stop()
 
-    async def restart_server(self, name: str) -> ServerConnection:
+    async def restart_server(self, name: str, user_id: str | None = NOBODY) -> ServerConnection:
+        """Reconnect a server; an OAuth server with this user's own account."""
         conn = self._servers[name]
+        if self._oauth(name) and user_id != NOBODY:
+            conn = self._accounts.get((name, user_id)) or self._add_account(name, user_id)
         await conn.start()
         return conn
+
+    # ------------------------------------------------------------------ accounts
+    def _oauth(self, server: str) -> bool:
+        conn = self._servers.get(server)
+        return conn is not None and conn.config.auth == "oauth"
+
+    def _add_account(self, server: str, owner: str | None) -> ServerConnection:
+        conn = ServerConnection(
+            self._servers[server].config, self._log_dir, token_store=self.token_store, owner=owner
+        )
+        conn.state = "connecting"
+        self._accounts[server, owner] = conn
+        if owner is None or self.is_admin(owner):
+            self._operator.setdefault(server, owner)
+        return conn
+
+    def connection(self, server: str, user_id: str | None = NOBODY) -> ServerConnection | None:
+        """The connection a user's calls go through. For an OAuth server that is their own
+        account or nothing, never someone else's."""
+        if not self._oauth(server):
+            return self._servers.get(server)
+        if user_id == NOBODY:
+            return None
+        if user_id is None:  # the local operator (CLI, evals)
+            if server not in self._operator:
+                return None
+            user_id = self._operator[server]
+        return self._accounts.get((server, user_id))
+
+    async def open_accounts(self, user_id: str | None, wait_s: float | None = 20) -> None:
+        """Connect the accounts this user has signed in to, where that isn't done yet, and
+        close those nobody has used for a while. Waits at most `wait_s` (None: not at all)."""
+        if self.token_store is None or user_id == NOBODY:
+            return
+        now = time.monotonic()
+        try:
+            keys = await self.token_store.accounts(user_id)
+        except Exception as exc:  # the other tools work without
+            log.warning("mcp_accounts_unavailable", error=_describe(exc))
+            return
+        if user_id is None:
+            for server, owner in keys:
+                self._operator.setdefault(server, owner)
+        for key in keys:
+            if key[0] not in self._servers or not self._oauth(key[0]):
+                continue
+            if (conn := self._accounts.get(key)) is None:
+                conn = self._add_account(*key)
+                self._opening[key] = asyncio.create_task(
+                    self._open(key, conn), name=f"mcp-account:{key[0]}"
+                )
+            conn.used_at = now
+        for key, conn in list(self._accounts.items()):
+            operator = key[0] in self._operator and self._operator[key[0]] == key[1]
+            if not operator and now - conn.used_at > IDLE_S and key not in self._opening:
+                del self._accounts[key]
+                await conn.stop()
+        waiting = [self._opening[k] for k in keys if k in self._opening]
+        if waiting and wait_s is not None:
+            await asyncio.wait(waiting, timeout=wait_s)
+
+    async def _open(self, key: tuple[str, str | None], conn: ServerConnection) -> None:
+        try:
+            await conn.start()
+        except Exception as exc:
+            conn.state, conn.error = "failed", _describe(exc)
+        finally:
+            self._opening.pop(key, None)
+
+    async def close_account(self, server: str, owner: str | None) -> None:
+        """Forget a user's connection, after they disconnected the account."""
+        if (task := self._opening.get((server, owner))) is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if (conn := self._accounts.pop((server, owner), None)) is not None:
+            await conn.stop()
+        if server in self._operator and self._operator[server] == owner:
+            del self._operator[server]
+
+    def _connections(self, user_id: str | None) -> list[ServerConnection]:
+        found = (self.connection(name, user_id) for name in self._servers)
+        return [c for c in found if c is not None]
 
     # ------------------------------------------------------------------ discovery
     @property
     def servers(self) -> dict[str, ServerConnection]:
         return dict(self._servers)
 
-    def list_tools(self) -> list[ToolSpec]:
+    def list_tools(self, user_id: str | None = NOBODY) -> list[ToolSpec]:
+        """Tools of the shared servers and of this user's own accounts."""
         return [
             spec
-            for s in self._servers.values()
+            for s in self._connections(user_id)
             if s.state == "connected" and not s.config.backup_only
             for spec in s.tools.values()
         ] + [spec for t in self._local.values() for spec in t.tools()]
 
-    def get_tool(self, qualified_name: str) -> ToolSpec:
+    def get_tool(self, qualified_name: str, user_id: str | None = NOBODY) -> ToolSpec:
         local = self._local.get(qualified_name.split(SEP, 1)[0])
         if local is not None:
             for spec in local.tools():
                 if spec.qualified_name == qualified_name:
                     return spec
-        server = self._servers.get(qualified_name.split(SEP, 1)[0])
+        server = self.connection(qualified_name.split(SEP, 1)[0], user_id)
         if server and qualified_name in server.tools:
             return server.tools[qualified_name]
-        for s in self._servers.values():  # names may have been hashed/sanitized
+        for s in self._connections(user_id):  # names may have been hashed/sanitized
             if qualified_name in s.tools:
                 return s.tools[qualified_name]
         raise ToolNotFoundError(qualified_name)
 
-    def status(self) -> list[dict[str, Any]]:
+    def status(self, user_id: str | None = None) -> list[dict[str, Any]]:
+        """All servers, OAuth ones with this user's own account; for a guest only those with
+        tools for guests, without error details (they name hosts, paths and accounts)."""
+        if self.is_admin(user_id):
+            return self._status(user_id)
+        usable: dict[str, int] = {}
+        for spec in self.list_tools(user_id):
+            if self.allows(spec, user_id):
+                usable[spec.server] = usable.get(spec.server, 0) + 1
+        return [
+            {**s, "tools": usable.get(s["name"], 0), "error": None}
+            for s in self._status(user_id)
+            if s["name"] in usable or self.may_connect(s["name"], user_id)
+        ]
+
+    def may_connect(self, server: str, user_id: str | None) -> bool:
+        """Whether this user may sign in to the server with an account of their own."""
+        conn = self._servers.get(server)
+        if conn is None or conn.config.auth != "oauth" or conn.state in ("disabled", "unavailable"):
+            return False
+        return self.is_admin(user_id) or bool(conn.config.guest_tools)
+
+    def not_connected(self, user_id: str | None) -> list[str]:
+        """Servers this user could sign in to and hasn't (none for the local operator)."""
+        if user_id is None:
+            return []
+        out = []
+        for name in self._servers:
+            conn = self.connection(name, user_id)
+            if self.may_connect(name, user_id) and (conn is None or conn.state == "needs_auth"):
+                out.append(name)
+        return out
+
+    def _status(self, user_id: str | None) -> list[dict[str, Any]]:
         return [
             {
                 "name": s.name,
@@ -569,7 +747,7 @@ class MCPHub:
                 "auth": s.config.auth,
                 "oauth": s.grant.summary() if s.grant else None,
             }
-            for s in self._servers.values()
+            for s in (self.connection(n, user_id) or c for n, c in self._servers.items())
         ] + [
             {
                 "name": t.name,
@@ -586,11 +764,41 @@ class MCPHub:
         ]
 
     def can_use(self, server: str, user_id: str | None) -> bool:
-        """OAuth-backed servers act as the account that connected them: only that user's
-        runs may use them. `user_id=None` is the local operator (CLI)."""
+        """OAuth servers act as the account that connected them: a user needs their own.
+        `user_id=None` is the local operator (CLI)."""
+        return not self._oauth(server) or self.connection(server, user_id) is not None
+
+    def note_user(self, user_id: str, is_admin: bool) -> None:
+        """Whether this user is an admin, as the database says now."""
+        (self._admins.add if is_admin else self._admins.discard)(user_id)
+
+    def is_admin(self, user_id: str | None) -> bool:
+        """`user_id=None` is the local operator (CLI)."""
+        return user_id is None or user_id in self._admins
+
+    def allows(self, spec: ToolSpec, user_id: str | None) -> bool:
+        """Whether this user's runs may use the tool: admins all but other people's accounts,
+        guests only what the config marks as `guest_tools` (and the built-in tools, which
+        keep every user's data apart)."""
+        if not self.can_use(spec.server, user_id):
+            return False
+        if self.is_admin(user_id) or spec.server in self._local:
+            return True
+        conn = self._servers.get(spec.server)
+        return conn is not None and _matches(spec.name, conn.config.guest_tools)
+
+    def holds_private_data(self, qualified_name: str) -> bool:
+        """Whether a tool's results are the user's own data (see ServerConfig.private_data)."""
+        server, _, tool = qualified_name.partition(SEP)
+        if server in self._local:
+            return getattr(self._local[server], "private_data", True)
         conn = self._servers.get(server)
-        owner = conn.grant.owner_user_id if conn and conn.grant else None
-        return owner is None or user_id is None or owner == user_id
+        if conn is None:  # a server since removed: unknown, so careful
+            return True
+        private = conn.config.private_data
+        if conn.config.auth == "oauth" or private is True:
+            return True
+        return isinstance(private, list) and _matches(tool, private)
 
     def core_tools(self) -> dict[str, set[str]]:
         """server -> qualified names of its `core_tools` (see ServerConfig)."""
@@ -621,11 +829,15 @@ class MCPHub:
         out = {name: s.config.description for name, s in self._servers.items()}
         return out | {n: t.description for n, t in self._local.items()}
 
-    def server_instructions(self) -> dict[str, str]:
-        """Config description (operator-written, e.g. sandbox roots) + server's own instructions."""
+    def server_instructions(self, user_id: str | None = None) -> dict[str, str]:
+        """Config description (operator-written, e.g. sandbox roots) + server's own instructions,
+        of the servers this user can use: they name folders and the admin's accounts."""
         out: dict[str, str] = {}
-        for s in self._servers.values():
+        usable = {spec.server for spec in self.list_tools(user_id) if self.allows(spec, user_id)}
+        for s in self._connections(user_id):
             if s.state != "connected" or s.config.backup_only:
+                continue
+            if not self.is_admin(user_id) and s.name not in usable:
                 continue
             parts = [
                 p.strip()
@@ -645,17 +857,27 @@ class MCPHub:
         arguments: dict[str, Any],
         timeout: float | None = None,
         *,
+        user_id: str | None = NOBODY,
         input_responses: dict[str, Any] | None = None,
         request_state: str | None = None,
     ) -> CallToolResult:
-        """Run a tool. Raises ToolInputRequired when the server first needs the user's answer;
-        pass it back with `input_responses` and `request_state`."""
-        spec = self.get_tool(qualified_name)
+        """Run a tool for a user, with their own account on an OAuth server. Raises
+        ToolInputRequired when the server first needs the user's answer; pass it back with
+        `input_responses` and `request_state`."""
+        spec = self.get_tool(qualified_name, user_id)
         with tool_span(qualified_name, spec.server, arguments) as span:
             try:
                 if (local := self._local.get(spec.server)) is not None:
                     result = await asyncio.wait_for(
                         local.call(spec.name, arguments), timeout or 120
+                    )
+                elif self._oauth(spec.server):  # an account's results are never shared
+                    conn = self.connection(spec.server, user_id)
+                    if conn is None:
+                        raise AuthorizationRequired(spec.server)
+                    conn.used_at = time.monotonic()
+                    result = await self._call(
+                        spec, arguments, timeout, input_responses, request_state, conn
                     )
                 else:
                     result, cached = await self._cached_call(
@@ -727,7 +949,7 @@ class MCPHub:
         except Exception as exc:
             error = exc
         else:
-            text = result_to_text(result, backup.min_chars + 1)
+            text = result_to_text(result, 1_000_000)  # whole: only its length matters
             if not result.is_error and len(text.strip()) >= backup.min_chars:
                 return result
         if (other := await self._backup(backup, arguments, timeout)) is not None:
@@ -764,9 +986,10 @@ class MCPHub:
         timeout: float | None,
         input_responses: dict[str, Any] | None = None,
         request_state: str | None = None,
+        account: ServerConnection | None = None,
     ) -> CallToolResult:
         qualified_name = spec.qualified_name
-        conn = self._servers[spec.server]
+        conn = account or self._servers[spec.server]
         timeout = timeout or conn.config.call_timeout_s
         if conn.config.upi_qr:
             arguments = upi_by_qr(arguments)
@@ -842,6 +1065,4 @@ def result_to_text(result: CallToolResult, max_chars: int, *, images_shown: bool
         text = json.dumps(result.structured_content, ensure_ascii=False, default=str)
     if not text:
         text = "(no output)"
-    if len(text) > max_chars:
-        text = text[:max_chars] + f"\n…[truncated {len(text) - max_chars} chars]"
-    return text
+    return shorten(text, max_chars)

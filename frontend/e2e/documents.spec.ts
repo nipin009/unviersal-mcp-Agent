@@ -1,16 +1,14 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { env, newChat } from "./env";
+import { newChat, signIn } from "./env";
 
 const SHOTS = process.env.E2E_SCREENSHOTS;
 const HANDBOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "orion-handbook.pdf");
 
 test("upload a PDF, wait for indexing, chat with it", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
-  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signIn(page);
   await newChat(page);
 
   // Attach the PDF: it is read, chunked and embedded in the background.
@@ -37,9 +35,7 @@ const RECEIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixture
 
 test("attach a picture, see its preview, ask about it", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
-  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signIn(page);
   await newChat(page);
 
   // The picture's text is read (OCR) and the vision model describes it.
@@ -60,9 +56,7 @@ test("attach a picture, see its preview, ask about it", async ({ page }) => {
 
 test("the Files page lists uploads and opens their conversation", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
-  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signIn(page);
   await newChat(page);
   await page.getByTestId("file-input").setInputFiles(HANDBOOK);
   const chip = page.getByTestId("attachment").filter({ hasText: "orion-handbook.pdf" });

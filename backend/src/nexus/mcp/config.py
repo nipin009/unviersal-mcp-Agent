@@ -72,9 +72,23 @@ class ServerConfig(BaseModel):
     # tool clearly, so that questions about the world are answered from a source rather than
     # from the model's training data (which is dated, and which a small model misreads).
     fallback_tools: list[str] = Field(default_factory=list)
+    # Tools (glob patterns) that users who are not admins may use. Empty, the default, keeps a
+    # server for admins: every user shares the servers' accounts, files and network.
+    # On an OAuth server they use them with their own account, which they connect themselves.
+    guest_tools: list[str] = Field(default_factory=list)
+    # Results hold the user's own data (mail, files, code). Once a conversation has read some,
+    # opening an address the model made up needs the user's approval (see agent/exfil.py).
+    # A list names the tools it is true for (glob patterns). Servers signed in with OAuth
+    # always count.
+    private_data: bool | list[str] = False
     # tool -> optional parameters to hide from the model (simplifies schemas for small models;
     # required parameters are never hidden).
     hide_params: dict[str, list[str]] = Field(default_factory=dict)
+    # tool -> a shorter description for the model, and tool -> parameter -> the same, for tools
+    # whose own text is long and mostly about running the server. Tool selection still ranks by
+    # the original description.
+    brief: dict[str, str] = Field(default_factory=dict)
+    brief_params: dict[str, dict[str, str]] = Field(default_factory=dict)
     # The server may ask the user to confirm a call (MCP form elicitation): declare support,
     # and pause the conversation on an approval card when it asks (Google Workspace servers
     # withhold data from clients that don't).

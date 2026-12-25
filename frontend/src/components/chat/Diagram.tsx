@@ -85,10 +85,10 @@ export function Diagram({ code }: { code: string }) {
         <img src={url} alt="Diagram" className="diagram mx-auto" />
         <div className="absolute top-1.5 right-1.5 flex">
           <IconButton label={asCode ? "Hide code" : "Show code"} size="sm" onClick={() => setAsCode(!asCode)}>
-            <Code size={15} />
+            <Code size={13} />
           </IconButton>
           <IconButton label="Open full size" size="sm" onClick={() => window.open(url, "_blank", "noopener")}>
-            <Maximize2 size={14} />
+            <Maximize2 size={13} />
           </IconButton>
           <IconButton
             label="Download diagram"
@@ -100,7 +100,7 @@ export function Diagram({ code }: { code: string }) {
               a.click();
             }}
           >
-            <Download size={15} />
+            <Download size={13} />
           </IconButton>
         </div>
       </figure>

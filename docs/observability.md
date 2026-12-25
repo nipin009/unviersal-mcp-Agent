@@ -1,6 +1,6 @@
 # Observability
 
-Nexus has two layers. You need only the first.
+Hugo has two layers. You need only the first.
 
 ## 1. Activity dashboard (built in, always on)
 

@@ -13,6 +13,7 @@ from typing import Any
 from nexus.agent.runs import RunManager
 from nexus.db.pool import Pool
 from nexus.db.threads import create_thread, set_unread
+from nexus.db.usage import DailyLimitError, DailyUsage
 from nexus.observability.logging import get_logger
 from nexus.schedules import store
 from nexus.schedules.timing import zone
@@ -37,11 +38,13 @@ class Scheduler:
         runs: RunManager,
         new_turn: Callable[[str], dict[str, Any]],
         interval_s: float = 30.0,
+        usage: DailyUsage | None = None,
     ) -> None:
         self.pool = pool
         self.runs = runs
         self.new_turn = new_turn
         self.interval_s = interval_s
+        self.usage = usage
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def run_forever(self) -> None:
@@ -67,6 +70,9 @@ class Scheduler:
             # Each is already moved on to its next run: one failing must not skip the others.
             try:
                 await self.start(s, now)
+            except DailyLimitError:
+                log.info("schedule_over_daily_limit", schedule=str(s["id"]))
+                await store.record(self.pool, s["id"], None, "daily_limit")
             except Exception as exc:
                 log.warning(
                     "schedule_start_failed",
@@ -77,7 +83,10 @@ class Scheduler:
         return len(due)
 
     async def start(self, s: dict[str, Any], now: dt.datetime | None = None) -> str:
-        """Run schedule `s` now in a new conversation; returns its thread id."""
+        """Run schedule `s` now in a new conversation; returns its thread id. Counts as one of
+        a non-admin's questions of the day (DailyLimitError when none is left)."""
+        if self.usage is not None and not await self.usage.is_admin(str(s["user_id"])):
+            await self.usage.take(str(s["user_id"]))
         now = now or dt.datetime.now(dt.UTC)
         local = now.astimezone(zone(s["timezone"]))
         thread = await create_thread(

@@ -1,4 +1,4 @@
-import { ArrowLeft, Blocks, ChevronDown, KeyRound, Link2, RefreshCw, Search, Unlink, X } from "lucide-react";
+import { ArrowLeft, Blocks, ChevronDown, KeyRound, Link2, Lock, RefreshCw, Search, Unlink, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { MetricsOverview, ServerStatus, ToolInfo } from "../api/types";
@@ -44,6 +44,11 @@ export function IntegrationsView({
 }) {
   const toast = useToast();
   const confirm = useConfirm();
+  // Until the server has said otherwise, tell people the admin can see it.
+  const [adminSees, setAdminSees] = useState(true);
+  useEffect(() => {
+    api.authProviders().then((p) => setAdminSees(p.admin_sees_private), () => {});
+  }, []);
   const [servers, setServers] = useState<ServerStatus[] | null>(null);
   const [usage, setUsage] = useState<MetricsOverview["servers"]>([]);
   const [query, setQuery] = useState("");
@@ -59,17 +64,17 @@ export function IntegrationsView({
       .then((m) => setUsage(m.servers))
       .catch(() => undefined);
   }, [load]);
-  // While something connects, check again shortly.
-  useEffect(() => {
-    if (!servers?.some((s) => s.state === "connecting")) return;
-    const t = setTimeout(() => void load(), 2000);
-    return () => clearTimeout(t);
-  }, [servers, load]);
-
   const refresh = useCallback(() => {
     void load();
     onChanged();
   }, [load, onChanged]);
+
+  // While something connects, check again shortly.
+  useEffect(() => {
+    if (!servers?.some((s) => s.state === "connecting")) return;
+    const t = setTimeout(() => refresh(), 2000); // its tools too, once it is there
+    return () => clearTimeout(t);
+  }, [servers, refresh]);
 
   // OAuth: the popup posts a message when the provider sends the user back.
   useEffect(() => {
@@ -84,6 +89,15 @@ export function IntegrationsView({
   }, [refresh, toast]);
 
   async function connect(name: string) {
+    if (!isAdmin && adminSees) {
+      const ok = await confirm({
+        title: `Connect your ${serverName(name)} account?`,
+        description:
+          "Hugo uses it only in your own chats. The person who runs this Hugo can read what Hugo gets from it for you (such as messages, events or files) and its answers, in the activity log. They can't use your account.",
+        confirm: "I agree, connect",
+      });
+      if (!ok) return;
+    }
     // Opened inside the click so browsers don't block it, then pointed at the provider.
     const popup = window.open("about:blank", `nexus-oauth-${name}`, "width=560,height=720");
     setBusy(name);
@@ -109,7 +123,7 @@ export function IntegrationsView({
   async function disconnect(name: string) {
     const ok = await confirm({
       title: `Disconnect ${serverName(name)}?`,
-      description: "Nexus will forget its tokens. You can connect the account again at any time.",
+      description: "Hugo will forget its tokens. You can connect the account again at any time.",
       confirm: "Disconnect",
       danger: true,
     });
@@ -189,12 +203,12 @@ export function IntegrationsView({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <MobileMenuButton />
-              <h1 className="display-type text-[34px] leading-tight text-fg">Integrations</h1>
+              <h1 className="display-type text-[22px] leading-tight text-fg">Integrations</h1>
             </div>
-            <p className="mt-0.5 text-[15px] text-fg-muted">
+            <p className="mt-0.5 text-[13px] text-fg-muted">
               {servers ? (
                 <>
-                  {connectedCount} of {servers.length} connected · {tools.length} tools available to Nexus
+                  {connectedCount} of {servers.length} connected · {tools.length} tools available to Hugo
                 </>
               ) : (
                 "Loading…"
@@ -202,9 +216,9 @@ export function IntegrationsView({
             </p>
           </div>
           <div className="relative w-full sm:w-80">
-            <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle" />
+            <Search size={13} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle" />
             <input
-              className="h-9 w-full rounded-lg border border-border-strong bg-surface-1 pr-8 pl-9 text-[15px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
+              className="h-8 w-full rounded-lg border border-border-strong bg-surface-1 pr-8 pl-9 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-fg"
               placeholder="Search integrations and tools…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -216,7 +230,7 @@ export function IntegrationsView({
             />
             {query && (
               <button type="button" className="absolute top-1/2 right-2.5 -translate-y-1/2 text-fg-subtle hover:text-fg" onClick={() => setQuery("")} aria-label="Clear search">
-                <X size={14} />
+                <X size={13} />
               </button>
             )}
           </div>
@@ -235,7 +249,7 @@ export function IntegrationsView({
               type="button"
               onClick={() => setFilter(k)}
               aria-pressed={filter === k}
-              className={`flex h-7 items-center gap-1.5 rounded-full border px-3 text-[14px] transition-colors ${
+              className={`flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors ${
                 filter === k ? "border-transparent bg-fg text-bg" : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
               }`}
             >
@@ -263,11 +277,11 @@ export function IntegrationsView({
           {servers === null ? (
             <div className="space-y-2 p-1">
               {Array.from({ length: 7 }, (_, i) => (
-                <Skeleton key={i} className="h-14 w-full !rounded-xl" />
+                <Skeleton key={i} className="h-11 w-full !rounded-xl" />
               ))}
             </div>
           ) : visible.length === 0 ? (
-            <EmptyState icon={<Search size={18} />} title="No integrations match">
+            <EmptyState icon={<Search size={15} />} title="No integrations match">
               Try another word, or{" "}
               <button
                 type="button"
@@ -284,7 +298,7 @@ export function IntegrationsView({
           ) : (
             groups.map(([g, xs]) => (
               <div key={g} className="mb-4">
-                <div className="px-2 pb-1.5 text-[13px] font-medium text-fg-subtle">
+                <div className="px-2 pb-1.5 text-[12px] font-medium text-fg-subtle">
                   {GROUP_LABEL[g]} · {xs.length}
                 </div>
                 <div className="space-y-0.5">
@@ -305,6 +319,7 @@ export function IntegrationsView({
               tools={toolsBy.get(current.name) ?? []}
               usage={usage.find((u) => u.server === current.name)}
               isAdmin={isAdmin}
+              adminSees={adminSees}
               busy={busy === current.name}
               anyBusy={busy !== null}
               query={q}
@@ -315,8 +330,8 @@ export function IntegrationsView({
             />
           ) : (
             servers !== null && (
-              <EmptyState icon={<Blocks size={18} />} title="Select an integration">
-                See its connection, sign-in, usage and the tools it gives Nexus.
+              <EmptyState icon={<Blocks size={15} />} title="Select an integration">
+                See its connection, sign-in, usage and the tools it gives Hugo.
               </EmptyState>
             )
           )}
@@ -341,17 +356,17 @@ function ServerRow({ server: s, tools, hits, active, onClick }: { server: Server
       <ServerTile name={s.name} size="lg" className={s.state === "unavailable" || s.state === "disabled" ? "opacity-50 grayscale" : ""} />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
-          <span className="truncate text-[15px] font-medium text-fg">{serverName(s.name)}</span>
-          <span className="truncate font-mono text-[13px] text-fg-subtle">{s.name}</span>
+          <span className="truncate text-[13px] font-medium text-fg">{serverName(s.name)}</span>
+          <span className="truncate font-mono text-[12px] text-fg-subtle">{s.name}</span>
         </span>
-        <span className="mt-0.5 block truncate text-[14px] text-fg-subtle">{hits ? `${hits} matching tool${hits === 1 ? "" : "s"}` : s.description || TRANSPORT[s.transport]}</span>
+        <span className="mt-0.5 block truncate text-[12.5px] text-fg-subtle">{hits ? `${hits} matching tool${hits === 1 ? "" : "s"}` : s.description || TRANSPORT[s.transport]}</span>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
-        <span className="flex items-center gap-1.5 text-[13.5px] text-fg-muted">
+        <span className="flex items-center gap-1.5 text-[12.5px] text-fg-muted">
           <StatusDot tone={st.tone} pulse={st.pulse} />
           {st.label}
         </span>
-        {tools > 0 && <span className="text-[13px] text-fg-subtle tabular-nums">{tools} tools</span>}
+        {tools > 0 && <span className="text-[12px] text-fg-subtle tabular-nums">{tools} tools</span>}
       </span>
     </button>
   );
@@ -362,6 +377,7 @@ function ServerDetail({
   tools,
   usage,
   isAdmin,
+  adminSees,
   busy,
   anyBusy,
   query,
@@ -374,6 +390,7 @@ function ServerDetail({
   tools: ToolInfo[];
   usage: MetricsOverview["servers"][number] | undefined;
   isAdmin: boolean;
+  adminSees: boolean;
   busy: boolean;
   anyBusy: boolean;
   query: string;
@@ -384,7 +401,7 @@ function ServerDetail({
 }) {
   const [toolQuery, setToolQuery] = useState(query);
   const st = STATE[s.state];
-  const canOAuth = isAdmin && s.auth === "oauth" && s.state !== "unavailable" && s.state !== "disabled";
+  const canOAuth = s.auth === "oauth" && s.state !== "unavailable" && s.state !== "disabled";
   const canRestart = isAdmin && s.transport !== "builtin" && s.state !== "disabled" && s.state !== "unavailable" && s.state !== "needs_auth";
   const tq = toolQuery.trim().toLowerCase();
   const shownTools = tq ? tools.filter((t) => `${t.tool} ${t.title ?? ""} ${t.description}`.toLowerCase().includes(tq)) : tools;
@@ -392,15 +409,15 @@ function ServerDetail({
 
   return (
     <div className="mx-auto max-w-3xl animate-fade-in px-6 py-6" data-testid="integration-detail">
-      <button type="button" onClick={onBack} className="mb-4 flex items-center gap-1 text-[15px] text-fg-muted hover:text-fg min-[900px]:hidden">
-        <ArrowLeft size={14} /> All integrations
+      <button type="button" onClick={onBack} className="mb-4 flex items-center gap-1 text-[13px] text-fg-muted hover:text-fg min-[900px]:hidden">
+        <ArrowLeft size={13} /> All integrations
       </button>
       <div className="flex flex-wrap items-start gap-4">
-        <ServerTile name={s.name} size="lg" className="!size-12 !rounded-xl !text-base" />
+        <ServerTile name={s.name} size="lg" />
         <div className="min-w-0 flex-1">
-          <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-fg">{serverName(s.name)}</h2>
+          <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-fg">{serverName(s.name)}</h2>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-[13.5px] text-fg-subtle">{s.name}</span>
+            <span className="font-mono text-[12.5px] text-fg-subtle">{s.name}</span>
             <Badge>{TRANSPORT[s.transport]}</Badge>
             <Badge tone={s.auth === "oauth" ? "info" : "neutral"}>
               {s.auth !== "none" && <KeyRound size={11} />}
@@ -412,35 +429,39 @@ function ServerDetail({
           {canOAuth &&
             (s.oauth ? (
               <Button variant="secondary" onClick={onDisconnect} disabled={anyBusy}>
-                <Unlink size={14} /> Disconnect
+                <Unlink size={13} /> Disconnect
               </Button>
             ) : (
               <Button variant="primary" onClick={onConnect} disabled={anyBusy} data-testid={`connect-${s.name}`}>
-                {busy ? <Spinner /> : <Link2 size={14} />} Connect account
+                {busy ? <Spinner /> : <Link2 size={13} />} Connect account
               </Button>
             ))}
           {canRestart && (
             <Button variant="secondary" onClick={onRestart} disabled={anyBusy} title="Reconnect">
-              {busy ? <Spinner /> : <RefreshCw size={14} />} Reconnect
+              {busy ? <Spinner /> : <RefreshCw size={13} />} Reconnect
             </Button>
           )}
         </div>
       </div>
-      {s.description && <p className="mt-4 text-[15px] leading-relaxed text-fg-muted">{s.description}</p>}
+      {s.description && <p className="mt-4 text-[13px] leading-relaxed text-fg-muted">{s.description}</p>}
+      {s.auth === "oauth" && canOAuth && (
+        <p className="mt-3 flex items-start gap-1.5 text-[12.5px] leading-relaxed text-fg-subtle">
+          <Lock size={12} className="mt-[3px] shrink-0" aria-hidden />
+          <span>Your account works only in your own chats. {isAdmin ? "Other people connect their own, and you can't use theirs." : `Nobody else can use it. ${adminSees ? "The person who runs this Hugo can see what it reads there, and its answers, in the activity log." : "The person who runs this Hugo doesn't see what it reads there."}`}</span>
+        </p>
+      )}
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         <Card title="Status">
-          <div className="flex items-center gap-2 text-[15.5px] font-medium text-fg">
+          <div className="flex items-center gap-2 text-[13.5px] font-medium text-fg">
             <StatusDot tone={st.tone} pulse={st.pulse || s.state === "connected"} />
             {st.label}
           </div>
-          <p className="mt-1 text-[14px] text-fg-subtle">
+          <p className="mt-1 text-[12.5px] text-fg-subtle">
             {s.state === "connected"
               ? `${s.tools} tools · MCP ${s.protocol_version ?? "–"}`
               : s.state === "needs_auth"
-                ? isAdmin
-                  ? "Connect the account to give Nexus these tools."
-                  : "An admin needs to connect this account."
+                ? "Connect your own account to give Hugo these tools."
                 : s.state === "unavailable"
                   ? "Required settings are missing (see the README)."
                   : s.state === "disabled"
@@ -458,7 +479,7 @@ function ServerDetail({
               <Metric label="Median" value={fmtMs(usage.p50_ms)} />
             </div>
           ) : (
-            <p className="text-[14px] text-fg-subtle">Not used yet in this period.</p>
+            <p className="text-[12.5px] text-fg-subtle">Not used yet in this period.</p>
           )}
         </Card>
       </div>
@@ -466,14 +487,14 @@ function ServerDetail({
       {s.error && s.state !== "needs_auth" && (
         <div className="mt-3">
           <Callout tone="danger">
-            <span className="font-mono text-[14px] break-words">{s.error}</span>
+            <span className="font-mono text-[12.5px] break-words">{s.error}</span>
           </Callout>
         </div>
       )}
 
       {s.oauth && (
         <Card title="Signed in" className="mt-3">
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-[14px]">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-[12.5px]">
             <dt className="text-fg-subtle">Connected</dt>
             <dd className="text-fg">{new Date(s.oauth.connected_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</dd>
             {s.oauth.expires_at && (
@@ -489,7 +510,7 @@ function ServerDetail({
           {s.oauth.scopes.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {s.oauth.scopes.map((sc) => (
-                <span key={sc} className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[12.5px] text-fg-muted" title={sc}>
+                <span key={sc} className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-fg-muted" title={sc}>
                   {sc.replace(/^https:\/\/www\.googleapis\.com\/auth\//, "")}
                 </span>
               ))}
@@ -500,16 +521,16 @@ function ServerDetail({
 
       <section className="mt-7">
         <div className="mb-3 flex flex-wrap items-center gap-3">
-          <h3 className="text-[15.5px] font-semibold text-fg">Tools</h3>
-          <span className="text-[14px] text-fg-subtle">
+          <h3 className="text-[13.5px] font-semibold text-fg">Tools</h3>
+          <span className="text-[12.5px] text-fg-subtle">
             {tools.length} available{risky ? ` · ${risky} ask for approval` : ""}
           </span>
           <div className="flex-1" />
           {tools.length > 6 && (
             <div className="relative w-56">
-              <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-subtle" />
+              <Search size={12} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-subtle" />
               <input
-                className="h-8 w-full rounded-lg border border-border bg-surface-1 pr-2 pl-8 text-[14px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
+                className="h-7 w-full rounded-lg border border-border bg-surface-1 pr-2 pl-8 text-[12.5px] text-fg outline-none placeholder:text-fg-subtle focus:border-fg"
                 placeholder="Filter tools"
                 value={toolQuery}
                 onChange={(e) => setToolQuery(e.target.value)}
@@ -519,11 +540,11 @@ function ServerDetail({
           )}
         </div>
         {tools.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[15px] text-fg-subtle">
+          <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[13px] text-fg-subtle">
             {s.state === "connected" ? "This server offers no tools." : "Tools appear once the server is connected."}
           </p>
         ) : shownTools.length === 0 ? (
-          <p className="px-1 text-[15px] text-fg-subtle">No tools match “{toolQuery}”.</p>
+          <p className="px-1 text-[13px] text-fg-subtle">No tools match “{toolQuery}”.</p>
         ) : (
           <ul className="divide-y divide-border overflow-hidden rounded-2xl bg-surface-1">
             {shownTools.map((t) => (
@@ -544,16 +565,16 @@ function ToolRow({ tool: t }: { tool: ToolInfo }) {
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-2/60">
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="text-[15px] font-medium text-fg">{t.title ?? t.tool.replaceAll("_", " ")}</span>
-            <span className="font-mono text-[13px] text-fg-subtle">{t.tool}</span>
+            <span className="text-[13px] font-medium text-fg">{t.title ?? t.tool.replaceAll("_", " ")}</span>
+            <span className="font-mono text-[12px] text-fg-subtle">{t.tool}</span>
           </span>
-          <span className={`mt-0.5 text-[14px] leading-relaxed text-fg-muted ${open ? "block whitespace-pre-wrap" : "line-clamp-2"}`}>{t.description}</span>
-          {open && t.reason && <span className="mt-1.5 block text-[13.5px] text-fg-subtle">Policy: {t.reason}</span>}
+          <span className={`mt-0.5 text-[12.5px] leading-relaxed text-fg-muted ${open ? "block whitespace-pre-wrap" : "line-clamp-2"}`}>{t.description}</span>
+          {open && t.reason && <span className="mt-1.5 block text-[12.5px] text-fg-subtle">Policy: {t.reason}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
           {approval && <Badge tone={t.approval === "deny" ? "danger" : "neutral"}>{approval}</Badge>}
           <RiskBadge risk={t.risk} />
-          <ChevronDown size={14} className={`text-fg-subtle transition-transform ${open ? "rotate-180" : ""}`} />
+          <ChevronDown size={13} className={`text-fg-subtle transition-transform ${open ? "rotate-180" : ""}`} />
         </span>
       </button>
     </li>
@@ -563,7 +584,7 @@ function ToolRow({ tool: t }: { tool: ToolInfo }) {
 function Card({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   return (
     <div className={`rounded-2xl bg-surface-1 p-4 ${className}`}>
-      <div className="mb-2 text-[13.5px] font-medium text-fg-subtle">{title}</div>
+      <div className="mb-2 text-[12.5px] font-medium text-fg-subtle">{title}</div>
       {children}
     </div>
   );
@@ -572,8 +593,8 @@ function Card({ title, children, className = "" }: { title: string; children: Re
 function Metric({ label, value, tone }: { label: string; value: string; tone?: "danger" }) {
   return (
     <div>
-      <div className={`text-[16px] font-semibold tabular-nums ${tone === "danger" ? "text-danger" : "text-fg"}`}>{value}</div>
-      <div className="text-[13px] text-fg-subtle">{label}</div>
+      <div className={`text-[13.5px] font-semibold tabular-nums ${tone === "danger" ? "text-danger" : "text-fg"}`}>{value}</div>
+      <div className="text-[12px] text-fg-subtle">{label}</div>
     </div>
   );
 }

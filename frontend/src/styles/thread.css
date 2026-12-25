@@ -2,43 +2,43 @@
    a bead (a step) or a small knot (text). Rows are siblings, so first and last trim the line. */
 .trow {
   display: flex;
-  gap: 18px;
+  gap: 14px;
 }
 .trow-gutter {
   position: relative;
   flex: none;
-  width: 44px;
+  width: 30px;
 }
 .trow-gutter::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 20.75px;
-  width: 2.5px;
+  left: 14.25px;
+  width: 1.5px;
   background: var(--c-accent);
 }
 .trow:first-child > .trow-gutter::before {
-  top: 22px;
+  top: 15px;
 }
 .trow:last-child > .trow-gutter::before {
   bottom: auto;
-  height: 22px;
+  height: 15px;
 }
 .trow-curve {
   position: absolute;
   inset: 0;
-  width: 44px;
+  width: 30px;
   height: 100%;
   overflow: visible;
 }
 .trow-knot {
   display: none;
   position: absolute;
-  top: 9px;
-  left: 16px;
-  width: 12px;
-  height: 12px;
+  top: 7.5px;
+  left: 11.5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--c-accent);
 }
@@ -51,23 +51,23 @@
   display: block;
 }
 .trow-text:first-child .trow-curve {
-  top: 15px;
-  height: calc(100% - 15px);
+  top: 11px;
+  height: calc(100% - 11px);
 }
 .trow-text:last-child .trow-curve {
   display: none;
 }
 .trow-text:last-child:not(:first-child) > .trow-gutter::before {
   display: block;
-  height: 14px;
+  height: 10px;
 }
 
 .bead {
   position: relative;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--c-fg);
   color: var(--c-bg);
@@ -86,13 +86,13 @@
 }
 .bead-open {
   background: var(--c-bg);
-  color: var(--c-accent);
+  color: var(--c-accent-fg);
 }
 .bead-open::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 2.5px dashed var(--c-accent);
+  border: 1.5px dashed var(--c-accent);
   border-radius: 50%;
 }
 .bead-running::after {
@@ -100,15 +100,198 @@
 }
 
 .display-type {
-  font-family: "Familjen Grotesk Variable", "Instrument Sans Variable", sans-serif;
+  font-family: "Gabarito Variable", "Instrument Sans Variable", sans-serif;
   font-weight: 500;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.012em;
   text-wrap: balance;
 }
 
 /* An answer that opens with a short line and goes on: that line is the answer, so it leads. */
 .lead .prose-chat > p:first-child {
-  font-size: 17px;
-  line-height: 1.4;
+  font-size: 14.5px;
+  line-height: 1.5;
   font-weight: 600;
+}
+
+/* The thread draws itself: down each new row as the agent works, and across the start page. */
+.trow-gutter::before {
+  transform-origin: top;
+  animation: thread-down 420ms var(--ease-out) both;
+}
+.trow .bead {
+  animation: bead-in 360ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.thread-draw {
+  stroke-dasharray: 1;
+  animation: thread-across 900ms var(--ease-out) both;
+}
+.bead-in {
+  animation: bead-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@keyframes thread-down {
+  from { transform: scaleY(0); }
+}
+@keyframes thread-across {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes bead-in {
+  from { opacity: 0; transform: scale(0.4); }
+}
+
+/* Hugo's face. Every colour is light enough for his black eyes. */
+.hugo-colours {
+  fill: #ffd23f;
+  animation: hugo-colours 21s linear infinite;
+}
+@keyframes hugo-colours {
+  0.00%, 12.00% { fill: #ffd23f; }
+  16.67%, 28.67% { fill: #ff7f61; }
+  33.33%, 45.33% { fill: #ff85c2; }
+  50.00%, 62.00% { fill: #a98dff; }
+  66.67%, 78.67% { fill: #5fa2ff; }
+  83.33%, 95.33% { fill: #41d694; }
+  100% { fill: #ffd23f; }
+}
+.hugo {
+  overflow: visible;
+}
+.hugo-look {
+  transition: transform 220ms var(--ease-out);
+}
+.hugo-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.hugo-alive .hugo-eye {
+  animation: hugo-blink 5.2s infinite;
+}
+.hugo-busy .hugo-look {
+  animation: hugo-glance 2.4s var(--ease-out) infinite;
+}
+@keyframes hugo-blink {
+  0%, 93%, 100% { transform: scaleY(1); }
+  95.5%, 97% { transform: scaleY(0.12); }
+}
+@keyframes hugo-glance {
+  0%, 12% { transform: translateX(-2.6px); }
+  45%, 62% { transform: translateX(2.6px); }
+  100% { transform: translateX(-2.6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hugo-colours,
+  .hugo-eye,
+  .hugo-look {
+    animation: none !important;
+  }
+}
+
+/* The pencil street on the sign-in page. */
+.sketch {
+  pointer-events: auto;
+  transform-origin: 50% 100%;
+}
+.sketch svg {
+  overflow: visible;
+}
+.sketch-line {
+  stroke-dasharray: 1;
+  animation: thread-across 1100ms var(--ease-out) both;
+}
+.sketch-ground {
+  animation: sketch-ground 1400ms var(--ease-out) both;
+}
+@keyframes sketch-ground {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+.sketch-fill {
+  animation: fade-in 700ms 900ms both;
+}
+.sketch-boil {
+  filter: url(#pencil-1);
+  animation: sketch-boil 840ms step-end infinite;
+}
+.sketch:hover,
+.sketch-on {
+  animation: sketch-hop 620ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.sketch-ring {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 700ms 260ms var(--ease-out);
+}
+:is(.sketch-on, .sketch:hover) .sketch-ring {
+  stroke-dashoffset: 0;
+}
+.sketch-paper {
+  transform: translateY(12px);
+  transition: transform 500ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+:is(.sketch-on, .sketch:hover) .sketch-paper {
+  transform: translateY(-8px) rotate(-3deg);
+}
+.sketch-light {
+  opacity: 0.25;
+  transition: opacity 400ms 200ms;
+}
+:is(.sketch-on, .sketch:hover) .sketch-light {
+  opacity: 1;
+}
+.sketch-face .hugo-eye {
+  animation: hugo-blink 4.6s infinite;
+}
+.sketch-steam {
+  animation: sketch-steam 2.8s ease-in-out infinite;
+}
+.sketch-tail {
+  transform-origin: 58px 108px;
+  animation: sketch-tail 3.4s ease-in-out infinite;
+}
+.sketch-plane {
+  animation: sketch-fly 24s linear infinite;
+}
+.sketch-plane > svg {
+  animation: sketch-bob 4.2s ease-in-out infinite;
+}
+@keyframes sketch-boil {
+  0% { filter: url(#pencil-1); }
+  33% { filter: url(#pencil-2); }
+  66% { filter: url(#pencil-3); }
+}
+@keyframes sketch-hop {
+  0%, 100% { transform: none; }
+  22% { transform: scale(1.06, 0.92); }
+  55% { transform: translateY(-11px) scale(0.97, 1.05) rotate(-2deg); }
+}
+@keyframes sketch-steam {
+  0% { opacity: 0; transform: translateY(5px); }
+  45% { opacity: 0.8; }
+  100% { opacity: 0; transform: translateY(-7px); }
+}
+@keyframes sketch-tail {
+  0%, 60%, 100% { transform: rotate(0); }
+  75% { transform: rotate(9deg); }
+  88% { transform: rotate(-4deg); }
+}
+@keyframes sketch-fly {
+  from { transform: translateX(-160px); }
+  to { transform: translateX(100vw); }
+}
+@keyframes sketch-bob {
+  0%, 100% { transform: translateY(7px) rotate(2deg); }
+  50% { transform: translateY(-3px) rotate(-4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sketch,
+  .sketch *,
+  .sketch-ground,
+  .sketch-plane > svg {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sketch-plane {
+    animation: none;
+    transform: translateX(38vw);
+  }
 }

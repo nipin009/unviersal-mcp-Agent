@@ -21,3 +21,13 @@ export async function newChat(page: Page): Promise<void> {
   await expect(page).toHaveURL(new RegExp(id));
   await expect(page.getByText("What can I do for you?")).toBeVisible();
 }
+
+/** Sign in with the password form, which is behind a link when Google sign-in is set up. */
+export async function signIn(page: Page): Promise<void> {
+  const link = page.getByRole("button", { name: "Use a password instead" });
+  await expect(link.or(page.getByLabel("Email"))).toBeVisible();
+  if (await link.isVisible()) await link.click();
+  await page.getByLabel("Email").fill(env("NEXUS_ADMIN_EMAIL"));
+  await page.getByLabel("Password").fill(env("NEXUS_ADMIN_PASSWORD"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+}

@@ -7,7 +7,7 @@ from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from nexus.agent.graph import AgentConfig, build_agent
+from nexus.agent.graph import AgentConfig, build_agent, is_empty_reply
 from nexus.security.policy import PolicyEngine
 
 
@@ -187,7 +187,35 @@ async def test_persistent_empty_reply_gives_an_explanation() -> None:
     agent, _hub, cfg = make([AIMessage("", id=f"e{i}") for i in range(3)])
     out = await agent.ainvoke(turn("what is it?"), cfg)
     ais = [m for m in out["messages"] if isinstance(m, AIMessage)]
-    assert len(ais) == 1 and "empty reply" in str(ais[0].content)
+    assert len(ais) == 1 and "empty or broken" in str(ais[0].content)
+
+
+async def test_leftover_brackets_are_not_an_answer() -> None:
+    # Gemini, after a tool result cut in the middle of its JSON
+    agent, _hub, cfg = make([AIMessage("]\n}", id="b1"), AIMessage("You have two documents.")])
+    out = await agent.ainvoke(turn("name the google docs I have"), cfg)
+    ais = [m for m in out["messages"] if isinstance(m, AIMessage)]
+    assert [str(m.content) for m in ais] == ["You have two documents."]
+
+
+async def test_reply_the_provider_calls_malformed_is_retried_then_explained() -> None:
+    broken = {"finish_reason": "MALFORMED_FUNCTION_CALL"}
+    script = [AIMessage("print(x", id=f"m{i}", response_metadata=dict(broken)) for i in range(3)]
+    agent, _hub, cfg = make([script[0], AIMessage("All good.")])
+    out = await agent.ainvoke(turn("hi"), cfg)
+    assert [str(m.content) for m in out["messages"] if isinstance(m, AIMessage)] == ["All good."]
+
+    agent, _hub, cfg = make(script)
+    out = await agent.ainvoke(turn("hi"), cfg)
+    ais = [m for m in out["messages"] if isinstance(m, AIMessage)]
+    assert len(ais) == 1 and "couldn't produce an answer" in str(ais[0].content)
+
+
+def test_real_short_answers_are_not_broken() -> None:
+    for text in ("7", "Yes.", "👍", "[1]", "{x}", "-5", "नमस्ते"):
+        assert not is_empty_reply(AIMessage(text))
+    for text in ("", " \n", "]}", "```\n```", '"}]'):
+        assert is_empty_reply(AIMessage(text))
 
 
 # ------------------------------------------------- server-side confirmation (form elicitation)

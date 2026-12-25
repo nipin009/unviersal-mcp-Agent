@@ -1,6 +1,6 @@
 """Files the agent made (the `reports` MCP server): charts shown in the chat, and spreadsheets and
 documents to download; also images tools returned (reports/images). Only files under
-workspace/reports are served."""
+workspace/reports are served, and only to the user they were made for (the folder is shared)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,11 @@ def report_file(workspace: Path, rel: str) -> Path:
 
 @router.get("/reports")
 async def get_report(path: str, user: CurrentUser, request: Request) -> FileResponse:
-    file = report_file(runtime(request).settings.workspace_dir, path)
+    workspace = runtime(request).settings.workspace_dir
+    file = report_file(workspace, path)
+    rel = file.relative_to(workspace.resolve()).as_posix()
+    if not await request.app.state.files.may_open(str(user.id), rel, admin=user.is_admin):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
     media = MEDIA[file.suffix.lower()]
     return FileResponse(
         file,

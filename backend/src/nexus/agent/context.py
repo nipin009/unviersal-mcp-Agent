@@ -24,6 +24,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import RunnableConfig
 
+from nexus.mcp.shorten import shorten
 from nexus.observability.logging import get_logger
 
 log = get_logger(__name__)
@@ -222,7 +223,7 @@ class ContextWindow:
                 and i not in keep
                 and len(text_of(m)) > self.tool_keep_chars
             ):
-                body = text_of(m)[: self.tool_keep_chars]
+                body = shorten(text_of(m), self.tool_keep_chars)
                 out.append(
                     m.model_copy(update={"content": body + "\n…[older tool output truncated]"})
                 )

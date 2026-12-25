@@ -1,4 +1,4 @@
-.PHONY: prod prod-down demo demo-down phoenix seed up down logs sync lint fmt type test test-int check serve web web-build e2e
+.PHONY: deploy prod prod-down demo demo-down phoenix seed up down logs sync lint fmt type test test-int check serve web web-build e2e
 
 up:        ## start postgres + searxng
 	docker compose up -d --wait
@@ -17,6 +17,8 @@ demo:      ## public demo: the Docker app + Ollama container for embeddings (see
 	docker compose --profile app --profile demo up -d --build --wait
 demo-down:
 	docker compose --profile app --profile demo down
+deploy:    ## install or update Hugo on a server: make deploy HOST=ubuntu@1.2.3.4 [KEY=path]
+	infra/deploy/push.sh "$(HOST)" "$(KEY)"
 phoenix:   ## optional trace viewer on http://localhost:6006 (set NEXUS_OTEL_ENDPOINT)
 	docker compose --profile observability up -d phoenix
 logs:

@@ -58,7 +58,7 @@ def test_gemini_model_is_built_with_the_key_and_default_temperature(
     chat = factory.create_chat_model(
         _settings(), provider="google_genai", model="gemini-3.1-flash-lite"
     )
-    assert type(chat).__name__ == "ChatGoogleGenerativeAI"
+    assert type(chat).__name__ == "GeminiWithSpare"
     assert chat.google_api_key.get_secret_value() == "test-key"  # type: ignore[attr-defined]
     # A stalled request is retried once after the timeout instead of being waited on.
     assert chat.timeout == _settings().llm_timeout_s == 10.0  # type: ignore[attr-defined]

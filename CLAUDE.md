@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Nexus: a self-hosted agent that works through MCP servers. FastAPI + LangGraph backend,
+Hugo: a self-hosted agent that works through MCP servers. (Called Nexus until 2026-12-25; the
+code, `NEXUS_` settings, database and repository keep that name.) FastAPI + LangGraph backend,
 Postgres with pgvector, React frontend, Docker. The default chat model is local Ollama
 `qwen3:8b`; much of the design exists to make that small local model reliable and fast.
 README.md is the user guide; plan.md is the design and decision log (append to it after
@@ -15,7 +16,7 @@ make serve         # API on :8000 with reload        make web   # UI on :5173
 make check         # ruff + mypy (strict) + unit tests: run after every change
 make test-int      # integration tests against Postgres
 make e2e           # Playwright against the real stack
-uv run nexus eval  # 30 real tasks on the real model, ~14 min; --only a,b  --model provider:model
+uv run nexus eval  # 32 real tasks on the real model, ~14 min; --only a,b  --model provider:model
 uv run nexus eval --selection   # tool selection only (~15 s, no model calls): run it first
 ```
 
@@ -54,7 +55,7 @@ Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
 - Settings live in `config.py` (`NEXUS_` env prefix); document new ones in `.env.example`
   and, if user-facing, in the README configuration table.
 - Behaviour changes need a unit test; model-facing changes need `uv run nexus eval` to stay
-  at 30/30 before they are done (check `--selection` first: it catches a tool that drops out
+  at 32/32 before they are done (check `--selection` first: it catches a tool that drops out
   of the list in seconds). qwen3:8b failures are often deterministic: run a failing
   task 2-3 times (`--only task --repeat 3`) before concluding anything.
 
@@ -71,8 +72,23 @@ Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
   sql_revenue eval).
 - **Tool selection** is sensitive: too many weak matches made qwen3:8b fail evals. Tune with
   measurements (`relevant()` margins, `need_keyword`/`need_semantic`).
+- **Never cut a JSON tool result mid-string**: Gemini goes on writing it (`]}`) instead of
+  answering. `mcp/shorten.py` keeps it valid.
 - **Ollama replies are capped** by `NEXUS_OLLAMA_NUM_PREDICT`; a looping model otherwise
   generates indefinitely.
+- **Tools are admin-only unless `guest_tools` marks them.** Every user shares the servers'
+  accounts, files and network. `run_python` reads the whole workspace, so it isn't one. Check
+  access with `hub.allows(spec, user_id)`, never `can_use` alone; `test_guest_access.py` lists
+  what strangers may get.
+- **OAuth servers have one connection per user** (`hub.connection(server, user_id)`). Pass the
+  user's id to `list_tools`, `get_tool` and `call_tool`; without one they see no accounts, and
+  `None` means the local operator (CLI, evals), never a web user.
+- **The admin sees other users' answers and tool results in Activity, but never uses their
+  accounts.** `audit_log.private` marks calls that read a user's own data; with
+  `NEXUS_ADMIN_SEES_PRIVATE=false`, `metrics_routes.PRIVATE_RUN` hides them, in search too. The
+  login page and the connect dialog tell people which it is: keep them true.
+- **An address carries data out**: `agent/exfil.py` asks before opening an unknown one after
+  private data was read. Mark new servers holding user data `private_data`.
 - Embedding calls are batched by 32; a failure pauses semantic ranking for 60 s.
 
 ## Rules

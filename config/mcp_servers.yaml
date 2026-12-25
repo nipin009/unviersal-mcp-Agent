@@ -4,6 +4,10 @@
 #
 # transport: stdio | http        auth: none | bearer | oauth
 # include_tools / exclude_tools: glob patterns on the server's own tool names.
+# guest_tools: glob patterns of the tools that users who are not admins may use; none by
+#   default. Mark only tools that touch no account, file or private address of yours.
+# private_data: true (or a list of tools): results hold the user's own data; opening an
+#   unknown address afterwards needs approval (OAuth servers always count).
 # cache: {tool glob: seconds}: reuse a result for identical arguments (read-only tools over
 #   public data only; never for account data or tools that change anything).
 
@@ -12,6 +16,10 @@ servers:
     description: >-
       Notes, tasks, timezone math, meeting-slot finding, web page reading, exact arithmetic
       (calculate), unit and currency conversion, and weather forecasts.
+    # Not the notes and tasks: one list shared by all users.
+    guest_tools: [time_now, time_convert, find_common_slots, fetch_url, calculate,
+                  convert_units, convert_currency, weather]
+    private_data: ["*note*", "*task*"]
     transport: stdio
     command: python
     args: ["-m", "nexus_core.server"]
@@ -30,6 +38,7 @@ servers:
     description: >-
       Read, write and search files. The ONLY accessible folder is
       ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace} ; always pass absolute paths inside it.
+    private_data: true
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"]
@@ -41,6 +50,7 @@ servers:
       Reference sources: Wikipedia articles (any language), research papers (arXiv, with
       OpenAlex as fallback) and YouTube video transcripts. Prefer these to general web search
       for encyclopedic facts, papers and videos; cite the URL.
+    guest_tools: ["*"]
     transport: stdio
     command: python
     args: ["-m", "nexus_core.research_server"]
@@ -54,6 +64,8 @@ servers:
       only) in a secure sandbox; describe_data_file and query_data_files run SQL (DuckDB) over
       CSV, Excel, Parquet and JSON files in the workspace
       ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace} .
+    private_data: [describe_data_file, query_data_files]
+    # No guest_tools: every tool here, run_python too, can read the workspace all users share.
     transport: stdio
     command: python
     args: ["-m", "nexus_core.analysis_server"]
@@ -67,6 +79,7 @@ servers:
       Maps and directions (OpenStreetMap): find a place or address, nearby places of a kind
       (cafes, restaurants, pharmacies, ATMs, hotels, hospitals), and routes between two places
       with road distance and travel time by car, bike or foot.
+    guest_tools: ["*"]
     transport: stdio
     command: python
     args: ["-m", "nexus_core.maps_server"]
@@ -78,6 +91,7 @@ servers:
       Make files for the user: charts (bar, line, pie, scatter; PNG shown in the chat), Excel
       spreadsheets, and Word or PDF documents such as reports and summaries, saved in
       ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}/reports .
+    guest_tools: ["*"]
     transport: stdio
     command: python
     args: ["-m", "nexus_core.reports_server"]
@@ -89,8 +103,9 @@ servers:
     description: >-
       The user's own files on this computer (Documents, Desktop, Downloads, Pictures, Movies,
       Music), read-only: find files by name, contents or meaning (approximate words are fine),
-      read them (text, PDF, Word) and list folders. Not the Nexus workspace: files there, or
+      read them (text, PDF, Word) and list folders. Not the Hugo workspace: files there, or
       files to create, belong to filesystem.
+    private_data: true
     transport: stdio
     command: python
     args: ["-m", "nexus_core.laptop_server"]
@@ -107,6 +122,7 @@ servers:
       Git version control of the local code repository ${NEXUS_GIT_REPOSITORY:-${REPO_ROOT}}
       (pass it as repo_path): commit history, diffs, staged and unstaged changes, branches,
       and committing.
+    private_data: true
     transport: stdio
     command: uv
     args:
@@ -128,6 +144,7 @@ servers:
       DuckDuckGo, ... merged). Snippets can be stale or misleading: for factual questions,
       open the 1-3 most relevant results with web_url_read before answering, and cite the
       URLs you used.
+    guest_tools: [searxng_web_search]   # web_url_read also opens private network addresses
     transport: stdio
     command: npx
     args: ["-y", "mcp-searxng@2.12.0"]
@@ -138,6 +155,25 @@ servers:
     # source. Not wikipedia_search: its summary of "Prime Minister of India" describes the
     # office and names no one; search results name the current holder.
     fallback_tools: [searxng_web_search, web_url_read]
+    # These two are offered for many messages; their own texts (6,000 characters) are mostly
+    # about configuring SearXNG.
+    brief:
+      searxng_web_search: >-
+        Search the web. Returns results with title, URL and snippet. For pictures, use
+        categories=images. To read a result's page, call web_url_read with its URL.
+      web_url_read: >-
+        Read a web page or PDF as text. For a long page, continue with startChar and maxLength,
+        list its headings with readHeadings=true, or read one part with section.
+    brief_params:
+      searxng_web_search:
+        query: What to search for
+        categories: "Comma-separated, e.g. general, news, images, videos, science (default: general)"
+        time_range: Only results from the last day, week, month or year
+        num_results: How many results (1-20)
+    hide_params:
+      # result_detail: compact leaves out the pictures, which the chat shows
+      searxng_web_search: [pages, safesearch, min_score, engines, response_format, result_detail]
+      web_url_read: [paragraphRange]
     backup:   # see firecrawl below
       searxng_web_search:
         tool: firecrawl__firecrawl_search
@@ -196,6 +232,7 @@ servers:
       demo.products.category (join order_items to products to group by it).
       execute_sql returns only the LAST statement's result: send one statement per call.
       For other schemas, inspect tables with list_objects / get_object_details first.
+    guest_tools: ["*"]   # the demo store only, read-only
     transport: stdio
     command: uv
     # Version fixes for postgres-mcp live in the overrides file (see comments there).
@@ -219,11 +256,52 @@ servers:
 
   context7:
     description: Up-to-date, version-specific documentation and code examples for libraries and frameworks.
+    guest_tools: ["*"]
     transport: http
     url: https://mcp.context7.com/mcp
     headers:
       CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:-}   # optional: higher rate limits
     cache: {"*": 3600}
+
+  # Official Kiwi.com and DeepWiki servers: free, no account. Public data only.
+  flights:
+    description: >-
+      Flight search (Kiwi.com): find flights and air fares between two cities or airports on a
+      date, one-way or return, with prices, times, airlines and booking links. Dates are
+      dd/mm/yyyy; a return trip also needs returnDate. Set currency to the user's own (INR for India). It only searches; the user
+      books on the linked page. In the answer, list the 3 best flights briefly.
+    guest_tools: ["*"]
+    transport: http
+    url: https://mcp.kiwi.com
+    include_tools: [search-flight]   # not feedback-to-devs: it sends text to Kiwi.com
+    brief:
+      search-flight: >-
+        Search flights between two cities or airports (names or IATA codes) on a date. Returns
+        itineraries, cheapest first, each with price, total duration, baggage, booking link, and
+        the route, local times and stops of every leg.
+    hide_params:   # 46 parameters confuse small models; these cover the rare cases
+      search-flight: [locale, nights_in_dst_from, nights_in_dst_to, one_for_city,
+                      select_airlines, exclude_airlines, dtime_from, dtime_to, atime_from,
+                      atime_to, ret_dtime_from, ret_dtime_to, ret_atime_from, ret_atime_to,
+                      stopover_from, stopover_to, adults_hold_bags, adults_hand_bags,
+                      children_hold_bags, children_hand_bags, allow_self_transfer,
+                      allow_overnight_stopovers, allow_diff_airport_connection,
+                      stopover_airports, exclude_stopover_airports, stopover_countries,
+                      exclude_stopover_countries, fly_days, ret_fly_days, price_from,
+                      max_fly_duration, departureDateFlexDays, returnDateFlexDays,
+                      departureDateTo, returnDateTo]   # "10 to 24 March" became a range of departures
+    cache: {search-flight: 600}
+
+  deepwiki:
+    description: >-
+      DeepWiki: explains how a public GitHub repository's code works (architecture, design,
+      where something is implemented). Pass repoName as owner/repo.
+    guest_tools: ["*"]
+    transport: http
+    url: https://mcp.deepwiki.com/mcp
+    exclude_tools: [read_wiki_contents]   # the whole wiki at once: far too long
+    core_tools: [ask_wiki_question]
+    cache: {"*": 21600}
 
   # --------------------------------------------------------------- needs a free token
   github:
@@ -232,6 +310,7 @@ servers:
       issues, pull requests. For "my" repositories call get_me first: its login is the owner;
       then search_repositories with query "user:<login>". Pass owner and repo separately
       (repo is only the name, e.g. owner "octocat", repo "hello-world").
+    private_data: true
     transport: http
     url: https://api.githubcopilot.com/mcp/
     headers:
@@ -248,7 +327,8 @@ servers:
 
   # ---------------------------------------------------------------- OAuth servers
   # Connect them from the UI (Integrations page → Connect account). Tokens are stored encrypted in
-  # Postgres and act as the admin who connected them; only that user's chats can use them.
+  # Postgres. Every user connects their own account, and only that user's chats can use it.
+  # Servers without guest_tools (Notion) can be connected by admins only.
 
   notion:
     description: >-
@@ -279,6 +359,7 @@ servers:
       and inbox. Search and read emails (threads, messages, senders, subjects/titles, dates),
       labels, drafts; send/reply/forward are always confirmed first. For "latest emails" use
       search_threads.
+    guest_tools: ["*"]   # each user with their own account
     transport: http
     url: https://gmailmcp.googleapis.com/mcp/v1
     auth: oauth
@@ -299,6 +380,7 @@ servers:
       2026-12-08T00:00:00, plus timeZone); if it fails with "restricted by DLP or grounding
       policies", use search_events with a short query instead (Google then asks the user to
       confirm). Also suggest free times, create/update events (invitations go to attendees).
+    guest_tools: ["*"]   # each user with their own account
     transport: http
     url: https://calendarmcp.googleapis.com/mcp/v1
     auth: oauth
@@ -313,7 +395,8 @@ servers:
     description: >-
       Google Drive of the connected account (official Google server): search, read and
       download files; create files. Read access to all files, write access only to files
-      Nexus created (drive.file).
+      Hugo created (drive.file).
+    guest_tools: ["*"]   # each user with their own account
     transport: http
     url: https://drivemcp.googleapis.com/mcp/v1
     auth: oauth
@@ -324,67 +407,54 @@ servers:
       scopes: [https://www.googleapis.com/auth/drive.readonly,
                https://www.googleapis.com/auth/drive.file]
 
-  # Swiggy official MCP servers (India; https://mcp.swiggy.com/builders). One Swiggy sign-in
-  # (phone + OTP, dynamic client registration) per server; connect each from Integrations.
-  # Local use works on http://localhost without approval; a public deployment needs Swiggy's
-  # production review and its redirect URI allowlisted (builders@swiggy.in). Ordering,
-  # booking and payment always ask first (config/policy.yaml). Left out: error-report mailto
-  # links, UI-widget tools, and adding/deleting saved addresses.
-  swiggy-food:
+  google-tasks:
     description: >-
-      Swiggy Food delivery in India (the user's Swiggy account): order food delivered from
-      restaurants. Saved delivery addresses (get_addresses gives the addressId other tools
-      need), search restaurants and dishes, menus, cart, coupons, place the order (cash on
-      delivery or UPI), past orders, track an order. Not for table reservations or groceries.
-      To pay by UPI: get_payment_options, then place_food_order with paymentMethod "UPI";
-      the user gets a QR code to scan in the chat.
+      Google Tasks of the connected account (official Google server): the user's to-do lists
+      in Google. Add, list, complete, reschedule and delete Google tasks. Dates are
+      YYYY-MM-DD; without a taskListId the default list is used.
+    guest_tools: ["*"]   # each user with their own account
     transport: http
-    url: https://mcp.swiggy.com/food
-    auth: oauth          # dynamic client registration: no setup needed
-    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
-    hide_params: {place_food_order: [intentApp, generateUPIQR]}
-    exclude_tools: [report_error, create_address, delete_address]
-    core_tools: [get_addresses, search_restaurants, search_menu]
-
-  swiggy-instamart:
-    description: >-
-      Swiggy Instamart grocery delivery in India (the user's Swiggy account): groceries and
-      household essentials delivered in minutes (milk, eggs, fruit, vegetables, snacks).
-      Saved addresses (get_addresses gives the addressId), search products, the user's usual
-      items, cart, checkout (cash on delivery or UPI), past orders, track an order. To pay by
-      UPI: get_payment_options, then checkout with paymentMethod "UPI"; the user gets a QR code
-      to scan in the chat.
-    transport: http
-    url: https://mcp.swiggy.com/im
+    url: https://tasksmcp.googleapis.com/mcp/v1
     auth: oauth
-    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
-    hide_params: {checkout: [intentApp, generateUPIQR]}
-    exclude_tools: [report_error, create_address, delete_address]
-    core_tools: [get_addresses, search_products, get_cart]
+    elicitation: true   # Google asks you to confirm some calls (approval card)
+    core_tools: [list_tasks]
+    hide_params:   # large nested schemas a small model rarely fills in correctly
+      create_task: [attachments, recurrenceRule, precedingTaskId]
+      update_task: [addedAttachments, removedAttachmentIds, recurrenceRule, updateSeries]
+    oauth:
+      <<: *google
+      scopes: [https://www.googleapis.com/auth/tasks]
 
-  swiggy-dineout:
+  google-docs:
     description: >-
-      Swiggy Dineout table reservations in India (the user's Swiggy account): find restaurants
-      to eat out at, their deals, ratings and timings, check free time slots and book a table.
-      Not for food delivery. Paid deals are paid by UPI (the user gets a QR code to scan).
+      Google Docs of the connected account (official Google server): read a Google Doc and
+      write into it, by document ID. Find the ID with drive search_files; make a new doc with
+      drive create_file. To add text at the end, call update_doc with requests
+      [{"insertText": {"text": "...", "endOfSegmentLocation": {}}}].
+    guest_tools: ["*"]   # each user with their own account
     transport: http
-    url: https://mcp.swiggy.com/dineout
+    url: https://docsmcp.googleapis.com/mcp/v1
     auth: oauth
-    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
-    hide_params: {book_table: [intentApp, generateUPIQR]}
-    exclude_tools: [report_error, render_restaurants_dineout]
-    core_tools: [search_restaurants_dineout, get_available_slots]
+    elicitation: true
+    core_tools: [read_doc]
+    hide_params: {update_doc: [writeControl]}
+    oauth:
+      <<: *google
+      scopes: [https://www.googleapis.com/auth/documents]
 
-  swiggy-scenes:
+  google-sheets:
     description: >-
-      Swiggy Scenes events and shows in India (the user's Swiggy account): comedy shows,
-      concerts, music, theatre, open mics and other live events near a city; show times,
-      ticket types and prices, book tickets (paid by UPI: the user gets a QR code to scan).
-      Not movies.
+      Google Sheets of the connected account (official Google server): read and edit a Google
+      spreadsheet's cells, by spreadsheet ID. Find the ID with drive search_files, then call
+      get_spreadsheet for the sheet names. Add new rows with append_values; update_values
+      replaces what is in the cells.
+    guest_tools: ["*"]   # each user with their own account
     transport: http
-    url: https://mcp.swiggy.com/scenes
+    url: https://sheetsmcp.googleapis.com/mcp/v1
     auth: oauth
-    upi_qr: true        # UPI is paid by scanning a QR code shown in the chat
-    hide_params: {place_event_order: [intentApp, generateUPIQR]}
-    exclude_tools: [report_error, get_event_cart]
-    core_tools: [discover_events, search_events, get_event_details]
+    elicitation: true
+    core_tools: [get_spreadsheet, get_values]
+    hide_params: {update_spreadsheet: [writeControl]}
+    oauth:
+      <<: *google
+      scopes: [https://www.googleapis.com/auth/spreadsheets]

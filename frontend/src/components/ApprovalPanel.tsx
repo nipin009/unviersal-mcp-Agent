@@ -31,12 +31,12 @@ export function ApprovalPanel({
   }
 
   return (
-    <section aria-label="Approval" className="overflow-hidden rounded-[18px] bg-surface-1" data-testid="approval-panel">
-      {items.length > 1 && <p className="px-6 pt-5 text-[16px] font-semibold text-fg max-sm:px-4">{items.length} actions need your answer</p>}
+    <section aria-label="Approval" className="overflow-hidden rounded-2xl border border-border bg-surface-1" data-testid="approval-panel">
+      {items.length > 1 && <p className="px-5 pt-4 text-[13.5px] font-semibold text-fg max-sm:px-4">{items.length} actions need your answer</p>}
       <div className="divide-y divide-border">
         {items.map((r) =>
           r.kind === "input" ? (
-            <div key={r.tool_call_id} className="p-4 sm:px-6 sm:py-5">
+            <div key={r.tool_call_id} className="p-4 sm:px-5">
               <InputRequestItem item={r} decided={decisions[r.tool_call_id]} onDecide={(d) => decide(r.tool_call_id, d)} />
             </div>
           ) : (
@@ -45,8 +45,8 @@ export function ApprovalPanel({
         )}
       </div>
       {items.length > 1 && (
-        <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-4 sm:px-6">
-          <span className="mr-auto text-[14px] text-fg-subtle">
+        <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3 sm:px-5">
+          <span className="mr-auto text-[12.5px] text-fg-subtle">
             {Object.keys(decisions).length} of {items.length} decided
           </span>
           <Button variant="primary" disabled={!allDecided} onClick={() => onSubmit(decisions)}>
@@ -92,7 +92,7 @@ function ApprovalItem({
 
   return (
     <div
-      className="flex flex-col gap-3 p-4 sm:px-6 sm:pt-5 sm:pb-6"
+      className="flex flex-col gap-3 p-4 sm:px-5 sm:pb-5"
       onKeyDown={(e) => {
         if (e.key === "Escape" && !decided && !editing && !rejecting) {
           e.preventDefault();
@@ -102,14 +102,14 @@ function ApprovalItem({
     >
       <div>
         <div className="flex items-start gap-3">
-          <h3 className="display-type min-w-0 flex-1 text-[20px] leading-[1.2] break-words text-fg first-letter:uppercase">{item.title ?? tool}?</h3>
+          <h3 className="display-type min-w-0 flex-1 text-[16px] leading-[1.2] break-words text-fg first-letter:uppercase">{item.title ?? tool}?</h3>
           {!editing && entries.length > 0 && (
-            <button type="button" onClick={() => setRaw((r) => !r)} className="h-8 shrink-0 rounded-[10px] px-2 text-[14px] text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg" aria-pressed={raw}>
+            <button type="button" onClick={() => setRaw((r) => !r)} className="h-7 shrink-0 rounded-lg px-2 text-[12.5px] text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg" aria-pressed={raw}>
               {raw ? "Plain" : "JSON"}
             </button>
           )}
         </div>
-        <p className="mt-1 text-[15px] text-fg-muted">
+        <p className="mt-1 text-[13px] text-fg-muted">
           <span className="font-semibold text-fg">{serverName(srv)}</span> {RISK_NOTE[item.risk]} Nothing runs until you decide.
         </p>
       </div>
@@ -117,7 +117,7 @@ function ApprovalItem({
       {editing ? (
         <div className="space-y-2">
           <textarea
-            className="h-48 w-full rounded-lg border border-border-strong bg-surface-2 p-2.5 font-mono text-[14px] text-fg focus:border-accent"
+            className="h-48 w-full rounded-lg border border-border-strong bg-surface-2 p-2.5 font-mono text-[12.5px] text-fg focus:border-fg"
             value={text}
             autoFocus
             onChange={(e) => {
@@ -126,14 +126,14 @@ function ApprovalItem({
             }}
             aria-label="Edit arguments"
           />
-          {parseError && <p className="text-[14px] text-danger">{parseError}</p>}
+          {parseError && <p className="text-[12.5px] text-danger">{parseError}</p>}
         </div>
       ) : raw || entries.length === 0 ? (
-        <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-surface-2 p-2.5 font-mono text-[14px] break-words whitespace-pre-wrap text-fg-muted">
+        <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-surface-2 p-2.5 font-mono text-[12.5px] break-words whitespace-pre-wrap text-fg-muted">
           {JSON.stringify(item.args, null, 2)}
         </pre>
       ) : (
-        <dl className="space-y-2 text-[15.5px] leading-normal">
+        <dl className="space-y-2 text-[13.5px] leading-normal">
           {entries.map(([k, v]) => {
             const value = typeof v === "string" ? v : JSON.stringify(v, null, 2);
             const block = value.length > 90 || value.includes("\n");
@@ -149,7 +149,7 @@ function ApprovalItem({
 
       {rejecting && (
         <input
-          className="h-11 w-full rounded-xl border border-border-strong bg-surface-1 px-3 text-[15px] text-fg focus:border-accent"
+          className="h-9 w-full rounded-xl border border-border-strong bg-surface-1 px-3 text-[13px] text-fg focus:border-fg"
           placeholder="Tell the agent why (optional), then press Enter"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
@@ -166,40 +166,40 @@ function ApprovalItem({
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {decided ? (
-          <span className="flex items-center gap-1.5 text-[15px] text-fg-muted">
-            <Check size={14} className="text-ok" /> Decision: {decided.decision.replace("_", " ")}
+          <span className="flex items-center gap-1.5 text-[13px] text-fg-muted">
+            <Check size={13} className="text-ok" /> Decision: {decided.decision.replace("_", " ")}
           </span>
         ) : editing ? (
           <>
-            <Button variant="primary" size="lg" onClick={submitEdit}>
+            <Button variant="primary" onClick={submitEdit}>
               Run with these arguments
             </Button>
-            <Button size="lg" onClick={() => setEditing(false)}>
+            <Button onClick={() => setEditing(false)}>
               Cancel
             </Button>
           </>
         ) : rejecting ? (
           <>
-            <Button variant="danger" size="lg" onClick={() => onDecide({ decision: "reject", message: reason || undefined })}>
+            <Button variant="danger" onClick={() => onDecide({ decision: "reject", message: reason || undefined })}>
               Confirm reject
             </Button>
-            <Button size="lg" onClick={() => setRejecting(false)}>
+            <Button onClick={() => setRejecting(false)}>
               Cancel
             </Button>
           </>
         ) : (
           <>
-            <Button variant="primary" size="lg" onClick={() => onDecide({ decision: "approve" })} autoFocus={autoFocus} aria-label="Approve">
+            <Button variant="primary" onClick={() => onDecide({ decision: "approve" })} autoFocus={autoFocus} aria-label="Approve">
               Approve
             </Button>
-            <Button size="lg" onClick={() => setEditing(true)}>
+            <Button onClick={() => setEditing(true)}>
               Edit
             </Button>
-            <Button size="lg" onClick={() => setRejecting(true)} aria-label="Reject" title="Reject (Esc)">
+            <Button onClick={() => setRejecting(true)} aria-label="Reject" title="Reject (Esc)">
               Reject
             </Button>
             {item.approval === "ask" && (
-              <Button variant="ghost" size="lg" className="!font-medium" onClick={() => onDecide({ decision: "approve_session" })} title="Don't ask again for this tool in this conversation">
+              <Button variant="ghost" className="!font-medium" onClick={() => onDecide({ decision: "approve_session" })} title="Don't ask again for this tool in this conversation">
                 Always allow here
               </Button>
             )}

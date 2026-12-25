@@ -29,12 +29,12 @@ async def ready(request: Request, response: Response) -> dict[str, Any]:
     if rt is None:
         checks["agent"] = {"ok": False, "error": "runtime not started"}
     else:
-        servers = rt.hub.status()
-        checks["agent"] = {
-            "ok": True,
-            "servers": {s["name"]: s["state"] for s in servers},
-            "tools": len(rt.hub.list_tools()),
-        }
+        checks["agent"] = {"ok": True}
+        if request.app.state.settings.env != "prod":  # anyone can ask: no details in public
+            checks["agent"] |= {
+                "servers": {s["name"]: s["state"] for s in rt.hub.status()},
+                "tools": len(rt.hub.list_tools()),
+            }
     healthy = all(c.get("ok") for c in checks.values())
     if not healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

@@ -119,11 +119,20 @@ async def exchange_code(
     return identity_from_id_token(id_token, client_id, flow["nonce"])
 
 
-def allowed(email: str, emails: list[str], domains: list[str]) -> bool:
-    """Anyone when both lists are empty; else a listed email or a listed domain."""
-    if not emails and not domains:
+def allowed(
+    email: str,
+    emails: list[str],
+    domains: list[str],
+    *,
+    admin_email: str | None = None,
+    anyone: bool = False,
+) -> bool:
+    """The admin, a listed email or a listed domain; everyone only when `anyone` is set."""
+    if anyone:
         return True
     email = email.strip().lower()
+    if admin_email and email == admin_email.strip().lower():
+        return True
     domain = email.rsplit("@", 1)[-1]
     return email in {e.strip().lower() for e in emails} or domain in {
         d.strip().lower().lstrip("@") for d in domains

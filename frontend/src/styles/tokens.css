@@ -1,77 +1,81 @@
 /* Design tokens. Components use the Tailwind names (bg-surface-1, text-fg-muted, ...) mapped in
-   index.css; a theme is only a different set of these values. One accent, the thread: it marks
-   where the agent is, what it changed, and the action to take. */
+   index.css. The app is black and white in both themes: the accent is ink on light and white on
+   dark. Colour is kept for meaning (ok, warn, danger, ...) and for Hugo himself, whose head keeps
+   changing it (thread.css). */
 
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --c-bg: #f5f7f9;
-  --c-side: #e9edf1;
+  --c-bg: #fcfcfd;
+  --c-side: #f5f5f7;
   --c-surface-1: #ffffff;
-  --c-surface-2: #e9edf1;
-  --c-surface-3: #dbe1e8;
-  --c-overlay: rgb(10 12 15 / 0.45);
-  --c-border: #dde3e9;
-  --c-border-strong: #cdd4dd;
-  --c-ring: #c2185b;
-  --c-scrollbar: rgb(20 23 28 / 0.2);
+  --c-surface-2: #f0f0f3;
+  --c-surface-3: #e3e3e8;
+  --c-overlay: rgb(12 12 14 / 0.45);
+  --c-border: #e8e8ec;
+  --c-border-strong: #d2d2d9;
+  --c-ring: #17171b;
+  --c-scrollbar: rgb(23 23 27 / 0.2);
 
-  --c-fg: #14171c;
-  --c-fg-muted: #57606d;
-  --c-fg-subtle: #626b78;
+  --c-fg: #17171b;
+  --c-fg-muted: #5a5a64;
+  --c-fg-subtle: #64646e;
 
-  --c-accent: #c2185b;
-  --c-accent-hover: #a8124d;
-  --c-accent-soft: rgb(194 24 91 / 0.09);
-  --c-accent-soft-strong: rgb(194 24 91 / 0.2);
-  --c-accent-fg: #b01552;
+  --c-panel: #26262c;
+  --p-second: #ffffff;
+  --p-pale: #a5a5b0;
+  --c-accent: #17171b;
+  --c-accent-hover: #33333a;
+  --c-accent-soft: rgb(23 23 27 / 0.09);
+  --c-accent-soft-strong: rgb(23 23 27 / 0.2);
+  --c-accent-fg: #17171b;
   --c-on-accent: #ffffff;
 
-  --c-ok: #10704f;
+  --c-ok: #0f6e48;
   --c-ok-soft: rgb(16 112 79 / 0.1);
-  --c-warn: #8a5300;
-  --c-warn-soft: rgb(190 120 10 / 0.13);
-  --c-danger: #b9300f;
-  --c-danger-soft: rgb(185 48 15 / 0.09);
+  --c-warn: #8a5200;
+  --c-warn-soft: rgb(200 135 10 / 0.14);
+  --c-danger: #c0222c;
+  --c-danger-soft: rgb(192 34 44 / 0.09);
   --c-info: #1f66a8;
   --c-info-soft: rgb(31 102 168 / 0.1);
   --c-violet: #6a43b8;
   --c-violet-soft: rgb(106 67 184 / 0.1);
 
   --shadow-raised: none;
-  --shadow-pop: 0 2px 6px rgb(20 23 28 / 0.07), 0 18px 44px -10px rgb(20 23 28 / 0.22);
+  --shadow-pop: 0 2px 6px rgb(18 18 22 / 0.07), 0 18px 44px -10px rgb(18 18 22 / 0.22);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --c-bg: #15171b;
-  --c-side: #0f1114;
-  --c-surface-1: #1f2329;
-  --c-surface-2: #2a2f37;
-  --c-surface-3: #363c46;
-  --c-overlay: rgb(5 6 8 / 0.6);
-  --c-border: #2c313a;
-  --c-border-strong: #363c46;
-  --c-ring: #ff7db0;
+  --c-bg: #111113;
+  --c-side: #0b0b0d;
+  --c-surface-1: #1b1b1f;
+  --c-surface-2: #26262b;
+  --c-surface-3: #35353c;
+  --c-overlay: rgb(0 0 0 / 0.62);
+  --c-border: #27272c;
+  --c-border-strong: #3b3b43;
+  --c-ring: #f4f4f6;
   --c-scrollbar: rgb(255 255 255 / 0.18);
 
-  --c-fg: #f1f3f5;
-  --c-fg-muted: #a7aeb9;
-  --c-fg-subtle: #989faa;
+  --c-fg: #f4f4f6;
+  --c-fg-muted: #adadb7;
+  --c-fg-subtle: #9d9da7;
 
-  --c-accent: #ff7db0;
-  --c-accent-hover: #ff97c0;
-  --c-accent-soft: rgb(255 125 176 / 0.13);
-  --c-accent-soft-strong: rgb(255 125 176 / 0.3);
-  --c-accent-fg: #ff9dc3;
-  --c-on-accent: #2b0716;
+  --c-accent: #f4f4f6;
+  --c-accent-hover: #ffffff;
+  --c-accent-soft: rgb(244 244 246 / 0.16);
+  --c-accent-soft-strong: rgb(244 244 246 / 0.36);
+  --c-accent-fg: #f4f4f6;
+  --c-on-accent: #17171b;
 
-  --c-ok: #6fd6ac;
+  --c-ok: #77e2b0;
   --c-ok-soft: rgb(111 214 172 / 0.12);
-  --c-warn: #f2c063;
-  --c-warn-soft: rgb(242 192 99 / 0.12);
-  --c-danger: #ff9073;
-  --c-danger-soft: rgb(255 144 115 / 0.12);
+  --c-warn: #f4c566;
+  --c-warn-soft: rgb(244 197 102 / 0.13);
+  --c-danger: #ff9090;
+  --c-danger-soft: rgb(255 144 144 / 0.13);
   --c-info: #86bdf2;
   --c-info-soft: rgb(134 189 242 / 0.12);
   --c-violet: #c0a8ff;
@@ -79,4 +83,18 @@
 
   --shadow-raised: none;
   --shadow-pop: 0 20px 50px -10px rgb(0 0 0 / 0.7);
+}
+
+/* On the example half of the sign-in page, dark in both themes. */
+.on-panel {
+  --c-bg: var(--c-panel);
+  --c-fg: #ffffff;
+  --c-fg-muted: color-mix(in srgb, #ffffff 82%, var(--c-panel));
+  --c-fg-subtle: color-mix(in srgb, #ffffff 76%, var(--c-panel));
+  --c-ring: #ffffff;
+  --c-accent: var(--p-second);
+  --c-accent-hover: color-mix(in srgb, var(--p-second) 82%, #ffffff);
+  --c-accent-fg: var(--p-second);
+  --c-on-accent: #17171b;
+  color: var(--c-fg);
 }

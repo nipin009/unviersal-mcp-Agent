@@ -1,0 +1,6 @@
+# HTTPS for the public site. Caddy gets and renews the certificate by itself.
+{$HUGO_DOMAIN} {
+	reverse_proxy web:80 {
+		flush_interval -1
+	}
+}

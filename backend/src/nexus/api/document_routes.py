@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 
-from nexus.api.deps import owned_thread, runtime
+from nexus.api.deps import owned_thread, runtime, take_daily
 from nexus.documents.formats import detect
 from nexus.documents.library import DocumentLibrary
 from nexus.documents.pdf import DocumentError
@@ -49,6 +49,7 @@ async def upload(
         detect(name, data)
     except DocumentError as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
+    await take_daily(request, user, "upload")
     doc = await lib.create(str(user.id), str(thread_id) if thread_id else None, name, data)
     return doc.as_dict()
 

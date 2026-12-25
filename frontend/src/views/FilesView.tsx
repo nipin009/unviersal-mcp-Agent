@@ -78,7 +78,7 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
   async function remove(d: DocumentInfo) {
     const ok = await confirm({
       title: "Delete this file?",
-      description: `"${d.filename}" and its ${d.chunks} indexed passages will be deleted. Nexus can no longer search it.`,
+      description: `"${d.filename}" and its ${d.chunks} indexed passages will be deleted. Hugo can no longer search it.`,
       confirm: "Delete",
       danger: true,
     });
@@ -97,13 +97,13 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
       <header className="shrink-0 px-4 pt-4 pb-3 sm:px-8 sm:pt-7">
         <div className="flex items-center gap-2">
           <MobileMenuButton />
-          <h1 className="display-type text-[34px] leading-tight text-fg">Files</h1>
+          <h1 className="display-type text-[22px] leading-tight text-fg">Files</h1>
           <div className="flex-1" />
           <IconButton label="Refresh" size="sm" onClick={() => void load()}>
-            <RefreshCw size={14} />
+            <RefreshCw size={13} />
           </IconButton>
         </div>
-        <p className="mt-0.5 text-[15px] text-fg-muted">Files you uploaded in chats, stored and indexed so Nexus can search them.</p>
+        <p className="mt-0.5 text-[13px] text-fg-muted">Files you uploaded in chats, stored and indexed so Hugo can search them.</p>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -122,9 +122,9 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
           {all.length > 0 && (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <div className="relative flex-1">
-                <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle" />
+                <Search size={13} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle" />
                 <input
-                  className="h-9 w-full rounded-lg border border-border bg-surface-1 pr-3 pl-9 text-[15px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
+                  className="h-8 w-full rounded-lg border border-border bg-surface-1 pr-3 pl-9 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-fg"
                   placeholder={`Search ${all.length} files by name`}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -138,7 +138,7 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
                     type="button"
                     aria-pressed={filter === f.key}
                     onClick={() => setFilter(f.key)}
-                    className={`h-8 rounded-lg px-2.5 text-[14px] transition-colors ${
+                    className={`h-7 rounded-lg px-2.5 text-[12.5px] transition-colors ${
                       filter === f.key ? "bg-accent-soft font-medium text-accent-fg" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                     }`}
                   >
@@ -157,23 +157,23 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
             </div>
           ) : shown.length === 0 ? (
             all.length ? (
-              <p className="py-8 text-center text-[15px] text-fg-subtle">No files match.</p>
+              <p className="py-8 text-center text-[13px] text-fg-subtle">No files match.</p>
             ) : (
-              <EmptyState icon={<FolderOpen size={18} />} title="No files yet">
+              <EmptyState icon={<FolderOpen size={15} />} title="No files yet">
                 Attach a PDF, picture, Office or text file in a chat and it shows up here.
               </EmptyState>
             )
           ) : (
-            <ul className="divide-y divide-border overflow-hidden rounded-[18px] bg-surface-1">
+            <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-1">
               {shown.map((d) => {
                 const thread = d.thread_id ? titles.get(d.thread_id) : undefined;
                 return (
                   <li key={d.id} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-surface-2/40" data-testid="file-row">
-                    <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 ring-1 ring-border">
+                    <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 ring-1 ring-border">
                       {d.status === "processing" ? (
                         <Spinner className="text-accent-fg" />
                       ) : d.status === "error" ? (
-                        <AlertCircle size={15} className="text-danger" aria-hidden />
+                        <AlertCircle size={13} className="text-danger" aria-hidden />
                       ) : d.kind === "image" ? (
                         <Thumbnail id={d.id} name={d.filename} />
                       ) : (
@@ -188,14 +188,14 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
                           type="button"
                           disabled={d.status !== "ready"}
                           onClick={() => void opener.open(d)}
-                          className="truncate text-left text-[15.5px] font-medium text-fg enabled:hover:text-accent-fg enabled:hover:underline"
+                          className="truncate text-left text-[13.5px] font-medium text-fg enabled:hover:text-accent-fg enabled:hover:underline"
                           title={d.status === "ready" ? `${opensAs(d) === "download" ? "Download" : "Open"} ${d.filename}` : d.filename}
                         >
                           {d.filename}
                         </button>
                         {d.status !== "ready" && <Badge tone={STATUS_TONE[d.status]}>{d.status}</Badge>}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[14px] text-fg-subtle">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12.5px] text-fg-subtle">
                         <span>{sizeLabel(d)}</span>
                         <span>· {bytes(d.size_bytes)}</span>
                         <span>· {fmtNum(d.chunks)} passages</span>
@@ -213,14 +213,14 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
                         )}
                       </div>
                       {(d.error || d.notes) && (
-                        <div className={`mt-0.5 truncate text-[13.5px] ${d.error ? "text-danger" : "text-fg-subtle"}`} title={d.error ?? d.notes ?? ""}>
+                        <div className={`mt-0.5 truncate text-[12.5px] ${d.error ? "text-danger" : "text-fg-subtle"}`} title={d.error ?? d.notes ?? ""}>
                           {d.error ?? d.notes}
                         </div>
                       )}
                     </div>
                     {d.status === "ready" && (
                       <IconButton label={`${opensAs(d) === "download" ? "Download" : "Open"} ${d.filename}`} size="sm" className="shrink-0" onClick={() => void opener.open(d)}>
-                        {opensAs(d) === "download" ? <Download size={13} /> : <ExternalLink size={13} />}
+                        {opensAs(d) === "download" ? <Download size={12} /> : <ExternalLink size={12} />}
                       </IconButton>
                     )}
                     <IconButton
@@ -229,7 +229,7 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
                       className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:!text-danger"
                       onClick={() => void remove(d)}
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={12} />
                     </IconButton>
                   </li>
                 );
@@ -246,8 +246,8 @@ export function FilesView({ threads, onOpenThread }: { threads: Thread[]; onOpen
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-2xl bg-surface-1 px-3 py-2.5">
-      <dt className="text-[13.5px] text-fg-subtle">{label}</dt>
-      <dd className="mt-0.5 text-[18px] font-semibold tracking-[-0.01em] text-fg">{value}</dd>
+      <dt className="text-[12.5px] text-fg-subtle">{label}</dt>
+      <dd className="mt-0.5 text-[15px] font-semibold tracking-[-0.01em] text-fg">{value}</dd>
     </div>
   );
 }

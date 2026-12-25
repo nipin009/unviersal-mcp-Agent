@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clock, MessageSquare, Search, User, Wrench } from "lucide-react";
+import { AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clock, Lock, MessageSquare, Search, User, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { ConversationActivity, ToolCallActivity, TurnActivity } from "../api/types";
@@ -59,47 +59,47 @@ export function ConversationsView({
   return (
     <div className="space-y-3" data-testid="conversations-view">
       <form
-        className="flex h-9 items-center gap-2 rounded-lg border border-border-strong bg-surface-1 px-3 focus-within:border-accent"
+        className="flex h-8 items-center gap-2 rounded-lg border border-border-strong bg-surface-1 px-3 focus-within:border-accent"
         onSubmit={(e) => {
           e.preventDefault();
           setApplied(query.trim());
         }}
       >
-        <Search size={14} className="text-fg-subtle" aria-hidden />
+        <Search size={13} className="text-fg-subtle" aria-hidden />
         <input
-          className="min-w-0 flex-1 bg-transparent py-1.5 text-[15.5px] outline-none"
+          className="min-w-0 flex-1 bg-transparent py-1.5 text-[13.5px] outline-none"
           placeholder="Search titles, questions and answers… (Enter)"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search conversations"
         />
       </form>
-      {error && <p className="rounded-lg bg-danger-soft p-2.5 text-[14px] text-danger">{error}</p>}
-      {data === null && !error && <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-11 w-full !rounded-xl" />)}</div>}
-      {data?.length === 0 && <p className="text-[15.5px] text-fg-subtle">No conversations in this period{applied ? " match the search" : ""}.</p>}
+      {error && <p className="rounded-lg bg-danger-soft p-2.5 text-[12.5px] text-danger">{error}</p>}
+      {data === null && !error && <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-9 w-full !rounded-xl" />)}</div>}
+      {data?.length === 0 && <p className="text-[13.5px] text-fg-subtle">No conversations in this period{applied ? " match the search" : ""}.</p>}
       <ul className="space-y-2">
         {data?.map((c) => (
           <li key={c.thread_id} className="rounded-xl border border-border bg-surface-1" data-testid="conversation">
             <button type="button" onClick={() => toggle(c.thread_id)} className="flex w-full items-center gap-2 px-3 py-2 text-left" aria-expanded={open.has(c.thread_id)}>
-              {open.has(c.thread_id) ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-              <MessageSquare size={14} className="shrink-0 text-fg-subtle" aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium">{c.title}</span>
+              {open.has(c.thread_id) ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+              <MessageSquare size={13} className="shrink-0 text-fg-subtle" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{c.title}</span>
               {scope === "all" && (
-                <span className="hidden items-center gap-1 text-[14px] text-fg-subtle sm:flex">
+                <span className="hidden items-center gap-1 text-[12.5px] text-fg-subtle sm:flex">
                   <User size={11} aria-hidden />
                   {c.user_email}
                 </span>
               )}
-              <span className="text-[14px] tabular-nums text-fg-subtle">
+              <span className="text-[12.5px] tabular-nums text-fg-subtle">
                 {c.runs} turn{c.runs === 1 ? "" : "s"} · {c.tool_calls} tool{c.tool_calls === 1 ? "" : "s"}
               </span>
               {c.errors > 0 && (
-                <span className="flex items-center gap-1 text-[14px] text-danger">
+                <span className="flex items-center gap-1 text-[12.5px] text-danger">
                   <AlertTriangle size={12} aria-hidden />
                   {c.errors}
                 </span>
               )}
-              <span className="whitespace-nowrap text-right text-[14px] text-fg-subtle">{fmtTime(c.last_at)}</span>
+              <span className="whitespace-nowrap text-right text-[12.5px] text-fg-subtle">{fmtTime(c.last_at)}</span>
             </button>
             {open.has(c.thread_id) && (
               <div className="space-y-3 border-t border-border px-3 py-3">
@@ -107,7 +107,7 @@ export function ConversationsView({
                   <Turn key={t.run_id} turn={t} last={i === c.turns.length - 1} />
                 ))}
                 {c.own && (
-                  <button type="button" className="text-[14px] text-accent-fg hover:underline" onClick={() => onOpenThread(c.thread_id)}>
+                  <button type="button" className="text-[12.5px] text-accent-fg hover:underline" onClick={() => onOpenThread(c.thread_id)}>
                     Open this chat
                   </button>
                 )}
@@ -122,14 +122,15 @@ export function ConversationsView({
 
 function Turn({ turn, last }: { turn: TurnActivity; last: boolean }) {
   const approval = turn.kind === "approval";
+  const [full, setFull] = useState(false);
   return (
     <div className="space-y-1.5" data-testid="turn">
       <div className="flex items-start gap-2">
-        <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[12px] font-medium ${approval ? "bg-warn-soft text-warn" : "bg-accent-soft text-accent-fg"}`}>
+        <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${approval ? "bg-warn-soft text-warn" : "bg-accent-soft text-accent-fg"}`}>
           {approval ? "APPROVAL" : "USER"}
         </span>
-        <p className="min-w-0 flex-1 whitespace-pre-wrap text-[15.5px]">{turn.input ?? <span className="text-fg-subtle">(not recorded)</span>}</p>
-        <span className="flex shrink-0 items-center gap-1 text-[13px] text-fg-subtle">
+        <p className="min-w-0 flex-1 whitespace-pre-wrap text-[13.5px]">{turn.input ?? <span className="text-fg-subtle">(not recorded)</span>}</p>
+        <span className="flex shrink-0 items-center gap-1 text-[12px] text-fg-subtle">
           <Clock size={11} aria-hidden />
           {turn.model && <span className="rounded bg-surface-3 px-1 font-mono">{turn.model}</span>}
           {fmtTime(turn.started_at)} ·{" "}
@@ -151,17 +152,27 @@ function Turn({ turn, last }: { turn: TurnActivity; last: boolean }) {
           ))}
         </ol>
       )}
+      {turn.hidden && (
+        <p className="ml-12 flex items-center gap-1.5 text-[12.5px] text-fg-subtle">
+          <Lock size={11} aria-hidden /> Answer hidden: it may contain this person's own data
+        </p>
+      )}
       {turn.output && (
-        <div className="ml-12 rounded-lg bg-surface-2 px-3 py-2 text-[15.5px] text-fg-muted">
-          <span className="line-clamp-4 whitespace-pre-wrap">{turn.output}</span>
+        <div className="ml-12 rounded-lg bg-surface-2 px-3 py-2 text-[13.5px] text-fg-muted">
+          <span className={`whitespace-pre-wrap ${full ? "" : "line-clamp-4"}`}>{turn.output}</span>
+          {(turn.output.length > 300 || turn.output.split("\n").length > 4) && (
+            <button type="button" onClick={() => setFull(!full)} className="mt-1 text-[12px] text-fg-subtle underline underline-offset-2 hover:text-fg">
+              {full ? "Show less" : "Show the whole answer"}
+            </button>
+          )}
         </div>
       )}
       {turn.status === "awaiting_approval" && (
-        <p className="ml-12 text-[14px] text-warn">
+        <p className="ml-12 text-[12.5px] text-warn">
           {last ? "Waiting for approval…" : "Paused for approval (continued below)"}
         </p>
       )}
-      {turn.status === "error" && <p className="ml-12 text-[14px] text-danger">Run failed: {turn.error}</p>}
+      {turn.status === "error" && <p className="ml-12 text-[12.5px] text-danger">Run failed: {turn.error}</p>}
     </div>
   );
 }
@@ -178,7 +189,7 @@ function ToolRow({ call }: { call: ToolCallActivity }) {
       <Ban size={12} className="text-fg-subtle" aria-label="not run" />
     );
   return (
-    <li className="text-[14px]" data-testid="tool-call-row">
+    <li className="text-[12.5px]" data-testid="tool-call-row">
       <div className="flex items-center gap-1.5">
         {icon}
         <Wrench size={11} className="text-fg-subtle" aria-hidden />
@@ -186,9 +197,20 @@ function ToolRow({ call }: { call: ToolCallActivity }) {
         <span className="text-fg-subtle">{server}</span>
         <Badge>{DECISION[call.decision] ?? call.decision}</Badge>
         <span className="tabular-nums text-fg-subtle">{fmtMs(call.duration_ms)}</span>
+        {call.private && (
+          <span className="flex items-center gap-1 text-fg-subtle" title="This call used the person's own data (a linked account or an uploaded file).">
+            <Lock size={10} aria-hidden /> private
+          </span>
+        )}
       </div>
-      {call.args && <div className="ml-6 truncate font-mono text-[13px] text-fg-subtle" title={call.args}>{call.args}</div>}
-      {call.error && <div className="ml-6 text-[13px] text-danger">{call.error}</div>}
+      {call.args && <div className="ml-6 truncate font-mono text-[12px] text-fg-subtle" title={call.args}>{call.args}</div>}
+      {call.result && (
+        <details className="ml-6 text-[12px] text-fg-muted">
+          <summary className="cursor-pointer text-fg-subtle select-none hover:text-fg">What it returned</summary>
+          <pre className="mt-1 max-h-60 overflow-auto rounded-lg bg-surface-2 p-2 font-mono text-[11.5px] break-words whitespace-pre-wrap">{call.result}</pre>
+        </details>
+      )}
+      {call.error && <div className="ml-6 text-[12px] text-danger">{call.error}</div>}
     </li>
   );
 }

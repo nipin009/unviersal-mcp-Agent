@@ -88,7 +88,12 @@ def test_identity_rejects_garbage() -> None:
 
 
 def test_allowed_lists() -> None:
-    assert allowed("anyone@gmail.com", [], [])
+    assert not allowed("anyone@gmail.com", [], [])  # empty lists do not mean everyone
+    assert allowed("anyone@gmail.com", [], [], anyone=True)
+    assert allowed("Boss@Example.com", [], [], admin_email="boss@example.com")
+    assert allowed("boss@example.com", [], ["corp.example"], admin_email="boss@example.com")
+    assert not allowed("anyone@gmail.com", [], [], admin_email="boss@example.com")
+    assert not allowed("", [], [], admin_email="")
     assert allowed("Ada@Example.com", ["ada@example.com"], [])
     assert allowed("bob@corp.example", [], ["@corp.example"])
     assert not allowed("bob@other.example", ["ada@example.com"], ["corp.example"])

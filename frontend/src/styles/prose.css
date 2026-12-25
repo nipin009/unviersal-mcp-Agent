@@ -1,6 +1,6 @@
 /* Markdown in assistant messages, approval prompts and previews. */
 .prose-chat {
-  @apply text-[15.5px] leading-[1.6] text-fg;
+  @apply text-[13.5px] leading-[1.6] text-fg;
   overflow-wrap: anywhere;
 }
 .prose-chat > * + * {
@@ -38,11 +38,11 @@
   @apply text-xl;
 }
 .prose-chat h2 {
-  @apply text-[17px];
+  @apply text-[14.5px];
 }
 .prose-chat h3,
 .prose-chat h4 {
-  @apply text-[15.5px];
+  @apply text-[13.5px];
 }
 .prose-chat hr {
   @apply my-5 border-border;
@@ -51,7 +51,7 @@
   @apply border-l-2 border-border-strong pl-3.5 text-fg-muted;
 }
 .prose-chat table {
-  @apply w-full border-collapse text-[14.5px];
+  @apply w-full border-collapse text-[13px];
 }
 .prose-chat th {
   @apply border-b border-border-strong bg-surface-2 px-3 py-2 text-left font-medium text-fg;

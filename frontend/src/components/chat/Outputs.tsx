@@ -99,7 +99,7 @@ function save(url: string, name: string) {
 function ImageOutput({ path }: { path: string }) {
   const { url, failed } = useFileUrl(path);
   const name = nameOf(path);
-  if (failed) return <p className="text-[14px] text-fg-subtle">Image {name} is no longer available.</p>;
+  if (failed) return <p className="text-[12.5px] text-fg-subtle">Image {name} is no longer available.</p>;
   if (!url) return <div className="skeleton h-56 w-full max-w-lg" data-testid="report-preview" />;
   return (
     <figure className="group relative w-fit max-w-full animate-fade-in" data-testid="report-preview">
@@ -112,7 +112,7 @@ function ImageOutput({ path }: { path: string }) {
           onClick={() => window.open(url, "_blank", "noopener")}
           className="flex size-7 items-center justify-center rounded-md border border-border bg-surface-1/90 text-fg-subtle hover:text-fg"
         >
-          <Maximize2 size={13} />
+          <Maximize2 size={12} />
         </button>
         <button
           type="button"
@@ -121,7 +121,7 @@ function ImageOutput({ path }: { path: string }) {
           onClick={() => save(url, name)}
           className="flex size-7 items-center justify-center rounded-md border border-border bg-surface-1/90 text-fg-subtle hover:text-fg"
         >
-          <Download size={13} />
+          <Download size={12} />
         </button>
       </div>
     </figure>
@@ -148,12 +148,12 @@ function FileOutput({ path }: { path: string }) {
       data-testid="report-preview"
       className="flex items-center gap-2.5 rounded-lg border border-border bg-surface-2 py-1.5 pr-3 pl-1.5 text-left transition-colors hover:border-border-strong"
     >
-      <span className="flex size-8 items-center justify-center rounded-md bg-accent-soft font-mono text-[12px] font-semibold text-accent-fg">{ext}</span>
+      <span className="flex size-7 items-center justify-center rounded-md bg-accent-soft font-mono text-[11px] font-semibold text-accent-fg">{ext}</span>
       <span>
-        <span className="block text-[14px] font-medium text-fg">{name}</span>
-        <span className={`block text-[13px] ${failed ? "text-danger" : "text-fg-subtle"}`}>{failed ? "File not available" : "Download"}</span>
+        <span className="block text-[12.5px] font-medium text-fg">{name}</span>
+        <span className={`block text-[12px] ${failed ? "text-danger" : "text-fg-subtle"}`}>{failed ? "File not available" : "Download"}</span>
       </span>
-      <Download size={14} className="ml-2 text-fg-subtle" />
+      <Download size={13} className="ml-2 text-fg-subtle" />
     </button>
   );
 }
@@ -175,29 +175,29 @@ function PaymentCard({ payment }: { payment: Payment }) {
   return (
     <div className="w-full max-w-md animate-rise-in overflow-hidden rounded-xl border border-border bg-surface-1" data-testid="payment-card">
       <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <QrCode size={16} className="text-accent-fg" />
-        <span className="text-[15.5px] font-semibold text-fg">{amount ? `Pay ${amount} with UPI` : "Pay with UPI"}</span>
-        <span className="ml-auto rounded-full bg-warn-soft px-2 py-0.5 text-[13px] font-medium text-warn">Waiting for payment</span>
+        <QrCode size={14} className="text-accent-fg" />
+        <span className="text-[13.5px] font-semibold text-fg">{amount ? `Pay ${amount} with UPI` : "Pay with UPI"}</span>
+        <span className="ml-auto rounded-full bg-warn-soft px-2 py-0.5 text-[12px] font-medium text-warn">Waiting for payment</span>
       </div>
       <div className="space-y-3 px-4 py-4">
         {payment.qr &&
           (url ? (
             <img src={url} alt="UPI payment QR code" className="mx-auto size-56 rounded-lg bg-white p-1" data-testid="payment-qr" />
           ) : failed ? (
-            <p className="text-center text-[14px] text-fg-subtle">The QR code is not available.</p>
+            <p className="text-center text-[12.5px] text-fg-subtle">The QR code is not available.</p>
           ) : (
             <div className="skeleton mx-auto size-56" />
           ))}
-        <p className="text-center text-[14px] text-fg-muted">
+        <p className="text-center text-[12.5px] text-fg-muted">
           {payment.qr ? "Scan with any UPI app: GPay, PhonePe, Paytm or BHIM." : "Open a UPI app to pay."}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           {appLink && (
             <a
               href={appLink}
-              className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-[14px] font-medium text-fg hover:border-border-strong"
+              className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-[12.5px] font-medium text-fg hover:border-border-strong"
             >
-              <Smartphone size={13} /> Open in UPI app
+              <Smartphone size={12} /> Open in UPI app
             </a>
           )}
           {payment.bridge_url && (
@@ -205,13 +205,13 @@ function PaymentCard({ payment }: { payment: Payment }) {
               href={payment.bridge_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-[14px] font-medium text-fg hover:border-border-strong"
+              className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-[12.5px] font-medium text-fg hover:border-border-strong"
             >
-              <ExternalLink size={13} /> Payment page
+              <ExternalLink size={12} /> Payment page
             </a>
           )}
         </div>
-        <p className="text-center text-[13.5px] text-fg-subtle">
+        <p className="text-center text-[12.5px] text-fg-subtle">
           The order is placed only after the payment succeeds. Once you've paid, tell me and I'll check it.
           {payment.order_id != null && <span className="mt-0.5 block font-mono">Order {String(payment.order_id)}</span>}
         </p>
@@ -231,7 +231,7 @@ function CardGrid({ cards, onPick }: { cards: ResultCards; onPick?: (line: strin
   const [picked, setPicked] = useState<Set<number>>(new Set());
   return (
     <div className="space-y-2" data-testid="result-cards">
-      {onPick && <p className="text-[13.5px] text-fg-subtle">{PICK_HINT[cards.kind]}</p>}
+      {onPick && <p className="text-[12.5px] text-fg-subtle">{PICK_HINT[cards.kind]}</p>}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
         {cards.items.map((card, i) => (
           <ResultCardView
@@ -280,18 +280,18 @@ function ResultCardView({ card, picked, onPick }: { card: ResultCard; picked: bo
             className={`size-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${card.available ? "" : "grayscale"}`}
           />
         ) : (
-          <div className="flex size-full items-center justify-center text-[22px] font-semibold text-fg-subtle">{card.title.slice(0, 1)}</div>
+          <div className="flex size-full items-center justify-center text-[17px] font-semibold text-fg-subtle">{card.title.slice(0, 1)}</div>
         )}
         {card.badge && (
-          <span className="absolute top-1.5 left-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[12.5px] font-medium text-white">{card.badge}</span>
+          <span className="absolute top-1.5 left-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[11.5px] font-medium text-white">{card.badge}</span>
         )}
         {onPick && (
           <span
             className={`absolute right-1.5 bottom-1.5 flex size-7 items-center justify-center rounded-full shadow transition-colors ${
-              picked ? "bg-accent text-white" : "bg-surface-1/95 text-fg group-hover:bg-accent group-hover:text-white"
+              picked ? "bg-accent text-on-accent" : "bg-surface-1/95 text-fg group-hover:bg-accent group-hover:text-on-accent"
             }`}
           >
-            {picked ? <Check size={14} /> : <Plus size={14} />}
+            {picked ? <Check size={13} /> : <Plus size={13} />}
           </span>
         )}
       </div>
@@ -302,10 +302,10 @@ function ResultCardView({ card, picked, onPick }: { card: ResultCard; picked: bo
               <VegMark veg={card.veg} />
             </span>
           )}
-          <span className="line-clamp-2 text-[15px] leading-snug font-medium text-fg">{card.title}</span>
+          <span className="line-clamp-2 text-[13px] leading-snug font-medium text-fg">{card.title}</span>
         </div>
-        {card.subtitle && <p className="truncate text-[13.5px] text-fg-subtle">{card.subtitle}</p>}
-        <div className="flex items-center gap-2 pt-0.5 text-[14px]">
+        {card.subtitle && <p className="truncate text-[12.5px] text-fg-subtle">{card.subtitle}</p>}
+        <div className="flex items-center gap-2 pt-0.5 text-[12.5px]">
           {card.price && <span className="font-semibold text-fg">{card.price}</span>}
           {card.rating && (
             <span className="flex items-center gap-0.5 text-fg-muted">
@@ -313,7 +313,7 @@ function ResultCardView({ card, picked, onPick }: { card: ResultCard; picked: bo
             </span>
           )}
         </div>
-        {card.meta.length > 0 && <p className="truncate text-[13px] text-fg-subtle">{card.meta.join(" · ")}</p>}
+        {card.meta.length > 0 && <p className="truncate text-[12px] text-fg-subtle">{card.meta.join(" · ")}</p>}
       </div>
     </>
   );

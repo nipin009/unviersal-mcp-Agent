@@ -61,31 +61,31 @@ export function MapCard({ map }: { map: MapData }) {
   return (
     <div className="animate-rise-in overflow-hidden rounded-xl border border-border bg-surface-1" data-testid="map-card">
       <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
-        {map.kind === "route" ? <Navigation size={15} className="text-accent-fg" /> : <MapPin size={15} className="text-accent-fg" />}
-        <span className="min-w-0 truncate text-[15px] font-medium text-fg">
+        {map.kind === "route" ? <Navigation size={13} className="text-accent-fg" /> : <MapPin size={13} className="text-accent-fg" />}
+        <span className="min-w-0 truncate text-[13px] font-medium text-fg">
           {map.kind === "route"
             ? `${map.points[0]?.label ?? "Start"} → ${map.points[1]?.label ?? "Destination"}`
             : `${map.points.length} place${map.points.length === 1 ? "" : "s"} on the map`}
         </span>
-        {map.summary && <span className="shrink-0 text-[14px] text-fg-subtle">{map.summary}</span>}
+        {map.summary && <span className="shrink-0 text-[12.5px] text-fg-subtle">{map.summary}</span>}
         {google && (
           <a
             href={google}
             target="_blank"
             rel="noopener noreferrer"
-            className="ml-auto flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[13.5px] font-medium text-fg hover:border-border-strong"
+            className="ml-auto flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[12.5px] font-medium text-fg hover:border-border-strong"
           >
             <ExternalLink size={12} /> Open in Google Maps
           </a>
         )}
       </div>
       {failed ? (
-        <p className="px-3.5 py-6 text-center text-[14px] text-fg-subtle">The map could not be loaded.</p>
+        <p className="px-3.5 py-6 text-center text-[12.5px] text-fg-subtle">The map could not be loaded.</p>
       ) : (
         <div ref={box} className="h-72 w-full bg-surface-2 sm:h-80" data-testid="map" />
       )}
       {map.kind === "places" && (
-        <ol className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border px-3.5 py-2 text-[13.5px] text-fg-muted">
+        <ol className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border px-3.5 py-2 text-[12.5px] text-fg-muted">
           {map.points.map((p, i) => (
             <li key={`${p.lat},${p.lon},${i}`}>
               {p.google_url && GOOGLE.test(p.google_url) ? (

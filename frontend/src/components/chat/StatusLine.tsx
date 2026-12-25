@@ -31,7 +31,7 @@ export function StatusLine({ phase, tools }: { phase: Phase; tools: Map<string, 
   }
   if (!content) return null;
   return (
-    <div className="flex h-7 animate-fade-in items-center gap-2 text-[15.5px]" data-testid="run-status" role="status" aria-live="polite">
+    <div className="flex h-[30px] animate-fade-in items-center gap-2 text-[13.5px]" data-testid="run-status" role="status" aria-live="polite">
       {content}
     </div>
   );
