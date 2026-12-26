@@ -119,21 +119,17 @@ https://github.com/user-attachments/assets/9b9ac39f-d77b-40e9-9fa1-4dffb8391ce2
 ## How it works
 
 ```mermaid
-flowchart LR
-  you(["You"]) <--> ui["Web app<br>chat, approvals, uploads"]
-  ui <--> run
-  subgraph api ["API (FastAPI)"]
-    run["Run manager"] --> prep["Prepare<br>memories, file passages"]
-    prep --> agent["Agent (LangGraph)<br>pick tools, call model"]
-    agent --> gate{"Policy check"}
-    gate -- "read" --> use["Call tool, audit"]
-    gate -- "change or send" --> ask["Approval card"]
-    ask -- "approved" --> use
-    use --> agent
-  end
-  agent <--> llm["Model<br>Ollama or hosted"]
-  use <--> mcp["MCP servers<br>Google, Notion, GitHub, web,<br>files, browser, databases, maps"]
-  api <--> db[("Postgres + pgvector<br>chats, memories, documents,<br>audit log, encrypted tokens")]
+flowchart TB
+  ui["<b>Web app</b><br>chat, approvals, uploads"] <--> prep["<b>Prepare</b><br>memories, file passages"]
+  prep --> agent["<b>Agent</b> (LangGraph)<br>picks tools, calls the model"]
+  llm["<b>Model</b><br>Ollama or hosted"] <--> agent
+  agent <--> db[("<b>Postgres</b><br>chats, memories, audit log")]
+  agent --> gate{"Policy check"}
+  gate -- "read" --> use["<b>Call the tool</b><br>and log it"]
+  gate -- "change or send" --> ask["<b>Approval card</b><br>you decide"]
+  ask -- "approved" --> use
+  use --> mcp["<b>MCP servers</b><br>Google, Notion, GitHub, web, files, maps, databases"]
+  mcp -- "result" --> agent
 ```
 
 1. **Prepare.** Your message is matched against your long-term memories and the files
