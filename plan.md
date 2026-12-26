@@ -1128,3 +1128,8 @@ The user wants a public link that works with the laptop off, free for good and w
   get a new allowance with a new browser; the limit for all non-admins together still holds.
 - Render generates plain base64 keys; Fernet refuses `+` and `/`, so `start.sh` converts the key. Seen as a
   start that failed at random. A visitor asked for a chart end to end under the same limits.
+- Live at hugo-agent.onrender.com. First test there: three questions at once kept the slow processor busy
+  for more than Render's 5 s health check, and it restarted the app in the middle of the answers; the
+  check is now the page nginx serves. `NEXUS_MAX_ACTIVE_RUNS=2` and `NEXUS_LLM_REQUESTS_PER_MINUTE=13`
+  (free Gemini key: 15) make more questions wait instead of failing. Open-Meteo answers 429 to Render's
+  shared address, so MET Norway stands in.

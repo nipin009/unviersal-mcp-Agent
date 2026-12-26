@@ -280,7 +280,7 @@ On a phone the sidebar opens from the menu button at the top left.
 | Gmail, Calendar, Drive, Tasks, Docs, Sheets | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 
 The free tools use public APIs that need no key: exchange rates from the European Central Bank
-(frankfurter.dev), weather from Open-Meteo, maps from OpenStreetMap (Nominatim for places,
+(frankfurter.dev), weather from Open-Meteo (MET Norway if it refuses), maps from OpenStreetMap (Nominatim for places,
 FOSSGIS OSRM for
 routes; driving times assume no traffic), Wikipedia, arXiv (with OpenAlex as a fallback when
 arXiv is rate-limiting, which happens often since 2026) and YouTube captions. Python runs in
@@ -457,6 +457,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_GOOGLE_ALLOWED_EMAILS`, `NEXUS_GOOGLE_ALLOWED_DOMAINS` | `[]`, `[]` | who may sign in with Google besides `NEXUS_ADMIN_EMAIL`; both empty = only the admin |
 | `NEXUS_GOOGLE_ALLOW_ANYONE` | `false` | let any Google account sign in; they get only `guest_tools` and the daily limits (production refuses it without a daily limit) |
 | `NEXUS_VISITORS` | `false` | let people start without signing in: each browser is its own non-admin user (production refuses it without daily limits) |
+| `NEXUS_MAX_ACTIVE_RUNS`, `NEXUS_LLM_REQUESTS_PER_MINUTE` | `0` | answers worked on at once, and Gemini requests a minute; more wait (0 = no limit) |
 | `NEXUS_PASSWORD_LOGIN` | `true` | the email + password sign-in form |
 | `NEXUS_USER_DAILY_MESSAGES` | `10` | questions a non-admin may ask per day, retries and scheduled tasks included (0 = unlimited; admins always are) |
 | `NEXUS_ADMIN_SEES_PRIVATE` | `true` | Activity shows the admin other users' answers and tool results from their linked accounts and uploads |

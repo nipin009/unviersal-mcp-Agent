@@ -1,16 +1,19 @@
 """Weather from Open-Meteo (free, no key): place-name lookup, then current conditions and a
-daily forecast in the place's own time zone."""
+daily forecast in the place's own time zone. MET Norway (also free) stands in when Open-Meteo
+refuses: it counts requests per address, and a cloud host shares its address with others."""
 
 from __future__ import annotations
 
 import datetime as dt
 import re
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from nexus_core.common import SourceError, get_json
 
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST = "https://api.open-meteo.com/v1/forecast"
+BACKUP = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 
 # WMO weather interpretation codes used by Open-Meteo.
 CONDITIONS = {
@@ -112,14 +115,14 @@ async def forecast(
             "wind_speed_unit": "mph",
             "precipitation_unit": "inch",
         }
-    data = await get_json(FORECAST, params)
+    try:
+        data = await get_json(FORECAST, params)
+    except SourceError:
+        return await _backup_forecast(place, params["forecast_days"], units)
     cur, cu = data.get("current", {}), data.get("current_units", {})
     daily, du = data.get("daily", {}), data.get("daily_units", {})
-    label = ", ".join(
-        str(p) for p in (place.get("name"), place.get("admin1"), place.get("country")) if p
-    )
     return {
-        "location": label,
+        "location": _place_label(place),
         "latitude": place["latitude"],
         "longitude": place["longitude"],
         "timezone": data.get("timezone"),
@@ -154,6 +157,95 @@ async def forecast(
         ],
         "source": "Open-Meteo (open-meteo.com)",
     }
+
+
+def _place_label(place: dict[str, Any]) -> str:
+    parts = (place.get("name"), place.get("admin1"), place.get("country"))
+    return ", ".join(str(p) for p in parts if p)
+
+
+async def _backup_forecast(
+    place: dict[str, Any], days: int, units: Literal["metric", "imperial"]
+) -> dict[str, Any]:
+    """The same answer from MET Norway: hourly for two days, then every six hours."""
+    lat, lon = round(place["latitude"], 4), round(place["longitude"], 4)
+    data = await get_json(BACKUP, {"lat": lat, "lon": lon})
+    zone = ZoneInfo(place.get("timezone") or "UTC")
+    imperial = units == "imperial"
+
+    def temp(c: float) -> float:
+        return round(c * 9 / 5 + 32 if imperial else c, 1)
+
+    def wind(ms: float) -> float:
+        return round(ms * (2.23694 if imperial else 3.6), 1)
+
+    def rain(mm: float) -> float:
+        return round(mm / 25.4, 2) if imperial else round(mm, 1)
+
+    def sky(entry: dict[str, Any]) -> str:
+        for span in ("next_6_hours", "next_1_hours", "next_12_hours"):
+            if code := entry["data"].get(span, {}).get("summary", {}).get("symbol_code"):
+                return _symbol(code)
+        return "unknown"
+
+    def fallen(entry: dict[str, Any]) -> float:
+        span = entry["data"].get("next_1_hours") or entry["data"].get("next_6_hours") or {}
+        return float(span.get("details", {}).get("precipitation_amount", 0.0))
+
+    by_day: dict[str, list[tuple[dt.datetime, dict[str, Any]]]] = {}
+    for entry in data.get("properties", {}).get("timeseries", []):
+        at = dt.datetime.fromisoformat(entry["time"]).astimezone(zone)
+        by_day.setdefault(at.date().isoformat(), []).append((at, entry))
+    if not by_day:
+        raise SourceError("no forecast is available right now")
+    first_at, first = next(iter(by_day.values()))[0]
+    now = first["data"]["instant"]["details"]
+    daily = []
+    for i, (date, entries) in enumerate(list(by_day.items())[:days]):
+        details = [e["data"]["instant"]["details"] for _, e in entries]
+        temps = [d["air_temperature"] for d in details]
+        midday = min(entries, key=lambda e: abs(e[0].hour - 12))[1]
+        daily.append(
+            {
+                "day": _day_label(date, i),
+                "date": date,
+                "conditions": sky(midday),
+                "temperature_max": temp(max(temps)),
+                "temperature_min": temp(min(temps)),
+                "precipitation": rain(sum(fallen(e) for _, e in entries)),
+                "wind_speed_max": wind(max(d["wind_speed"] for d in details)),
+            }
+        )
+    return {
+        "location": _place_label(place),
+        "latitude": place["latitude"],
+        "longitude": place["longitude"],
+        "timezone": str(zone),
+        "units": {
+            "temperature": "°F" if imperial else "°C",
+            "precipitation": "inch" if imperial else "mm",
+            "wind_speed": "mph" if imperial else "km/h",
+        },
+        "current": {
+            "time": first_at.strftime("%Y-%m-%dT%H:%M"),
+            "conditions": sky(first),
+            "temperature": temp(now["air_temperature"]),
+            "humidity_percent": now.get("relative_humidity"),
+            "wind_speed": wind(now["wind_speed"]),
+        },
+        "daily": daily,
+        "note": "today's values cover only the rest of the day",
+        "source": "MET Norway (met.no)",
+    }
+
+
+def _symbol(code: str) -> str:
+    """MET Norway's symbol names: "lightrainshowersandthunder_day" -> "light rain showers and
+    thunder"."""
+    words = code.partition("_")[0].replace("lightss", "lights", 1)  # their spelling
+    for word in ("light", "heavy", "partly", "clear", "rain", "sleet", "snow", "showers", "and"):
+        words = words.replace(word, f"{word} ")
+    return " ".join(words.split())
 
 
 def _day_label(date: str, index: int) -> str:

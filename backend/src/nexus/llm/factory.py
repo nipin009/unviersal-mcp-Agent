@@ -90,6 +90,7 @@ def create_chat_model(
             max_retries=2,
             timeout=settings.llm_timeout_s,
             spare_after_s=settings.llm_spare_after_s,
+            requests_per_minute=settings.llm_requests_per_minute,
             **extra,
         )
     else:

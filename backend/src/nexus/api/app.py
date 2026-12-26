@@ -139,7 +139,12 @@ def create_app(
         run_store = PostgresRunStore(pool)
         await run_store.close_stale()
         runs = RunManager(
-            rt.agent, rt.hub, rt.policy, on_complete=rt.after_turn, run_store=run_store
+            rt.agent,
+            rt.hub,
+            rt.policy,
+            on_complete=rt.after_turn,
+            run_store=run_store,
+            max_active=settings.max_active_runs,
         )
         stack.push_async_callback(runs.shutdown)
         app.state.runtime, app.state.runs = rt, runs

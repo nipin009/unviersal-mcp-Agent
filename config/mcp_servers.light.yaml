@@ -69,7 +69,8 @@ servers:
   web-search:
     description: >-
       Web search. Snippets can be stale or misleading: for factual questions, open the 1-3 most
-      relevant results with fetch_url before answering, and cite the URLs you used.
+      relevant results with fetch_url before answering, and cite the URLs you used. For the
+      latest or most recent of something, go by the newest date in any of the results.
     guest_tools: ["*"]
     transport: http
     url: https://mcp.firecrawl.dev/v2/mcp

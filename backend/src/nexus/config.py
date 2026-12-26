@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     # first to answer is used). About one request in four hangs for 3-12 s while an identical one
     # is answered in half a second. 0 = never.
     llm_spare_after_s: float = 1.5
+    # Gemini: at most this many requests a minute (0 = no limit); more wait their turn instead
+    # of failing. Google's free plan allows 15.
+    llm_requests_per_minute: int = 0
+    # Answers worked on at the same time (0 = no limit); more wait. For a small machine.
+    max_active_runs: int = 0
     # Ollama: seconds without a response byte before a call fails. Long on purpose (a cold read
     # of a full prompt can take over a minute on a laptop); it only stops a stuck Ollama from
     # hanging a conversation forever.

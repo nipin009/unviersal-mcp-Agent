@@ -15,6 +15,7 @@ Event types (each a dict with "type"):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -107,12 +108,15 @@ class RunManager:
         policy: PolicyEngine,
         on_complete: Callable[[str | None, str], None] | None = None,
         run_store: RunStore | None = None,
+        max_active: int = 0,
     ) -> None:
         self.agent = agent
         self.run_store = run_store
         self.on_complete = on_complete  # (user_id, thread_id) after a completed run
         self.hub = hub
         self.policy = policy
+        # Runs beyond `max_active` (0: no limit) wait for one to finish.
+        self._slots = asyncio.Semaphore(max_active) if max_active > 0 else contextlib.nullcontext()
         self._active: dict[str, asyncio.Task[None]] = {}
         # Per thread: work done after a reply (summary, prompt prewarm), cancelled by the next
         # message.
@@ -227,7 +231,8 @@ class RunManager:
             stopped_by_user = False
             try:
                 await self.hub.open_accounts(user_id)  # their Gmail, Drive ... if signed in
-                status = await self._stream(inp, config, emit, counts)
+                async with self._slots:
+                    status = await self._stream(inp, config, emit, counts)
             except asyncio.CancelledError:
                 status = "cancelled"
                 if thread_id not in self._stopping:

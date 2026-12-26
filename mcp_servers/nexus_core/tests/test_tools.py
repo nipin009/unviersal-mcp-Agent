@@ -173,6 +173,32 @@ async def test_weather_picks_the_hinted_place_and_maps_conditions() -> None:
 
 
 @respx.mock
+async def test_weather_backup_when_the_first_source_refuses() -> None:
+    def entry(time: str, celsius: float, symbol: str, mm: float) -> dict[str, object]:
+        instant = {"air_temperature": celsius, "relative_humidity": 50.0, "wind_speed": 10.0}
+        after = {"summary": {"symbol_code": symbol}, "details": {"precipitation_amount": mm}}
+        return {"time": time, "data": {"instant": {"details": instant}, "next_6_hours": after}}
+
+    series = [
+        entry("2026-01-10T18:00:00Z", 10.0, "clearsky_day", 0.0),
+        entry("2026-01-11T17:00:00Z", 20.0, "lightssleetshowers_day", 1.5),
+        entry("2026-01-11T23:00:00Z", 12.0, "cloudy", 0.5),
+    ]
+    respx.get(weather.GEOCODE).mock(return_value=httpx.Response(200, json=_PLACES))
+    respx.get(weather.FORECAST).mock(return_value=httpx.Response(429))
+    respx.get(weather.BACKUP).mock(
+        return_value=httpx.Response(200, json={"properties": {"timeseries": series}})
+    )
+    out = await weather.forecast("Portland, Maine")
+    assert out["source"].startswith("MET Norway")
+    today, tomorrow = out["daily"]
+    assert (today["day"], today["conditions"]) == ("today", "clear sky")
+    assert tomorrow["conditions"] == "light sleet showers"
+    assert (tomorrow["temperature_max"], tomorrow["temperature_min"]) == (20.0, 12.0)
+    assert tomorrow["precipitation"] == 2.0 and tomorrow["wind_speed_max"] == 36.0
+
+
+@respx.mock
 async def test_weather_unknown_place() -> None:
     respx.get(weather.GEOCODE).mock(return_value=httpx.Response(200, json={}))
     with pytest.raises(SourceError, match="no place"):

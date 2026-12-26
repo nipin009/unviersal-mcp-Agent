@@ -98,19 +98,30 @@ async def first_to_answer[T](
 
 
 _quiet_until = 0.0  # time.monotonic(); all Gemini models share the key's quota
-_sent: deque[float] = deque(maxlen=BUSY_REQUESTS)  # when the latest requests went out
+_sent: deque[float] = deque(maxlen=1000)  # when the latest requests went out
 
 
 def quota_to_spare() -> bool:
     now = time.monotonic()
-    busy = len(_sent) == BUSY_REQUESTS and now - _sent[0] < 60
+    busy = len(_sent) >= BUSY_REQUESTS and now - _sent[-BUSY_REQUESTS] < 60
     return now >= _quiet_until and not busy
+
+
+async def wait_for_turn(per_minute: int) -> None:
+    """Return when another request keeps within `per_minute` (0: at once)."""
+    while per_minute > 0 and len(_sent) >= per_minute:
+        wait = 60 - (time.monotonic() - _sent[-per_minute])
+        if wait <= 0:
+            return
+        log.info("llm_waiting_for_quota", seconds=round(wait, 1))
+        await asyncio.sleep(wait)
 
 
 class GeminiWithSpare(ChatGoogleGenerativeAI):
     """Gemini, with spare requests when a streamed answer (all of the agent's calls) hangs."""
 
     spare_after_s: float = 0.0  # 0: never
+    requests_per_minute: int = 0  # 0: no limit
 
     async def _astream(
         self,
@@ -133,6 +144,7 @@ class GeminiWithSpare(ChatGoogleGenerativeAI):
                     _quiet_until = time.monotonic() + QUIET_S
                 raise
 
+        await wait_for_turn(self.requests_per_minute)
         spares = MAX_SPARES if self.spare_after_s > 0 else 0
         async for chunk in first_to_answer(start, self.spare_after_s, spares, quota_to_spare):
             if run_manager:
