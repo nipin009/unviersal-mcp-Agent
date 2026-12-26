@@ -1133,3 +1133,5 @@ The user wants a public link that works with the laptop off, free for good and w
   check is now the page nginx serves. `NEXUS_MAX_ACTIVE_RUNS=2` and `NEXUS_LLM_REQUESTS_PER_MINUTE=13`
   (free Gemini key: 15) make more questions wait instead of failing. Open-Meteo answers 429 to Render's
   shared address, so MET Norway stands in.
+- One failed answer froze the app for 134 s there: structlog's pretty traceback renders every local
+  variable. Outside a terminal, tracebacks are plain now (they also put users' text into the log).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import deque
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -16,6 +17,7 @@ from nexus.config import REPO_ROOT
 from nexus.llm import spare
 from nexus.mcp.config import MCPConfigError, load_config, parse_config
 from nexus.mcp.hub import MCPHub, result_to_text
+from nexus.observability.logging import configure_logging
 from nexus.security.policy import PolicyEngine
 
 
@@ -97,3 +99,23 @@ async def test_runs_beyond_the_limit_wait() -> None:
 
     assert await asyncio.gather(*(ask(i) for i in range(5))) == ["completed"] * 5
     assert most == 2
+
+
+@pytest.mark.parametrize("json", [False, True])
+def test_server_logs_show_errors_without_local_values(
+    json: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = logging.getLogger()
+    before, level = root.handlers, root.level
+    try:
+        configure_logging(json=json)
+        private = "-".join(["what", "a", "visitor", "wrote"])
+        try:
+            raise ValueError("it broke")
+        except ValueError:
+            logging.getLogger("t").exception("failed")
+        err = capsys.readouterr().err
+    finally:
+        root.handlers, root.level = before, level
+    assert "ValueError: it broke" in err and "Traceback" in err
+    assert private not in err

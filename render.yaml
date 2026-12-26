@@ -26,6 +26,7 @@ services:
       - {key: NEXUS_LLM_MODEL, value: gemini-3.1-flash-lite}
       - {key: NEXUS_LLM_ALTERNATIVES, value: "[]"}
       - {key: NEXUS_LLM_REQUESTS_PER_MINUTE, value: "13"}
+      - {key: NEXUS_LLM_TIMEOUT_S, value: "40"}   # the default 10 is short for this processor
       - {key: NEXUS_LLM_SPARE_AFTER_S, value: "5"}
       - {key: NEXUS_MAX_ACTIVE_RUNS, value: "2"}
       - {key: NEXUS_LLM_WARMUP, value: "false"}
