@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/9b9ac39f-d77b-40e9-9fa1-4dffb8391ce2
 </td>
 <td width="38%" valign="top">
 
-**The demo, 3:26 with sound**
+**The demo in 3:26** (it starts muted: click the speaker for the narration)
 
 1. Catch up on email
 2. Check tomorrow's meetings
@@ -126,13 +126,13 @@ flowchart LR
     run["Run manager"] --> prep["Prepare<br>memories, file passages"]
     prep --> agent["Agent (LangGraph)<br>pick tools, call model"]
     agent --> gate{"Policy check"}
-    gate -- "read" --> call["Call tool, audit"]
+    gate -- "read" --> use["Call tool, audit"]
     gate -- "change or send" --> ask["Approval card"]
-    ask -- "approved" --> call
-    call --> agent
+    ask -- "approved" --> use
+    use --> agent
   end
   agent <--> llm["Model<br>Ollama or hosted"]
-  call <--> mcp["MCP servers<br>Google, Notion, GitHub, web,<br>files, browser, databases, maps"]
+  use <--> mcp["MCP servers<br>Google, Notion, GitHub, web,<br>files, browser, databases, maps"]
   api <--> db[("Postgres + pgvector<br>chats, memories, documents,<br>audit log, encrypted tokens")]
 ```
 
