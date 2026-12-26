@@ -104,5 +104,5 @@ Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
   approved in tests.
 - No Slack integration (dropped on purpose).
 - Commit only when asked. Remote: `origin` = github.com/nipin009/unviersal-mcp-Agent
-  (private), branch `main`. End commit messages with
+  (public since 2026-12-27: no personal data in commits), branch `main`. End commit messages with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.

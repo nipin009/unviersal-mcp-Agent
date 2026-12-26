@@ -23,6 +23,10 @@
   <a href="#troubleshooting"><b>Help</b></a>
 </p>
 
+<p align="center">
+  ⭐ <b>If you like Hugo, please <a href="https://github.com/nipin009/unviersal-mcp-Agent">star this repo</a>.</b> It helps other people find it.
+</p>
+
 <table>
 <tr>
 <td width="62%" valign="top">
@@ -766,5 +770,8 @@ docs/                 account setup, observability
 plan.md               design, decisions and progress log
 CLAUDE.md             notes for AI coding assistants: commands, architecture, rules
 ```
+
+⭐ **Like it? [Star this repo](https://github.com/nipin009/unviersal-mcp-Agent)**, and open an
+[issue](https://github.com/nipin009/unviersal-mcp-Agent/issues) if something doesn't work.
 
 <p align="right"><a href="#top">Back to top</a></p>
