@@ -1,8 +1,8 @@
 # Hugo: a universal MCP-powered AI agent
 
-[![Watch the Hugo demo: 3 and a half minutes, with narration](docs/demo/hugo-demo-cover.jpg)](docs/demo/hugo-demo-web.mp4)
+[![The Hugo demo, sped up and silent. Click for the full video with narration](docs/demo/hugo-demo-preview.webp)](docs/demo/hugo-demo-web.mp4)
 
-**[Watch the demo](docs/demo/hugo-demo-web.mp4)** (3:26, with sound): email, calendar, Drive, a
+**[Watch the full demo](docs/demo/hugo-demo-web.mp4)** (3:26, with sound): email, calendar, Drive, a
 scanned report, flights, a map and a chart, all from one chat.
 
 Hugo is a self-hosted AI assistant that does real work through
