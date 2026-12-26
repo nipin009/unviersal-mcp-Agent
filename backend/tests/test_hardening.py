@@ -47,6 +47,7 @@ SAFE: dict[str, Any] = {
     "database_url": "postgresql://nexus:a-real-password@postgres:5432/nexus",
     "google_client_id": None,
     "google_allow_anyone": False,
+    "visitors": False,
     "otel_capture_content": False,
 }
 
@@ -88,6 +89,14 @@ def test_production_wants_a_daily_limit_when_anyone_may_sign_in() -> None:
     assert "NEXUS_USER_DAILY_MESSAGES" in problem
     [problem] = problems(**open_door, admin_email="")
     assert "NEXUS_ADMIN_EMAIL" in problem
+
+
+def test_production_wants_daily_limits_for_visitors() -> None:
+    limits = {"user_daily_messages": 10, "guests_daily_messages": 200}
+    assert problems(visitors=True, **limits) == []
+    for name in limits:
+        [problem] = problems(visitors=True, **{**limits, name: 0})
+        assert "NEXUS_VISITORS" in problem
 
 
 def test_only_admins_see_error_details() -> None:

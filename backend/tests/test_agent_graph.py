@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any
 
+import pytest
 from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -148,6 +150,15 @@ async def test_unknown_tool_reported_to_model() -> None:
     )
     out = await agent.ainvoke(turn("x"), cfg)
     assert "Unknown tool" in str(tool_msgs(out)[0].content)
+
+
+@pytest.mark.parametrize("written", ["demo:lookup", "demo.lookup", "demo/lookup"])
+async def test_misspelled_tool_name_is_corrected(written: str) -> None:
+    script = [AIMessage("", tool_calls=[call(written, {"q": "x"}, "c1")]), AIMessage("done")]
+    agent, hub, cfg = make(script)
+    out = await agent.ainvoke(turn("x"), cfg)
+    assert hub.calls == [("demo__lookup", {"q": "x"})]
+    assert tool_msgs(out)[0].name == "demo__lookup"  # the privacy checks go by this name
 
 
 async def test_duplicate_call_guard() -> None:
@@ -375,6 +386,64 @@ def test_requests_about_the_users_computer_see_the_laptop_tools() -> None:
     assert not wants_laptop_files("install the desktop app")
 
 
+def test_requests_to_change_a_file_are_for_the_users_computer() -> None:
+    from nexus.agent.graph import unwanted_servers, wants_laptop_files
+
+    for request in [
+        "create a file called todo.txt on my desktop",
+        "add milk to ~/Documents/list.txt",
+        "change the port in config.yaml to 9000",
+        "edit the file notes.md and fix the typos",
+    ]:
+        assert wants_laptop_files(request), request
+        assert "filesystem" in unwanted_servers(request)
+    for request in [
+        "write a report to the file eval/products.md in my workspace",
+        "update the README file in my github repo",
+        "update my calendar event tomorrow",
+        "open https://example.com/Users/x",
+    ]:
+        assert "filesystem" not in unwanted_servers(request), request
+
+
+def test_a_follow_up_is_judged_by_what_it_means() -> None:
+    from nexus.agent.graph import in_full, unwanted_servers
+
+    asked = "can you do what I asked for now, creating a folder and all"
+    meaning = "Create a folder named NIP on the Desktop with a text file in it"
+    assert "filesystem" not in unwanted_servers(in_full(asked, ""))
+    assert "filesystem" in unwanted_servers(in_full(asked, meaning))
+    assert in_full("save it in my workspace", meaning) == "save it in my workspace"
+
+
+def test_laptop_writing_is_not_offered_for_the_workspace() -> None:
+    from nexus.agent.graph import LAPTOP_WRITE_TOOLS, unwanted_tools
+
+    assert (
+        unwanted_tools("write a report to eval/products.md in my workspace") == LAPTOP_WRITE_TOOLS
+    )
+    assert not unwanted_tools("copy notes.txt from the workspace to my desktop")
+    assert not unwanted_tools("create a file on my desktop")
+
+
+def test_every_change_to_the_users_files_is_asked_for() -> None:
+    from mcp.types import ToolAnnotations
+    from nexus.config import REPO_ROOT
+    from nexus.mcp.hub import ToolSpec
+    from nexus.security.policy import Approval
+
+    policy = PolicyEngine.from_file(REPO_ROOT / "config" / "policy.yaml")
+
+    def approval(name: str) -> Approval:
+        note = ToolAnnotations(read_only_hint=True)  # the rule decides, not what a tool claims
+        spec = ToolSpec("laptop", name, f"laptop__{name}", "", {}, note)
+        return policy.decide(spec).approval
+
+    assert approval("read_file") == Approval.AUTO
+    for name in ("create_file", "create_folder", "edit_file", "a_later_tool"):
+        assert approval(name) == Approval.ALWAYS
+
+
 def test_requests_to_find_a_file_see_the_laptop_tools() -> None:
     from nexus.agent.graph import unwanted_servers, wants_laptop_files
 
@@ -500,6 +569,65 @@ def test_a_place_must_come_from_the_conversation() -> None:
     assert unnamed_place({"destination": "Apollo Pharmacy, FC Road"}, found) is None
     assert unnamed_place({"query": "Mumbai"}, asked) is None  # not a place argument
     assert unnamed_place({"location": "18.52, 73.85"}, asked) is None  # coordinates
+
+
+CALENDAR = {"properties": {"summary": {}, "startTime": {}, "endTime": {}, "timeZone": {}}}
+
+
+def test_calendar_times_in_utc_are_sent_back_to_the_model() -> None:
+    from nexus.agent.graph import utc_times
+
+    def check(args: dict[str, Any], said: str = "meeting tomorrow at 4 PM") -> str | None:
+        return utc_times(args, CALENDAR, "Asia/Kolkata", {"messages": [HumanMessage(said)]})
+
+    note = check({"startTime": "2026-12-27T16:00:00Z", "endTime": "2026-12-27T16:30:00Z"})
+    assert note and "Asia/Kolkata" in note
+    assert check({"startTime": "2026-12-27T16:00:00+00:00"})
+    assert check({"startTime": "2026-12-27T16:00:00", "endTime": "2026-12-27T16:30:00.000Z"})
+    assert check({"start": {"dateTime": "2026-12-27T16:00:00"}})  # not this tool's arguments
+    # UTC as the zone: only when the user said so, and still without the Z
+    in_utc = {"startTime": "2026-12-27T16:00:00", "timeZone": "UTC"}
+    assert check(in_utc)
+    assert check(in_utc, "meeting tomorrow at 16:00 UTC") is None
+    # right as they are
+    assert check({"startTime": "2026-12-27T16:00:00", "endTime": "2026-12-27T16:30:00"}) is None
+    assert check({"startTime": "2026-12-27T16:00:00", "timeZone": "Asia/Kolkata"}) is None
+    assert check({"startTime": "2026-12-27T16:00:00", "timeZone": "Europe/London"}) is None
+    assert check({"startTime": "2026-12-27T16:00:00+05:30"}) is None
+    assert check({"summary": "a new title"}) is None
+    # other tools may take UTC times
+    anything = {"messages": [HumanMessage("x")]}
+    other = {"properties": {"startTime": {}}}
+    assert utc_times({"startTime": "2026-12-27T16:00:00Z"}, other, "Asia/Kolkata", anything) is None
+
+
+async def test_a_meeting_is_never_offered_at_the_wrong_hour() -> None:
+    """In India, 4 PM became 16:00Z, which is 21:30 there: the card must show 16:00 local."""
+    utc = {
+        "summary": "Review",
+        "start": {"dateTime": "2026-12-27T16:00:00Z"},
+        "end": {"dateTime": "2026-12-27T16:30:00Z"},
+    }
+    local = {
+        "summary": "Review",
+        "startTime": "2026-12-27T16:00:00",
+        "endTime": "2026-12-27T16:30:00",
+    }
+    agent, hub, cfg = make(
+        [
+            AIMessage("", tool_calls=[call("demo__save", utc, "c1")]),
+            AIMessage("", tool_calls=[call("demo__save", local, "c2")]),
+            AIMessage("Scheduled."),
+        ]
+    )
+    hub._tools["demo__save"] = replace(hub._tools["demo__save"], input_schema=CALENDAR)
+    out = await agent.ainvoke(turn("schedule a review tomorrow at 4 PM"), cfg)
+    assert "must be local" in tool_msgs(out)[0].content
+    (request,) = out["__interrupt__"][0].value["requests"]
+    assert request["tool_call_id"] == "c2" and request["args"] == local
+    assert hub.calls == []
+    await agent.ainvoke(Command(resume={"c2": {"decision": "approve"}}), cfg)
+    assert hub.calls == [("demo__save", local)]
 
 
 async def test_a_guessed_place_is_not_looked_up() -> None:

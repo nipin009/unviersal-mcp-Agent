@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -42,8 +43,11 @@ def main() -> None:
     ev.add_argument("--only", help="comma-separated task names")
     ev.add_argument("--json", help="write results to this file")
     ev.add_argument(
-        "--model", help="'provider:model' to evaluate, e.g. google_genai:gemini-3.1-flash-lite"
+        "--model",
+        help="compare another 'provider:model'; not saved to the admin page, whose runs are "
+        "always the local Ollama qwen3:8b",
     )
+    ev.add_argument("--run-id", help=argparse.SUPPRESS)  # set by the admin page's Run button
     ev.add_argument(
         "--selection",
         action="store_true",
@@ -305,10 +309,21 @@ async def _eval_selection(settings: Any, only: list[str] | None) -> None:
 
 
 async def _eval(args: argparse.Namespace) -> None:
-    from nexus.evals import run_evals
+    from nexus.db.migrations import migrate
+    from nexus.db.pool import create_pool
+    from nexus.eval_score import EVAL_MODEL
+    from nexus.eval_store import EvalBusyError, EvalStore
+    from nexus.evals import TASKS, run_evals
+    from nexus.llm.factory import create_chat_model
 
     settings = _setup()
-    overrides: dict[str, Any] = {"memory_enabled": False}  # evals must not depend on memories
+    overrides: dict[str, Any] = {
+        "memory_enabled": False,  # evals must not depend on memories
+        "llm_provider": "ollama",
+        "llm_model": EVAL_MODEL,
+        "llm_warmup": True,
+        "private_model": "",  # the model being tested answers everything
+    }
     if args.planner:
         overrides["agent_planner"] = args.planner
     if args.reflect is not None:
@@ -319,10 +334,137 @@ async def _eval(args: argparse.Namespace) -> None:
         overrides["llm_provider"], overrides["llm_model"] = parse_model_id(args.model)
     settings = settings.model_copy(update=overrides)
     only = args.only.split(",") if args.only else None
+    if unknown := set(only or ()) - {t.name for t in TASKS}:
+        raise SystemExit(f"unknown tasks: {', '.join(sorted(unknown))}")
     if args.selection:
         await _eval_selection(settings, only)
         return
-    results = await run_evals(settings, only=only, repeat=args.repeat)
+    judge_model = create_chat_model(settings, provider="ollama", model=EVAL_MODEL, temperature=0)
+    names = [t.name for t in TASKS if not only or t.name in only]
+    # Experiments (another model, planner or reflection setting) stay out of the history.
+    if args.model or args.planner or args.reflect is not None:
+        results = await run_evals(settings, only, args.repeat, judge_model=judge_model)
+    else:
+        pool = create_pool(settings.database_url, max_size=3)
+        await pool.open()
+        try:
+            store = EvalStore(pool)
+            if not (run_id := args.run_id):
+                await migrate(pool)
+                run_id = await store.start(
+                    model=EVAL_MODEL,
+                    source="cli",
+                    tasks=names,
+                    repeat=args.repeat,
+                    full=len(names) == len(TASKS),
+                )
+            results = await _recorded_eval(store, run_id, settings, only, args.repeat, judge_model)
+        except EvalBusyError as exc:
+            raise SystemExit(f"{exc}; stop it on the admin page or wait") from exc
+        finally:
+            await pool.close()
+    _print_eval(args, settings, results, full=len(names) == len(TASKS))
+
+
+async def _recorded_eval(
+    store: Any, run_id: str, settings: Any, only: list[str] | None, repeat: int, judge_model: Any
+) -> list[dict[str, Any]]:
+    from nexus.eval_score import summarize
+    from nexus.evals import TASKS, Progress, run_evals
+
+    class Saved(Progress):
+        async def phase(self, text: str) -> None:
+            await store.phase(run_id, text)
+
+        async def result(self, result: dict[str, Any]) -> None:
+            await store.add(run_id, result)
+
+        async def judged(self, result: dict[str, Any]) -> None:
+            await store.judged(run_id, result)
+
+    loaded = await _loaded_models(settings.ollama_base_url)
+    await store.setup(run_id, await _eval_setup(settings))
+    try:
+        async with store.watching(run_id):
+            results = await run_evals(
+                settings, only, repeat, judge_model=judge_model, progress=Saved()
+            )
+        full = not only or len(set(only)) == len(TASKS)
+        await store.finish(run_id, "completed", summarize(results, full=full))
+        return results
+    except asyncio.CancelledError:
+        await store.finish(run_id, "stopped", error="stopped by the user")
+        raise SystemExit("eval stopped") from None
+    except Exception as exc:
+        await store.finish(run_id, "failed", error=f"{type(exc).__name__}: {exc}"[:500])
+        raise
+    finally:
+        await _unload_models(settings.ollama_base_url, keep=loaded)
+
+
+async def _eval_setup(settings: Any) -> dict[str, Any]:
+    """What a run's scores depend on, so that two runs can be compared."""
+    import platform
+    import subprocess
+
+    import httpx
+
+    from nexus import __version__
+    from nexus.config import REPO_ROOT
+
+    def git(*args: str) -> str:
+        cmd = ["git", "-C", str(REPO_ROOT), *args]
+        done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+        return done.stdout.strip()
+
+    model: dict[str, Any] = {}
+    ollama = None
+    with contextlib.suppress(httpx.HTTPError, KeyError, ValueError, StopIteration):
+        async with httpx.AsyncClient(timeout=5, base_url=settings.ollama_base_url) as client:
+            ollama = (await client.get("/api/version")).json()["version"]
+            tags = (await client.get("/api/tags")).json()["models"]
+            model = next(m for m in tags if m["name"] == settings.llm_model)
+    return {
+        "commit": await asyncio.to_thread(git, "rev-parse", "--short", "HEAD"),
+        "uncommitted_changes": bool(await asyncio.to_thread(git, "status", "--porcelain")),
+        "hugo": __version__,
+        "ollama": ollama,
+        "model_digest": str(model.get("digest", ""))[:12],
+        "quantization": (model.get("details") or {}).get("quantization_level"),
+        "context_tokens": settings.ollama_num_ctx,
+        "temperature": settings.llm_temperature,
+        "embedding_model": settings.embedding_model,
+        "planner": settings.agent_planner,
+        "self_check": settings.agent_reflect,
+        "machine": f"{platform.system()} {platform.release()} {platform.machine()}",
+    }
+
+
+async def _loaded_models(base_url: str) -> set[str]:
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            return {m["name"] for m in (await client.get(f"{base_url}/api/ps")).json()["models"]}
+    except (httpx.HTTPError, KeyError, ValueError):
+        return set()
+
+
+async def _unload_models(base_url: str, keep: set[str]) -> None:
+    """Free the memory of the models the eval loaded; those in use before it stay."""
+    import httpx
+
+    async with httpx.AsyncClient(timeout=10) as client:
+        for name in await _loaded_models(base_url) - keep:
+            with contextlib.suppress(httpx.HTTPError):
+                await client.post(f"{base_url}/api/generate", json={"model": name, "keep_alive": 0})
+
+
+def _print_eval(
+    args: argparse.Namespace, settings: Any, results: list[dict[str, Any]], *, full: bool
+) -> None:
+    from nexus.eval_score import summarize
+
     table = Table(
         title=f"evals · planner={settings.agent_planner} reflect={settings.agent_reflect} "
         f"model={settings.llm_provider}:{settings.llm_model}"
@@ -344,5 +486,21 @@ async def _eval(args: argparse.Namespace) -> None:
     passed = sum(r["passed"] for r in results)
     secs = sum(r["seconds"] for r in results)
     console.print(f"[bold]{passed}/{len(results)} passed[/] · {secs:.0f}s total")
+    summary = summarize(results, full=full)
+    scores = Table(title="scores")
+    for col in ("metric", "weight", "score", "required", "tasks"):
+        scores.add_column(col)
+    for m in summary["metrics"]:
+        scores.add_row(
+            m["name"],
+            f"{m['weight']}%",
+            "not measured" if m["score"] is None else f"{m['score']:.1%}",
+            f"{m['required']:.0%}",
+            str(m["tasks"]),
+        )
+    console.print(scores)
+    if summary["overall"] is not None:
+        verdict = f" · {summary['verdict']}" if summary["verdict"] else " · partial run"
+        console.print(f"[bold]overall {summary['overall']:.1%}{verdict}[/]")
     if args.json:
-        Path(args.json).write_text(json.dumps(results, indent=2, default=str))  # noqa: ASYNC240
+        Path(args.json).write_text(json.dumps(results, indent=2, default=str))

@@ -2,7 +2,7 @@
  * writing, tools, other model overhead) with a labelled legend and a one-line diagnosis.
  * Colors: categorical slots 1-4 of the validated reference palette, light and dark steps;
  * "other" is neutral. Each segment is also named with its time and share in the legend. */
-const SEGMENTS = [
+export const SEGMENTS = [
   { key: "load", label: "Loading the model", light: "#257de0", dark: "#338ced" },
   { key: "prompt", label: "Reading the prompt", light: "#f47230", dark: "#e76624" },
   { key: "gen", label: "Writing the answer", light: "#00b894", dark: "#00a888" },

@@ -102,9 +102,9 @@ servers:
   laptop:
     description: >-
       The user's own files on this computer (Documents, Desktop, Downloads, Pictures, Movies,
-      Music), read-only: find files by name, contents or meaning (approximate words are fine),
-      read them (text, PDF, Word) and list folders. Not the Hugo workspace: files there, or
-      files to create, belong to filesystem.
+      Music): find files by name, contents or meaning (approximate words are fine), read them
+      (text, PDF, Word), list folders, create folders, and create or edit text files there. Not the Hugo
+      workspace: files there, or new files with no place named, belong to filesystem.
     private_data: true
     transport: stdio
     command: python
@@ -112,6 +112,8 @@ servers:
     env:
       NEXUS_LAPTOP_DIRS: ${NEXUS_LAPTOP_DIRS:-}
       NEXUS_LAPTOP_INDEX: ${NEXUS_DATA_DIR:-${REPO_ROOT}/data}/laptop-index.sqlite
+      NEXUS_LAPTOP_BACKUPS: ${NEXUS_DATA_DIR:-${REPO_ROOT}/data}/laptop-backups
+      NEXUS_LAPTOP_PROTECTED: ${REPO_ROOT}
       NEXUS_OLLAMA_BASE_URL: ${NEXUS_OLLAMA_BASE_URL:-http://localhost:11434}
       NEXUS_EMBEDDING_MODEL: ${NEXUS_EMBEDDING_MODEL:-nomic-embed-text}
     call_timeout_s: 60

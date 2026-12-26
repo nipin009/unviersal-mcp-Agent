@@ -16,6 +16,7 @@ from nexus.agent.runs import RunManager
 from nexus.api import (
     auth_routes,
     document_routes,
+    eval_routes,
     file_routes,
     google_routes,
     health,
@@ -139,7 +140,12 @@ def create_app(
         run_store = PostgresRunStore(pool)
         await run_store.close_stale()
         runs = RunManager(
-            rt.agent, rt.hub, rt.policy, on_complete=rt.after_turn, run_store=run_store
+            rt.agent,
+            rt.hub,
+            rt.policy,
+            on_complete=rt.after_turn,
+            run_store=run_store,
+            max_active=settings.max_active_runs,
         )
         stack.push_async_callback(runs.shutdown)
         app.state.runtime, app.state.runs = rt, runs
@@ -168,6 +174,10 @@ def create_app(
         openapi_url="/openapi.json" if public_docs else None,
     )
     app.state.login_throttle = LoginThrottle()
+    # New visitors: 30 an hour from one address (people behind one proxy share it), 200 in all.
+    app.state.visitor_throttle = LoginThrottle(
+        per_account=30, per_client=30, window_s=3600, per_account_anywhere=200
+    )
     app.state.login_codes = LoginCodes()
     app.state.transcriber = (
         Transcriber(settings.speech_model, settings.data_dir / "models", settings.speech_language)
@@ -192,6 +202,7 @@ def create_app(
     app.include_router(oauth_routes.router)
     app.include_router(memory_routes.router)
     app.include_router(metrics_routes.router)
+    app.include_router(eval_routes.router)
     app.include_router(document_routes.router)
     app.include_router(file_routes.router)
     app.include_router(schedule_routes.router)

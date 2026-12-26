@@ -1,7 +1,7 @@
 import { ArrowDown, FileUp, PanelRight, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ModelOption, ToolInfo } from "../../api/types";
-import { useThread } from "../../hooks/useThread";
+import { useThread, type Phase } from "../../hooks/useThread";
 import { AttachmentBar, useAttachments } from "../Attachments";
 import type { ChatStart } from "../../views/HomeView";
 import { ModelPicker } from "../ModelPicker";
@@ -12,6 +12,8 @@ import { EmptyChat } from "./EmptyChat";
 import { Inspector } from "./Inspector";
 import { StatusLine } from "./StatusLine";
 import { MessageList } from "./MessageList";
+
+const STARTING: Phase = { kind: "thinking", stage: "preparing" };
 
 export function ChatView({
   threadId,
@@ -132,14 +134,14 @@ export function ChatView({
           )}
           <Composer
             ref={composer}
-            running={view.running}
+            running={view.running || starting}
             awaitingApproval={view.pending !== null}
             started={!empty}
             hasDocs={att.docs.some((d) => d.status === "ready")}
             toolCount={tools.size}
             serverCount={connected.length}
             attachments={<AttachmentBar docs={att.docs} error={att.error} onRemove={(id) => void att.remove(id)} onDismissError={att.clearError} />}
-            modelPicker={<ModelPicker models={models} defaultId={defaultModel} value={model} disabled={blocked} onChange={onModelChange} />}
+            modelPicker={<ModelPicker models={models} defaultId={defaultModel} value={model} disabled={blocked} ownData={view.ownData} onChange={onModelChange} />}
             onSend={sendText}
             onStop={() => void stop()}
             onFiles={(f) => void att.upload(f)}
@@ -189,9 +191,9 @@ export function ChatView({
           </EmptyChat>
         ) : (
           <MessageList
-            messages={view.messages}
+            messages={starting ? [{ id: null, role: "user", content: start.send! }] : view.messages}
             draft={view.draft}
-            running={view.running}
+            running={view.running || starting}
             pending={view.pending}
             tools={tools}
             editSignal={editSignal}
@@ -200,7 +202,7 @@ export function ChatView({
             onAnswer={answer}
             onInspect={(id) => setSelectedStep(id)}
             onPick={(line) => composer.current?.insert(line)}
-            status={<StatusLine phase={phase} tools={tools} />}
+            status={<StatusLine phase={starting ? STARTING : phase} tools={tools} />}
             onRetry={(content) => {
               follow.current = true;
               void retry(content);

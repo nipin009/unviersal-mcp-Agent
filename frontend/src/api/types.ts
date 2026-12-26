@@ -11,6 +11,9 @@ export interface User {
   avatar: string | null; // data URL
 }
 
+/** Someone who started without signing in; the address is made up. */
+export const isVisitor = (u: User) => u.email.endsWith("@visitor.invalid");
+
 export interface Thread {
   id: string;
   title: string;
@@ -29,6 +32,7 @@ export interface ModelOption {
   default: boolean;
   available: boolean;
   reason: string | null;
+  private_model: string | null; // takes over from a hosted model for the user's own data
 }
 
 export interface ToolCall {
@@ -152,6 +156,7 @@ export interface ThreadDetail extends Thread {
   messages: Message[];
   pending_approval: ApprovalRequest | null;
   running: boolean;
+  own_data: boolean; // a tool has read the user's own data: the private model answers, if one is set
 }
 
 export type ApprovalDecision =
@@ -240,6 +245,122 @@ export interface TimelinePoint {
   tool_calls: number;
   tool_errors: number;
   llm_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  p50_ms: number | null; // completed answers only
+  p95_ms: number | null;
+}
+
+export interface EvalMetric {
+  key: string;
+  name: string;
+  group: "Answer quality" | "Agent behaviour" | "Performance";
+  weight: number; // percent
+  required: number; // 0 to 1
+  measures: string;
+  method: string;
+  judge_check: [number, number] | null; // right ratings, of hand-labelled answers
+}
+
+export interface EvalMetricScore extends EvalMetric {
+  score: number | null;
+  tasks: number;
+  lowest: number | null;
+  perfect: number;
+  met: boolean | null;
+}
+
+export interface EvalTiming {
+  llm_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  llm_ms: number;
+  load_ms: number;
+  prompt_ms: number;
+  gen_ms: number;
+}
+
+export interface EvalScores {
+  overall: number | null;
+  required_overall: number;
+  verdict: "pass" | "fail" | null; // null: a partial or unfinished run
+  passed: number;
+  total: number;
+  pass_range: [number, number] | null; // 95% interval of the pass rate
+  performance: {
+    p50_s: number | null;
+    p90_s: number | null;
+    p95_s: number | null;
+    max_s: number | null;
+    total_s: number;
+    tool_calls: number;
+    tool_errors: number;
+    model: (EvalTiming & { tokens_per_s: number | null }) | null;
+  };
+  metrics: EvalMetricScore[];
+  categories: { name: string; passed: number; total: number; seconds_p50: number | null }[];
+}
+
+export interface EvalRun {
+  id: string;
+  status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+  source: "admin" | "cli";
+  model: string;
+  is_full: boolean;
+  repeat: number;
+  started_at: string;
+  ended_at: string | null;
+  phase: string | null;
+  stop_requested: boolean;
+  error: string | null;
+  // Once completed. Scores with the weights of that time; runs before 2026-12-27 lack some fields.
+  summary: (Pick<EvalScores, "overall" | "required_overall" | "verdict" | "passed" | "total"> & Partial<EvalScores> & { metrics: Pick<EvalMetricScore, "key" | "score" | "weight">[] }) | null;
+  setup: Record<string, string | number | boolean | null>;
+  planned: number;
+  done: number;
+}
+
+export interface EvalResult {
+  task: string;
+  attempt: number;
+  category: string;
+  request: string;
+  passed: boolean;
+  failures: string[];
+  scores: Record<string, number>;
+  reasons: Record<string, string>; // the judge's, by metric
+  timing: Partial<EvalTiming>;
+  seconds: number;
+  steps: number;
+  tool_calls: number;
+  tool_errors: number;
+  answer: string;
+  trace: string[];
+}
+
+export interface EvalRunDetail {
+  scores: EvalScores;
+  results: EvalResult[];
+  previous: { id: string; started_at: string; tasks: Record<string, Pick<EvalResult, "passed" | "seconds" | "scores">> } | null;
+}
+
+export interface EvalTrendPoint {
+  id: string;
+  started_at: string;
+  overall: number | null;
+  scores: Record<string, number | null>;
+  passed: number;
+  total: number;
+}
+
+export interface EvalOverview {
+  model: string;
+  required_overall: number;
+  metrics: EvalMetric[];
+  categories: { name: string; tasks: number }[];
+  blocker: string | null; // why evals can't run on this server
+  runs: EvalRun[]; // newest first
+  trend: EvalTrendPoint[]; // full runs of the last 30 days, oldest first
 }
 
 export interface MetricsOverview {
@@ -265,6 +386,7 @@ export interface MetricsOverview {
     success_rate: number | null;
   };
   timeline: TimelinePoint[];
+  models: { model: string; runs: number; errors: number; p50_ms: number | null; p95_ms: number | null; llm_calls: number; input_tokens: number; output_tokens: number; tokens_per_s: number | null }[];
   servers: { server: string; calls: number; errors: number; skipped: number; p50_ms: number | null; p95_ms: number | null; total_ms: number; state: string | null }[];
   tools: { tool: string; server: string | null; calls: number; errors: number; p50_ms: number | null }[];
   approvals: Record<string, number>;
@@ -319,7 +441,7 @@ export type RunEvent =
   | { type: "phase"; phase: RunPhase }
   | { type: "token"; text: string; message_id: string | null }
   | { type: "tool_call"; id: string; name: string; args: Record<string, unknown>; server: string | null; risk: Risk | null }
-  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean; images?: string[]; payment?: Payment | null; cards?: ResultCards | null; map?: MapData | null }
+  | { type: "tool_result"; tool_call_id: string; name: string; status: "success" | "error"; content: string; truncated: boolean; images?: string[]; payment?: Payment | null; cards?: ResultCards | null; map?: MapData | null; own_data?: boolean }
   | { type: "message"; message: Message }
   | { type: "message_removed"; id: string } // a faulty answer: the model is asked again
   | { type: "approval_required"; requests: ApprovalRequestItem[] }
@@ -346,5 +468,7 @@ export interface Schedule {
 export interface AuthProviders {
   password: boolean;
   google: boolean;
+  free_plan: boolean; // the model's provider may learn from what people write
+  visitors: boolean; // people may start without signing in
   admin_sees_private: boolean; // the admin's Activity page shows answers from linked accounts and files too
 }

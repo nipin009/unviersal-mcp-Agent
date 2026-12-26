@@ -1,4 +1,4 @@
-"""Search and read the user's own files on this computer: read-only, inside chosen folders.
+"""Search, read, create and edit the user's own files on this computer, inside chosen folders.
 
 Three ways of finding a file, fused by reciprocal rank:
 - names: fuzzy match on file names (typos, partial and reordered words), from an index of
@@ -7,8 +7,8 @@ Three ways of finding a file, fused by reciprocal rank:
 - meaning: embeddings (Ollama, nomic-embed-text) of the start of each document (text,
   Markdown, PDF, Word, CSV), built in the background and kept up to date by mtime.
 
-Never readable, whatever the folder: hidden files and folders (.ssh, .env, .git, ...), the
-Library folder, dependency and build folders, and files named like keys or credentials.
+Never readable or writable, whatever the folder: hidden files and folders (.ssh, .env, .git,
+...), the Library folder, dependency and build folders, and files named like keys or credentials.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -58,6 +60,13 @@ TEXT_EXT = MEANING_EXT | {
     ".rb", ".php", ".sh", ".css", ".srt", ".vtt",
 }  # fmt: skip
 MAX_EMBED_BYTES = 30 * 1024 * 1024  # bigger files are found by name and Spotlight only
+# Formats that are not plain text: writing text into one would make a broken file.
+NOT_TEXT = {
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pages", ".numbers", ".key",
+    ".odt", ".ods", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".mp3", ".mp4", ".mov",
+    ".zip", ".gz", ".dmg", ".pkg", ".app", ".sqlite", ".db",
+}  # fmt: skip
+MAX_EDIT_BYTES = 5 * 1024 * 1024
 EMBED_CHARS = 1500  # how much of a document's start is embedded
 RRF_K = 20
 
@@ -115,6 +124,92 @@ def resolve(raw: str, roots: Sequence[Path]) -> Path:
     if not path.exists():
         raise LaptopError(f"{path} does not exist")
     return path
+
+
+def writable(raw: str, roots: Sequence[Path], protected: Sequence[Path] = ()) -> Path:
+    """The path to create or change. The user approves the path as the model wrote it, so it must
+    be the real one: absolute, with no link or ".." leading elsewhere."""
+    path = Path(raw.strip()).expanduser()
+    if not raw.strip() or not path.is_absolute():
+        raise LaptopError("give the file's full path, e.g. " + str(roots[0] / "notes.txt"))
+    real = path.resolve()
+    if not allowed(real, roots) or real in roots:
+        names = ", ".join(str(r) for r in roots)
+        raise LaptopError(f"{real} is outside the folders Hugo may change ({names}) or private")
+    if any(real.is_relative_to(p) for p in protected):
+        raise LaptopError(f"{real} belongs to Hugo itself, which it may not change")
+    if real != path:
+        raise LaptopError(f"{path} really is {real}: use that path")
+    if path.suffix.lower() in NOT_TEXT:
+        raise LaptopError(f"only text files can be created or edited, not {path.suffix}")
+    return path
+
+
+def create_file(path: Path, content: str) -> None:
+    """A new text file (and its missing folders); never replaces one."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8", newline="") as f:
+            f.write(content)
+    except FileExistsError as exc:
+        raise LaptopError(f"{path} already exists: use edit_file, or another name") from exc
+    except OSError as exc:
+        raise LaptopError(f"could not create {path}: {exc.strerror}") from exc
+
+
+def create_folder(path: Path) -> None:
+    """A new folder, and the ones above it that are missing."""
+    try:
+        path.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise LaptopError(f"{path} already exists") from exc
+    except OSError as exc:
+        raise LaptopError(f"could not create {path}: {exc.strerror}") from exc
+
+
+def edit_file(path: Path, old: str, new: str, every: bool, backups: Path) -> tuple[int, Path]:
+    """Replace `old` with `new`, keeping a copy of the file as it was. Returns how many places
+    changed and where the copy is."""
+    if not path.is_file():
+        raise LaptopError(f"{path} does not exist: use create_file")
+    if path.stat().st_size > MAX_EDIT_BYTES:
+        raise LaptopError(f"{path.name} is too big to edit")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise LaptopError(f"{path.name} is not a UTF-8 text file") from exc
+    except OSError as exc:
+        raise LaptopError(f"could not read {path}: {exc.strerror}") from exc
+    if "\0" in text:
+        raise LaptopError(f"{path.name} is not a text file")
+    if "\r\n" in text and "\r\n" not in old:  # Windows line ends, which models don't write
+        old, new = old.replace("\n", "\r\n"), new.replace("\r\n", "\n").replace("\n", "\r\n")
+    count = text.count(old) if old else 0
+    if not count:
+        raise LaptopError("old_text is not in the file: copy it exactly from read_file")
+    if count > 1 and not every:
+        raise LaptopError(
+            f"old_text is in the file {count} times: include more of the text around it, or set "
+            "replace_all to change every one"
+        )
+    if old == new:
+        raise LaptopError("old_text and new_text are the same")
+    temp: str | None = None
+    try:
+        backups.mkdir(parents=True, exist_ok=True, mode=0o700)
+        copy = backups / f"{datetime.now():%Y%m%d-%H%M%S-%f}-{path.name}"
+        shutil.copy2(path, copy)
+        # Written beside it and swapped in, so a crash never leaves half a file.
+        handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".hugo-")
+        with os.fdopen(handle, "wb") as f:
+            f.write(text.replace(old, new).encode("utf-8"))
+        shutil.copymode(path, temp)
+        os.replace(temp, path)
+    except OSError as exc:
+        if temp:
+            Path(temp).unlink(missing_ok=True)
+        raise LaptopError(f"could not change {path}: {exc.strerror}") from exc
+    return count, copy
 
 
 def walk(roots: Sequence[Path]) -> Iterator[tuple[Path, os.stat_result]]:

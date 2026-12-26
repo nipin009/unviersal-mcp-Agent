@@ -1114,3 +1114,127 @@ tool results) but not their data, even as admin. Before, an OAuth server had one
   without explicit consent to specific items, so people are told on the login page and agree before
   linking an account, and the docs say to turn it off before verification.
 - Full eval with the guest guards (before the per-user accounts): 32/32, 1102 s.
+
+## Render's free plan; visitors without an account (2026-12-26)
+
+The user wants a public link that works with the laptop off, free for good and without a card: Render
+(512 MB, sleeps after 15 quiet minutes) and Neon Postgres. See `infra/render` and `render.yaml`.
+
+- `transport: inprocess` runs our MCP servers inside the API; Gemini embeddings (768 dimensions) and
+  hosted Firecrawl search replace Ollama and SearXNG. Measured with 512 MB and 0.1 CPU: 347 MB idle,
+  438 MB peak with three questions at once, 101 s first start, 61 s restart (full demo stack: ~900 MB).
+- `--selection` with this list: 30/32; the misses were false_premise and sales_chart.
+- `NEXUS_VISITORS`: "Start chatting" makes a non-admin user per browser (token for 30 days). Someone can
+  get a new allowance with a new browser; the limit for all non-admins together still holds.
+- Render generates plain base64 keys; Fernet refuses `+` and `/`, so `start.sh` converts the key. Seen as a
+  start that failed at random. A visitor asked for a chart end to end under the same limits.
+- Live at hugo-agent.onrender.com. First test there: three questions at once kept the slow processor busy
+  for more than Render's 5 s health check, and it restarted the app in the middle of the answers; the
+  check is now the page nginx serves. `NEXUS_MAX_ACTIVE_RUNS=2` and `NEXUS_LLM_REQUESTS_PER_MINUTE=13`
+  (free Gemini key: 15) make more questions wait instead of failing. Open-Meteo answers 429 to Render's
+  shared address, so MET Norway stands in.
+- One failed answer froze the app for 134 s there: structlog's pretty traceback renders every local
+  variable. Outside a terminal, tracebacks are plain now (they also put users' text into the log).
+
+## Private data stays with the local model (2026-12-26)
+
+Gemini's free plan lets Google learn from what it is sent, and its terms say not to send personal
+information. With `NEXUS_PRIVATE_MODEL=ollama:qwen3:8b`, a conversation on a hosted model moves to
+the local one as soon as a tool of a private server (`hub.reads_own_data`) has answered, for every
+later call in it: answers, summaries, checks. The hosted model still sees the user's messages and
+picks the tool. Uploads aren't covered. If Ollama is down the answer fails; it never falls back.
+
+Public site: Calendar and Tasks were planned for signed-in visitors and dropped. Google's Workspace
+user data policy forbids passing such data to anything that trains AI models, which the free Gemini
+plan does; it needs a paid key. The site offers optional Google sign-in (name and email only), hides
+private results from the admin, and warns against entering personal information.
+
+## Slow answers on Gemini, and what the chat shows (2026-12-26)
+
+"today meetings" on Gemini took 48 s and 32 s: Gemini's part took 8 s of the second, then
+`NEXUS_PRIVATE_MODEL` had qwen3:8b read the calendar result and answer. Without private data, five
+questions through the app's streaming path took 2.5-6.6 s, and one 17 s: a request hung for 13 s in a
+minute with more than 10 requests, when no spare is sent. `nexus eval` doesn't stream, so spares never
+help there and its times on Gemini are too high.
+
+- The model picker says "qwen3:8b answers (private data)" once a chat has read the user's own data
+  (`own_data` on the thread and on tool results).
+- A question from the home page shows at once; it waited for three requests before.
+- Gemini wrote "calendar:list_events" for `calendar__list_events`, which cost two more model calls:
+  `fix_tool_names` corrects it when the corrected name is on offer.
+- The "Key '$defs' is not supported in schema" warnings are left out of the log: harmless, the
+  references are written out in place before.
+- Decision (the user's): the model picked for a chat answers everything, whatever tool is used.
+  `NEXUS_PRIVATE_MODEL` is now empty in the local `.env`; tool results, private ones too, go to Gemini.
+
+## Creating and editing files on the laptop (2026-12-26)
+
+The user wants Hugo to create and edit any file on the computer, with approval. `laptop__create_file`
+and `laptop__edit_file` work in the folders the laptop tools read (`NEXUS_LAPTOP_DIRS`).
+
+- Asked for every time (`approval: always`, so no "always allow"). The rule for the laptop server used
+  to call every tool a read; now only the three reading tools are, and any later tool asks.
+- The card must show the truth: the path has to be absolute and real (no links, no ".."), an edit
+  carries the exact old and new text, and the old text must be in the file once (or `replace_all`).
+- Creating never replaces a file. An edit is swapped in whole and the old version is kept in
+  `data/laptop-backups`. No delete, move or overwrite tool; no Word, Excel or PDF.
+- Refused as for reading: hidden files, Library, secrets. Also Hugo's own folder: a chat could
+  otherwise change the approval rules.
+- "change the port in config.yaml", "~/x.txt" and "/Users/..." now count as the user's computer
+  (`wants_laptop_files`), which hides the workspace's filesystem tools.
+- Tried in a throwaway folder: Gemini created, edited and respected a rejection in 4-9 s (one 19 s);
+  qwen3:8b edited and respected a rejection in 17-23 s.
+- First real use failed: there was no tool for folders, so Gemini guessed `laptop__create_folder`, then
+  used the workspace's `create_directory` and told the user it had no permission. Added
+  `laptop__create_folder` (asks every time). A follow-up ("can you do what I asked for now") is now
+  judged by its meaning too (`in_full`), so the workspace tools are hidden there. The same two messages
+  replayed on Gemini made the folder and the file.
+- Eval on qwen3:8b: 30/32 at first. weather was chance (3/3 on repeat); report_file was real (0/3; 2/2
+  on the code before). The new tools moved one weak match in the tool list. They are hidden now for
+  requests about the workspace only (`unwanted_tools`), where they can't write anyway.
+
+## Eval scores on the admin page (2026-12-26)
+
+Activity → Evals (admin only) shows and starts eval runs, always on Ollama qwen3:8b. Seven weighted
+metrics, each with a required minimum (`eval_score.py`; table in the README). A full run passes at 90%
+overall with every metric at its minimum; the weights are saved with each run, so history stays true.
+
+- All metrics but one are computed. Groundedness is judged by qwen3:8b after all tasks, so it doesn't
+  slow a timed one. Checked on 21 made-up cases: 7/7 right answers, 7/7 wrong ones, 6/7 with one
+  invented extra fact; 1.9 s each.
+- Speed limits (20 s full, 90 s none) come from two earlier full runs: 74% (busy machine) and 92%.
+- A run is a `nexus eval` process, so a server reload doesn't end it. Progress, heartbeat and the stop
+  request go through `eval_runs`; one run at a time. `--model`, `--planner`, `--reflect` runs aren't saved.
+- First full run: 32/32, 97.7% overall, pass, 969 s of tasks (20 min in all). Correctness, tool choice,
+  understanding and retrieval 100%, tool reliability 98.0%, groundedness 96.5%, speed 82.8%.
+- **Open:** the `wikipedia` task passes with an answer that isn't grounded. The search result has no
+  "330"; the model gave the height from memory and cited the page. It never opened the article.
+- Tests: 488 unit + 50 integration.
+
+## Meetings at the wrong hour (2026-12-26)
+
+"Tomorrow at 4 PM" on Gemini became `start: {dateTime: 2026-12-27T16:00:00Z}`: 21:30 in India, and in
+the shape of Google's REST API, not of the tool (`startTime`, `endTime`, optional `timeZone`; its
+description says no trailing Z). The approval card showed it as it was.
+
+- `utc_times` in `agent/graph.py` checks calls to tools with `startTime` and `timeZone`: a time in UTC,
+  the zone UTC when the user didn't say so, or `start`/`end` objects are not run and never reach the
+  card. The model is told to send local times.
+- The time isn't corrected in code: `10:30Z` can be 4 PM, rightly converted.
+- Given the bad call and this answer, Gemini and qwen3:8b both sent 16:00 local, 3 of 3. qwen3:8b kept
+  the `start`/`end` objects (3 of 3) until the message named the wrong arguments.
+- The whole request on Gemini: right hour on the card 3 of 3. On qwen3:8b it ended in "empty or broken
+  reply" before any call, 3 of 3, and also with the check switched off: a separate problem, open.
+- Selection 32/32. The full eval wasn't run: no eval task uses a tool this check applies to.
+
+## More eval metrics, graphs and a detailed overview (2026-12-27)
+
+- Ten metrics instead of seven: relevance, completeness and tone are new, each judged by qwen3:8b
+  with its own question (one combined prompt let a bad rating pull down the others). On
+  hand-labelled answers each was right 20 of 23 times; groundedness 20 of 21. Weights rebalanced.
+- Migration 18: the judge's reasons per metric, model time and tokens per task, setup per run.
+- Evals page: Scores, Tasks, Performance and Runs. The graphs follow the range at the top of the
+  page: per hour for 24h, per day for 7d and 30d. Overview: latest scores, response time and token
+  graphs, failure rates, models.
+- Second full run: 31/32 tasks. `false_premise` ("pm of us") failed: the answer called the
+  president "Prime Minister". It passed in the first run. Open.

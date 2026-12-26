@@ -13,6 +13,7 @@ from nexus.security.auth import (
     CurrentUser,
     User,
     avatar_of,
+    create_visitor,
     get_user_by_email,
     issue_token,
     update_profile,
@@ -107,6 +108,26 @@ async def login(body: LoginRequest, request: Request) -> TokenOut:
     token, ttl = issue_token(request.app.state.settings, found[0])
     user = await UserOut.of(pool(request), found[0])
     return TokenOut(access_token=token, expires_in=ttl, user=user)
+
+
+@router.post("/visitor")
+async def visitor(request: Request) -> TokenOut:
+    """Start without signing in (NEXUS_VISITORS): a new user for this browser."""
+    settings = request.app.state.settings
+    if not settings.visitors:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "please sign in")
+    throttle = request.app.state.visitor_throttle
+    client = request.client.host if request.client else "unknown"
+    if wait := throttle.retry_after("visitor", client):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many new visitors right now; try again later",
+            headers={"Retry-After": str(wait)},
+        )
+    throttle.failed("visitor", client)  # counts every new visitor, not failures
+    user = await create_visitor(pool(request))
+    token, ttl = issue_token(settings, user)
+    return TokenOut(access_token=token, expires_in=ttl, user=await UserOut.of(pool(request), user))
 
 
 @router.get("/me")

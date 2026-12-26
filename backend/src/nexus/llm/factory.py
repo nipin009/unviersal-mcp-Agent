@@ -90,6 +90,7 @@ def create_chat_model(
             max_retries=2,
             timeout=settings.llm_timeout_s,
             spare_after_s=settings.llm_spare_after_s,
+            requests_per_minute=settings.llm_requests_per_minute,
             **extra,
         )
     else:
@@ -120,6 +121,16 @@ def create_embeddings(settings: Settings) -> Embeddings:
             model=settings.embedding_model,
             base_url=settings.ollama_base_url,
             keep_alive=settings.ollama_keep_alive_s,
+        )
+    if settings.embedding_provider == "google_genai":
+        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+        key = api_key("google_genai")
+        if not key:
+            raise LLMConfigError("set GOOGLE_API_KEY (from aistudio.google.com) to use Gemini")
+        # 768 like nomic-embed-text: pgvector indexes at most 2,000 dimensions.
+        return GoogleGenerativeAIEmbeddings(
+            model=settings.embedding_model, google_api_key=key, output_dimensionality=768
         )
     from langchain.embeddings import init_embeddings
 

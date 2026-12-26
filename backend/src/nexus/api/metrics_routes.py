@@ -45,7 +45,13 @@ SELECT b.t,
        count(r.id) FILTER (WHERE r.status = 'error')     AS errors,
        coalesce(sum(r.tool_calls), 0)                    AS tool_calls,
        coalesce(sum(r.tool_errors), 0)                   AS tool_errors,
-       coalesce(sum(r.llm_ms), 0)                        AS llm_ms
+       coalesce(sum(r.llm_ms), 0)                        AS llm_ms,
+       coalesce(sum(r.input_tokens), 0)                  AS input_tokens,
+       coalesce(sum(r.output_tokens), 0)                 AS output_tokens,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY r.duration_ms)
+           FILTER (WHERE r.kind = 'message' AND r.status = 'completed') AS p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY r.duration_ms)
+           FILTER (WHERE r.kind = 'message' AND r.status = 'completed') AS p95_ms
 FROM buckets b
 LEFT JOIN runs r ON date_trunc(%(bucket)s, r.started_at) = b.t
      AND r.started_at >= %(since)s AND (%(uid)s::uuid IS NULL OR r.user_id = %(uid)s::uuid)
@@ -91,6 +97,25 @@ SELECT count(*)                          AS runs,
        (SELECT coalesce(sum(a.duration_ms), 0) FROM audit_log a
          WHERE a.run_id IN (SELECT id FROM r)) AS tool_ms
 FROM r
+"""
+
+MODELS = """
+SELECT coalesce(model, '(none)')                          AS model,
+       count(*)                                           AS runs,
+       count(*) FILTER (WHERE status = 'error')           AS errors,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY duration_ms)
+           FILTER (WHERE kind = 'message' AND status = 'completed') AS p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)
+           FILTER (WHERE kind = 'message' AND status = 'completed') AS p95_ms,
+       coalesce(sum(llm_calls), 0)                        AS llm_calls,
+       coalesce(sum(input_tokens), 0)                     AS input_tokens,
+       coalesce(sum(output_tokens), 0)                    AS output_tokens,
+       -- only runs that report writing time (Ollama)
+       sum(output_tokens) FILTER (WHERE gen_ms > 0) * 1000.0
+           / nullif(sum(gen_ms), 0)                       AS tokens_per_s
+FROM runs WHERE started_at >= %(since)s AND (%(uid)s::uuid IS NULL OR user_id = %(uid)s::uuid)
+  AND llm_calls > 0
+GROUP BY 1 ORDER BY runs DESC LIMIT 10
 """
 
 DECISIONS = """
@@ -151,6 +176,7 @@ async def overview(
         timeline = await (await conn.execute(TIMELINE, params)).fetchall()
         servers = await (await conn.execute(SERVERS, params)).fetchall()
         tools = await (await conn.execute(TOOLS, params)).fetchall()
+        models = await (await conn.execute(MODELS, params)).fetchall()
         decisions = await (await conn.execute(DECISIONS, params)).fetchall()
         breakdown = await (await conn.execute(BREAKDOWN, params)).fetchone() or {}
         failures = await (await conn.execute(FAILURES, params)).fetchall()
@@ -178,9 +204,14 @@ async def overview(
                 "tool_calls": int(r["tool_calls"]),
                 "tool_errors": int(r["tool_errors"]),
                 "llm_ms": int(r["llm_ms"]),
+                "input_tokens": int(r["input_tokens"]),
+                "output_tokens": int(r["output_tokens"]),
+                "p50_ms": _num(r["p50_ms"]),
+                "p95_ms": _num(r["p95_ms"]),
             }
             for r in timeline
         ],
+        "models": [{k: _num(v) if k != "model" else v for k, v in m.items()} for m in models],
         "servers": [
             {
                 **{k: _num(v) if k != "server" else v for k, v in s.items()},

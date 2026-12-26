@@ -42,7 +42,9 @@ Single test: `uv run pytest -q backend/tests/test_latency.py -k prewarm`.
 - `schedules/`: scheduled tasks (`timing.py` next-run rules, `store.py`, `runner.py` loop
   started in the API lifespan, `tools.py` chat tools). `mcp/cache.py`: per-server tool result
   cache (`cache:` in the YAML; public read-only data only).
-- `evals.py`: the eval suite. `mcp_servers/nexus_core/`: our MCP servers (nexus-core,
+- `evals.py`: the eval suite. `eval_score.py`: metrics, weights, required minimums, the qwen judge
+  (a new task needs a category there). `eval_store.py` + `api/eval_routes.py`: saved runs, shown in
+  Activity → Evals (admin); always Ollama qwen3:8b. `mcp_servers/nexus_core/`: our MCP servers (nexus-core,
   research, analysis, maps, reports, laptop: read-only search of the user's own folders).
 - Tests: `backend/tests` (fakes in `fakes.py`: `ScriptedModel`, `FakeHub`), integration tests
   marked `@pytest.mark.integration`.

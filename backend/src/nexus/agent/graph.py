@@ -28,7 +28,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -82,6 +82,7 @@ from nexus.agent.visuals import visuals_note, wants_pictures
 from nexus.documents.library import DocumentLibrary
 from nexus.mcp.cards import cards_for
 from nexus.mcp.hub import (
+    SEP,
     MCPHub,
     ToolInputRequired,
     ToolNotFoundError,
@@ -302,6 +303,7 @@ class AgentConfig:
     sticky_tools_max: int = 24
     # Where images that tools return are saved for the chat to show (None: not saved).
     workspace_dir: Path | None = None
+    private_model: str | None = None  # see Settings.private_model
 
 
 def _result_text(
@@ -368,6 +370,24 @@ def _is_ollama(model: Any) -> bool:
     return type(model).__name__ == "ChatOllama"
 
 
+def fix_tool_names(message: AIMessage, offered: set[str]) -> None:
+    """Gemini sometimes writes "calendar:list_events" for calendar__list_events: put the real
+    name in instead of answering "unknown tool", which cost two more model calls."""
+    for c in message.tool_calls:
+        if c["name"] not in offered:
+            name = re.sub(r"[:./]", SEP, c["name"], count=1)
+            if name in offered:
+                c["name"] = name
+
+
+def has_own_data(messages: Sequence[AnyMessage], hub: MCPHub) -> bool:
+    """Whether a tool has read the user's own data in these messages."""
+    return any(
+        isinstance(m, ToolMessage) and m.status != "error" and hub.reads_own_data(m.name or "")
+        for m in messages
+    )
+
+
 def _line_ended(messages: list[AnyMessage]) -> list[AnyMessage]:
     """A user-side message ending on a bare word gets a newline. Ollama's Qwen3 template appends
     " /no_think" to the last user message; glued to a final name ("…my repo jevjarvis /no_think")
@@ -412,6 +432,43 @@ def unnamed_place(args: dict[str, Any], state: Any) -> str | None:
                 f"for them: ask which {key} they mean, in one short question."
             )
     return None
+
+
+# Calendar tools take local times plus an optional `timeZone`. Gemini turned "tomorrow at 4 PM" in
+# India into 2026-12-27T16:00:00Z, i.e. 21:30 there, although the tool says "no trailing Z". The
+# time isn't corrected here: 10:30Z may be the right hour, converted, so only the model can redo it.
+_UTC_TIME = re.compile(r"T\d{2}:\d{2}.*(?:Z|[+-]00:?00)$", re.IGNORECASE)
+_UTC_ZONES = {"utc", "gmt", "z", "etc/utc", "etc/gmt"}
+_SAYS_UTC = re.compile(r"\b(?:utc|gmt|zulu)\b", re.IGNORECASE)
+
+
+def utc_times(
+    args: dict[str, Any], schema: dict[str, Any], timezone: str, state: Any
+) -> str | None:
+    """What to tell the model when a calendar call has its times in UTC, or None."""
+    known = schema.get("properties") or {}
+    if "startTime" not in known or "timeZone" not in known:
+        return None
+    # Google's REST API has start: {dateTime, timeZone}; these tools have startTime.
+    nested = [k for k in ("start", "end") if k in args and k not in known]
+    in_utc = [
+        k for k in ("startTime", "endTime") if _UTC_TIME.search(str(args.get(k) or "").strip())
+    ]
+    said_utc = any(
+        _SAYS_UTC.search(str(m.content)) for m in state["messages"] if is_user_message(m)
+    )
+    zone = str(args.get("timeZone") or "").strip().lower()
+    utc_zone = zone in _UTC_ZONES and timezone.lower() not in _UTC_ZONES and not said_utc
+    if not (nested or in_utc or utc_zone):
+        return None
+    names = f"This tool has no argument named {' or '.join(nested)}. " if nested else ""
+    return (
+        f"Not run: the times must be local, not UTC. {names}Call it again with two text "
+        "arguments, startTime and endTime: the time the user said, without Z or an offset, e.g. "
+        '"startTime": "2026-04-30T16:00:00" for 4 PM. Leave '
+        "timeZone out unless the user named a time zone; then give its IANA name. The user's own "
+        f"time zone is {timezone}."
+    )
 
 
 def attached_file_tools(state: Any) -> set[str]:
@@ -476,6 +533,19 @@ _ELSEWHERE = re.compile(
     re.IGNORECASE,
 )
 LAPTOP_TOOLS = {"laptop__find_files", "laptop__read_file", "laptop__list_folder"}
+LAPTOP_WRITE_TOOLS = {"laptop__create_file", "laptop__create_folder", "laptop__edit_file"}
+# A path ("~/Desktop/x.txt", "/Users/me/...") and a change to a file that names no other place
+# ("change the port in config.yaml") are about the user's computer too.
+_OWN_PATH = re.compile(r"(?:^|[\s\"'`(])(?:~/|/Users/|/home/)")
+_EDIT = r"\b(?:edit|modify|change|update|fix|rewrite|append|replace|correct)\b"
+_EDIT_FILE = re.compile(
+    _EDIT + r"[^?!]*?(?:\bfiles?\b"
+    r"|\b[\w-]+\.(?:txt|md|csv|json|ya?ml|toml|ini|py|js|tsx?|html|css|sh)\b)",
+    re.IGNORECASE,
+)
+_WRITES = re.compile(
+    _EDIT + r"|\b(?:create|make|write|save|add|put|insert|remove|delete|new)\b", re.IGNORECASE
+)
 # With the workspace filesystem tools also in view, qwen3:8b answered "how many folders we have
 # on desktop" by listing the workspace (filesystem__list_directory) and said it had no access to
 # the desktop. They are hidden for such requests unless the workspace is meant.
@@ -486,9 +556,28 @@ FILESYSTEM_SERVER = "filesystem"
 def wants_laptop_files(request: str) -> bool:
     if _UPLOADED.search(request):
         return False
-    if _ON_COMPUTER.search(request):
+    if _ON_COMPUTER.search(request) or _OWN_PATH.search(request):
         return True
-    return bool(_FIND_FILE.search(request)) and not _ELSEWHERE.search(request)
+    about_a_file = _FIND_FILE.search(request) or _EDIT_FILE.search(request)
+    return bool(about_a_file) and not _ELSEWHERE.search(request)
+
+
+def in_full(request: str, meaning: str) -> str:
+    """The request, with what it means when only that says it is about the user's computer: "can
+    you do what I asked for now" was about a folder on the Desktop, and got the workspace's
+    tools, which can't write there."""
+    if _WORKSPACE.search(request) or not _ON_COMPUTER.search(meaning):
+        return request
+    return request if wants_laptop_files(request) else f"{request}\n{meaning}"
+
+
+def unwanted_tools(request: str) -> set[str]:
+    """The laptop tools that write, for a request about the workspace only: they can't write
+    there, and their mere presence moved the ranking enough for qwen3:8b to print a report
+    instead of saving it (report_file eval 0/3; 2/2 without them)."""
+    if _WORKSPACE.search(request) and not wants_laptop_files(request):
+        return LAPTOP_WRITE_TOOLS
+    return set()
 
 
 def unwanted_servers(request: str) -> set[str]:
@@ -571,9 +660,14 @@ def build_agent(
     were made for which user."""
     cfg = config or AgentConfig()
 
-    def chat_model(config: RunnableConfig) -> BaseChatModel:
+    def chat_model(config: RunnableConfig, messages: Sequence[AnyMessage] = ()) -> BaseChatModel:
+        """The conversation's model; the private one once a tool has read the user's own data
+        (see Settings.private_model). It stays private: those results remain in the messages."""
         name = config.get("configurable", {}).get("model")
-        return models(name) if (models is not None and name) else model
+        chosen = models(name) if (models is not None and name) else model
+        if models is None or not cfg.private_model or _is_ollama(chosen):
+            return chosen
+        return models(cfg.private_model) if has_own_data(messages, hub) else chosen
 
     async def record_files(
         result: CallToolResult, shown: dict[str, Any], tool: str, configurable: dict[str, Any]
@@ -585,9 +679,10 @@ def build_agent(
         except Exception as exc:  # the file then opens for the admin only
             log.warning("file_owner_not_recorded", error=str(exc)[:200])
 
-    def result_cap(config: RunnableConfig) -> int:
-        """How much of one tool result the model gets (less for a local model)."""
-        if _is_ollama(chat_model(config)):
+    def result_cap(config: RunnableConfig, messages: list[AnyMessage], tool: str) -> int:
+        """How much of this tool's result the model gets (less for a local model)."""
+        result = ToolMessage("", tool_call_id="", name=tool)
+        if _is_ollama(chat_model(config, [*messages, result])):
             return min(cfg.tool_result_max_chars, cfg.tool_result_max_chars_local)
         return cfg.tool_result_max_chars
 
@@ -615,15 +710,23 @@ def build_agent(
         request = str(turn[0].content) if turn else ""
         if schedule_tools.wants_schedule(request):
             keep.add(schedule_tools.CREATE)
-        if wants_laptop_files(request):
+        intent = Intent.from_state(state.get("intent"))
+        about = in_full(request, intent.meaning if intent is not None else "")
+        if wants_laptop_files(about):
             keep |= LAPTOP_TOOLS
+            if _WRITES.search(about):
+                keep |= LAPTOP_WRITE_TOOLS
         if _UPLOADED.search(request):
             # "In my uploaded handbook, what is ...": the documents tools ranked 11th-18th of
             # 140 and fell out of the list (qwen3:8b then searched its notes; pdf_lookup 0/4)
             keep |= UPLOADED_TOOLS
-        drop = unwanted_servers(request)
-        specs = [s for s in specs if s.server not in drop or s.qualified_name in used]
-        intent = Intent.from_state(state.get("intent"))
+        drop = unwanted_servers(about)
+        hidden = unwanted_tools(about)
+        specs = [
+            s
+            for s in specs
+            if (s.server not in drop and s.qualified_name not in hidden) or s.qualified_name in used
+        ]
         query = _turn_query(turn)
         alt = None
         if intent is not None and intent.meaning.strip() != request.strip():
@@ -710,7 +813,7 @@ def build_agent(
             try:
                 specs, _ = await visible_tools(state, config)
                 names = [f"{s.qualified_name}: {s.description[:80]}" for s in specs]
-                out["plan"] = await make_plan(chat_model(config), request, names)
+                out["plan"] = await make_plan(chat_model(config, state["messages"]), request, names)
                 log.info("plan_made", steps=(out["plan"] or "").count("\n") + 1)
             except Exception as exc:
                 log.warning("planner_failed", error=str(exc)[:200])
@@ -745,7 +848,7 @@ def build_agent(
             partial = (
                 bool(shown) and selector is not None and selector.active(list(available.values()))
             )
-            base = chat_model(config)
+            base = chat_model(config, state["messages"])
             prepared = Prepared(state["messages"], state.get("summary"), {})
             if window is not None:
                 prepared = await window.prepare(dict(state), base)
@@ -868,7 +971,7 @@ def build_agent(
     async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         steps = state.get("steps", 0)
         specs, partial = await visible_tools(state, config)
-        base = chat_model(config)
+        base = chat_model(config, state["messages"])
         prepared = (
             await window.prepare(dict(state), base)
             if window
@@ -893,6 +996,8 @@ def build_agent(
                 )
             )
         response = await llm.ainvoke(_line_ended(messages), config)
+        if isinstance(response, AIMessage):
+            fix_tool_names(response, {s.qualified_name for s in specs})
         return {
             "messages": [response],
             "steps": steps + 1,
@@ -940,6 +1045,8 @@ def build_agent(
                 )
             elif guess := unnamed_place(call["args"], state):
                 planned.append(_Planned(call, spec, decision, guess))
+            elif wrong := utc_times(call["args"], spec.input_schema, cfg.timezone, state):
+                planned.append(_Planned(call, spec, decision, wrong))
             elif seen.get(_call_key(call["name"], call["args"]), 0) >= MAX_IDENTICAL_CALLS:
                 planned.append(
                     _Planned(
@@ -1069,7 +1176,9 @@ def build_agent(
                 return ToolMessage(
                     f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
-            text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
+            text, shown = _result_text(
+                result, result_cap(config, state["messages"], name), cfg.workspace_dir, name
+            )
             await record_files(result, shown, name, configurable)
             await _audit(
                 p,
@@ -1165,7 +1274,9 @@ def build_agent(
                     f"Tool call failed: {error}", tool_call_id=call_id, name=name, status="error"
                 )
             else:
-                text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
+                text, shown = _result_text(
+                    result, result_cap(config, state["messages"], name), cfg.workspace_dir, name
+                )
                 await record_files(result, shown, name, configurable)
                 if result.is_error:
                     status, error = "error", text[:500]
@@ -1280,7 +1391,7 @@ def build_agent(
         available = {s.qualified_name: s for s in usable_specs(config)}
         specs = [available[n] for n in names if n in available]
         partial = selector is not None and selector.active(list(available.values()))
-        base = chat_model(config)
+        base = chat_model(config, state["messages"])
         # Asked without the answer: after "...based on general knowledge and does not require a
         # tool call", qwen3:8b judged "capital of australia" not to be about the world.
         earlier = state["messages"][:-1]
@@ -1319,7 +1430,9 @@ def build_agent(
         """Reflection: is the answer complete? If not, send the agent back once."""
         used = state.get("reflections", 0) + 1
         try:
-            verdict = await reflect(chat_model(config), current_turn(state["messages"]))
+            verdict = await reflect(
+                chat_model(config, state["messages"]), current_turn(state["messages"])
+            )
         except Exception as exc:
             log.warning("reflect_failed", error=str(exc)[:200])
             return {"reflections": used}
@@ -1391,7 +1504,7 @@ def build_agent(
         if snapshot.next or not snapshot.values.get("messages"):
             return  # waiting for an approval, or empty
         state = dict(snapshot.values)
-        base = chat_model(config)
+        base = chat_model(config, state["messages"])
         prepared = Prepared(state["messages"], state.get("summary"), {})
         if window is not None:
             prepared = await window.prepare(state, base, at=cfg.summarize_after_turn_at)

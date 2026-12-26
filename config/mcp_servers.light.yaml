@@ -1,0 +1,107 @@
+# Servers for a host with 512 MB of memory (Render's free plan; see infra/render).
+#
+# The public demo list (mcp_servers.demo.yaml) with our own servers run inside the API process
+# instead of one process each, hosted web search instead of SearXNG, and no sample store.
+# Everyone who signs in shares these servers: keep only what is safe for strangers.
+
+servers:
+  nexus-core:
+    description: >-
+      Timezone math, meeting-slot finding, web page reading (fetch_url), exact arithmetic
+      (calculate), unit and currency conversion, and weather forecasts.
+    guest_tools: ["*"]
+    transport: inprocess
+    module: nexus_core.server
+    env:
+      NEXUS_CORE_TIMEZONE: ${NEXUS_AGENT_TIMEZONE:-UTC}
+    include_tools: [time_now, time_convert, find_common_slots, fetch_url, calculate,
+                    convert_units, convert_currency, weather]
+    cache: {fetch_url: 600, weather: 900, convert_currency: 3600}
+    fallback_tools: [fetch_url]
+
+  research:
+    description: >-
+      Reference sources: Wikipedia articles (any language), research papers (arXiv, with
+      OpenAlex as fallback) and YouTube video transcripts. Prefer these to general web search
+      for encyclopedic facts, papers and videos; cite the URL.
+    guest_tools: ["*"]
+    transport: inprocess
+    module: nexus_core.research_server
+    env:
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+    cache: {"*": 21600}
+
+  analysis:
+    description: >-
+      Exact computation, read-only: run_python runs Python (standard library only) in a
+      secure sandbox.
+    guest_tools: ["*"]
+    transport: inprocess
+    module: nexus_core.analysis_server
+    env:
+      NEXUS_ANALYSIS_WORKSPACE: none   # no files: the workspace holds every user's reports
+    include_tools: [run_python]   # the data-file tools read the workspace all users share
+    call_timeout_s: 60
+    core_tools: [run_python]
+
+  maps:
+    description: >-
+      Maps and directions (OpenStreetMap): find a place or address, nearby places of a kind
+      (cafes, restaurants, pharmacies, ATMs, hotels, hospitals), and routes between two places
+      with road distance and travel time by car, bike or foot.
+    guest_tools: ["*"]
+    transport: inprocess
+    module: nexus_core.maps_server
+    cache: {"*": 21600}
+    core_tools: [place_search]
+
+  reports:
+    description: >-
+      Make files for the user: charts (bar, line, pie, scatter; PNG shown in the chat), Excel
+      spreadsheets, and Word or PDF documents such as reports and summaries.
+    guest_tools: ["*"]
+    transport: inprocess
+    module: nexus_core.reports_server
+    env:
+      NEXUS_REPORTS_WORKSPACE: ${NEXUS_WORKSPACE_DIR:-${REPO_ROOT}/workspace}
+    call_timeout_s: 60
+
+  web-search:
+    description: >-
+      Web search. Snippets can be stale or misleading: for factual questions, open the 1-3 most
+      relevant results with fetch_url before answering, and cite the URLs you used. For the
+      latest or most recent of something, go by the newest date in any of the results.
+    guest_tools: ["*"]
+    transport: http
+    url: https://mcp.firecrawl.dev/v2/mcp
+    headers:
+      Authorization: Bearer ${FIRECRAWL_API_KEY}
+    include_tools: [firecrawl_search]
+    brief:
+      firecrawl_search: Search the web. Returns titles, addresses and text snippets.
+    brief_params:
+      firecrawl_search:
+        query: What to search for
+    # lane instant: the flat price (2 of the 1,000 free credits a month per search).
+    fixed_params:
+      firecrawl_search: {objective: Find public web pages, limit: 5, lane: instant,
+                         sources: [web], domainTools: false}
+    hide_params:
+      firecrawl_search: [categories, enterprise, excludeDomains, filter, highlights,
+                         includeDomains, location, tbs, toolDetail]
+    call_timeout_s: 60
+    cache: {"*": 3600}
+    fallback_tools: [firecrawl_search]
+
+  context7:
+    description: Up-to-date, version-specific documentation and code examples for libraries and frameworks.
+    guest_tools: ["*"]
+    transport: http
+    url: https://mcp.context7.com/mcp
+    headers:
+      CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:-}
+    cache: {"*": 3600}
+
+  # No Google Workspace servers here. Google's user data policy forbids passing Calendar, Tasks,
+  # Mail or Drive data to anything that trains AI models, and Gemini's free plan does. Add them
+  # (see mcp_servers.demo.yaml) only with a paid Gemini key.

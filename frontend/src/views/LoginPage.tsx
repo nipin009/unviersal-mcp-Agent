@@ -17,13 +17,13 @@ export function LoginPage() {
   const [leaving, setLeaving] = useState(false);
   const [example, setExample] = useState("Calendar");
   useEffect(() => {
-    api.authProviders().then(setProviders, () => setProviders({ password: true, google: false, admin_sees_private: true }));
+    api.authProviders().then(setProviders, () => setProviders({ password: true, google: false, visitors: false, free_plan: false, admin_sees_private: true }));
     // Back from Google with the browser's back button: the page may be restored as it was left.
     const back = () => setLeaving(false);
     window.addEventListener("pageshow", back);
     return () => window.removeEventListener("pageshow", back);
   }, []);
-  const form = providers?.password && (byPassword || !providers.google);
+  const form = providers?.password && (byPassword || !(providers.google || providers.visitors));
 
   return (
     <div className="relative h-full overflow-x-hidden overflow-y-auto bg-bg lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
@@ -33,10 +33,11 @@ export function LoginPage() {
           <h1 className="display-type text-[clamp(30px,3vw,41px)] leading-[1.07] !tracking-[-0.02em] text-fg">
             <span className="block sm:whitespace-nowrap">Say what you need.</span> <span className="block sm:whitespace-nowrap">Hugo gets it done.</span>
           </h1>
-          <p className="mt-4 text-[14.5px] leading-[1.5] text-fg-muted">It works through your mail, calendar, files and the web, and asks you before it sends or changes anything.</p>
+          <p className="mt-4 text-[14.5px] leading-[1.5] text-fg-muted">{providers?.visitors ? "Ask a question: it searches the web, checks the weather, finds places, does the maths and draws charts." : "It works through your mail, calendar, files and the web, and asks you before it sends or changes anything."}</p>
           <div className="mt-7">
             {loginError && <ErrorNote text={loginError} />}
             {providers === null && <Skeleton className="h-11 w-full !rounded-2xl" />}
+            {providers?.visitors && <VisitorStart />}
             {providers?.google && (
               <a
                 href={GOOGLE_SIGNIN_URL}
@@ -49,14 +50,15 @@ export function LoginPage() {
                 <ArrowRight size={16} className="transition-transform duration-200 ease-out group-hover:translate-x-1" aria-hidden />
               </a>
             )}
-            {form && <PasswordForm className={providers.google ? "mt-6" : ""} />}
-            {providers?.google && providers.password && !byPassword && (
+            {form && <PasswordForm className={providers.google || providers.visitors ? "mt-6" : ""} />}
+            {(providers?.google || providers?.visitors) && providers.password && !byPassword && (
               <button type="button" onClick={() => setByPassword(true)} className="mt-4 text-[13px] text-fg-muted underline decoration-border-strong underline-offset-4 transition-colors hover:text-fg">
-                Use a password instead
+                {providers.visitors ? "Owner sign-in" : "Use a password instead"}
               </button>
             )}
             {providers && (
               <p className="mt-5 text-[12px] leading-[1.5] text-fg-subtle">
+                {providers.free_plan && "Please don't enter private or personal information: Hugo runs on Google's free Gemini plan, so Google may use what you write, and people there may read it, to improve its products. "}
                 The person who runs this Hugo can see your questions, the answers and what the tools return
                 {providers.admin_sees_private ? ", including from accounts you link and files you upload." : ". What comes from your linked accounts and files is hidden from them."}
               </p>
@@ -78,6 +80,31 @@ export function LoginPage() {
           <SketchStreet active={example} />
         </div>
       </div>
+    </div>
+  );
+}
+
+function VisitorStart() {
+  const { visit } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function start() {
+    setBusy(true);
+    setError(null);
+    try {
+      await visit();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mb-3">
+      {error && <ErrorNote text={error} />}
+      <Button variant="primary" size="lg" className="w-full" onClick={() => void start()} disabled={busy}>
+        {busy && <Spinner />} Start chatting
+      </Button>
+      <p className="mt-2 text-[13px] text-fg-muted">No account needed. Only this browser can open your chats.</p>
     </div>
   );
 }

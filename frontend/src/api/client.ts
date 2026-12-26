@@ -1,4 +1,4 @@
-import type { ApprovalDecision, AuthProviders, ConversationActivity, DocumentInfo, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User, AuditEntry } from "./types";
+import type { ApprovalDecision, AuthProviders, ConversationActivity, DocumentInfo, EvalOverview, EvalRunDetail, ModelOption, MemoryItem, MetricsOverview, RunEvent, Schedule, ServerStatus, Thread, ThreadDetail, ToolInfo, User, AuditEntry } from "./types";
 
 const BASE = "/api";
 const TOKEN_KEY = "nexus.token";
@@ -93,6 +93,8 @@ async function stream(
 export const api = {
   login: (email: string, password: string) =>
     request<{ access_token: string; user: User }>("POST", "/auth/login", { email, password }),
+  /** Start without signing in, where the server allows it. */
+  visitor: () => request<{ access_token: string; user: User }>("POST", "/auth/visitor"),
   me: () => request<User>("GET", "/auth/me"),
   /** Today's questions; `limit` null means unlimited. */
   usage: () => request<{ limit: number | null; used: number }>("GET", "/auth/usage"),
@@ -173,6 +175,10 @@ export const api = {
     ),
   metrics: (days: number, mine: boolean) =>
     request<MetricsOverview>("GET", `/metrics/overview?days=${days}${mine ? "&mine=true" : ""}`),
+  evals: () => request<EvalOverview>("GET", "/evals"),
+  evalRun: (id: string) => request<EvalRunDetail>("GET", `/evals/runs/${id}`),
+  startEval: (category: string | null) => request<{ id: string }>("POST", "/evals/runs", { category }),
+  stopEval: (id: string) => request<{ stopping: boolean }>("POST", `/evals/runs/${id}/stop`),
   schedules: () => request<Schedule[]>("GET", "/schedules"),
   createSchedule: (body: { title: string; prompt: string; at_time: string; days: string; date?: string }) =>
     request<Schedule>("POST", "/schedules", body),

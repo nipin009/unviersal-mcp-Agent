@@ -123,6 +123,9 @@ class FakeHub:
     def holds_private_data(self, qualified_name: str) -> bool:
         return qualified_name in self.private
 
+    def reads_own_data(self, qualified_name: str) -> bool:
+        return self.holds_private_data(qualified_name)
+
     def server_descriptions(self) -> dict[str, str]:
         return {}
 

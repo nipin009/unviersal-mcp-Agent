@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
@@ -37,6 +38,8 @@ from langgraph.types import Command
 from nexus.config import REPO_ROOT, Settings
 from nexus.db.pool import create_pool
 from nexus.documents.library import DocumentLibrary
+from nexus.eval_score import RUBRICS, judge_grounded, judge_quality, needs, score_task
+from nexus.observability.tracing import RunMetrics
 from nexus.runtime import Runtime, open_document_library, open_runtime
 
 Check = Callable[["Outcome", "Truth"], Awaitable[list[str]]]  # returns failure reasons
@@ -51,6 +54,9 @@ class Outcome:
     seconds: float
     trace: list[str] = field(default_factory=list)
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)  # (tool, arguments)
+    shown: list[str] = field(default_factory=list)  # tools offered to the model
+    evidence: list[str] = field(default_factory=list)  # calls with their results, for the judge
+    timing: dict[str, Any] = field(default_factory=dict)  # model time and tokens
 
 
 @dataclass
@@ -668,7 +674,10 @@ def ground_truth(settings: Settings) -> dict[str, Any]:
 def _reset_side_effects(settings: Settings) -> None:
     shutil.rmtree(settings.workspace_dir / "eval", ignore_errors=True)
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
-        conn.execute("DELETE FROM nexus_core.notes WHERE title ILIKE '%order status%'")
+        # nexus-core creates the table with the first note
+        found = conn.execute("SELECT to_regclass('nexus_core.notes')").fetchone()
+        if found and found[0]:
+            conn.execute("DELETE FROM nexus_core.notes WHERE title ILIKE '%order status%'")
 
 
 async def check_selection(
@@ -728,6 +737,8 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
     accounts = {name for name, s in rt.hub.servers.items() if s.config.auth == "oauth"}
     for text in [*task.before, task.request]:
         started = time.perf_counter()  # the last turn is timed
+        metrics = RunMetrics()
+        thread["callbacks"] = [metrics]
         inp: Any = rt.new_turn(text)
         while True:
             await rt.agent.ainvoke(inp, thread)
@@ -771,7 +782,24 @@ async def run_task(rt: Runtime, task: Task, user_id: str | None = None) -> Outco
             if isinstance(m, AIMessage)
             for c in m.tool_calls
         ],
+        shown=list(state.values.get("shown_tools") or []),
+        evidence=_evidence(messages),
+        timing=metrics.as_dict(),
     )
+
+
+def _evidence(messages: list[Any]) -> list[str]:
+    args = {
+        c["id"]: json.dumps(c["args"], default=str, ensure_ascii=False)
+        for m in messages
+        if isinstance(m, AIMessage)
+        for c in m.tool_calls
+    }
+    return [
+        f"{m.name} {args.get(m.tool_call_id, '')[:2000]}\n-> {m.status}: {m.text}"
+        for m in messages
+        if isinstance(m, ToolMessage)
+    ]
 
 
 def _trace(messages: list[Any]) -> list[str]:
@@ -787,57 +815,140 @@ def _trace(messages: list[Any]) -> list[str]:
 
 
 async def run_evals(
-    settings: Settings, only: list[str] | None = None, repeat: int = 1
+    settings: Settings,
+    only: list[str] | None = None,
+    repeat: int = 1,
+    *,
+    judge_model: BaseChatModel | None = None,
+    progress: Progress | None = None,
 ) -> list[dict[str, Any]]:
+    """Run the tasks, then (with a `judge_model`) judge the groundedness of their answers."""
+    progress = progress or Progress()
     tasks = [t for t in TASKS if not only or t.name in only]
     truth = Truth(settings, ground_truth(settings), settings.workspace_dir)
-    results = []
+    results: list[dict[str, Any]] = []
+    evidence: list[list[str]] = []
     pool = create_pool(settings.database_url)
     await pool.open()
-    documents = open_document_library(pool, settings)
-    if documents is not None and any("documents" in t.tags for t in tasks):
-        await _load_eval_documents(documents)
-    async with pool.connection() as conn:  # scheduled tasks belong to a user: the admin
-        admin = await (
-            await conn.execute("SELECT id FROM users WHERE is_admin ORDER BY created_at LIMIT 1")
-        ).fetchone()
-    truth.db["eval_user"] = str(admin["id"]) if admin else None
-    async with open_runtime(
-        settings, checkpointer=InMemorySaver(), documents=documents, pool=pool
-    ) as rt:
-        if truth.db["eval_user"]:
-            rt.hub.note_user(truth.db["eval_user"], True)
-        for task in tasks:
-            for i in range(repeat):
-                _reset_side_effects(settings)
-                if task.setup is not None:
-                    task.setup(truth)
-                user = truth.db["eval_user"] if "schedules" in task.tags else None
-                truth.db["started"] = dt.datetime.now(dt.UTC)
-                try:
-                    outcome = await run_task(rt, task, user)
-                    failures = await task.check(outcome, truth)
-                except Exception as exc:
-                    outcome = Outcome(f"{type(exc).__name__}: {exc}", [], 0, 0, 0.0)
-                    failures = [f"crashed: {type(exc).__name__}"]
-                results.append(
-                    {
-                        "task": task.name,
-                        "run": i + 1,
-                        "passed": not failures,
-                        "failures": failures,
-                        "steps": outcome.steps,
-                        "tool_calls": len(outcome.tools),
-                        "tool_errors": outcome.tool_errors,
-                        "seconds": round(outcome.seconds, 1),
-                        "answer": outcome.answer[:300],
-                        "trace": outcome.trace,
-                    }
+    try:
+        await progress.phase("Preparing files and connecting tools")
+        documents = open_document_library(pool, settings)
+        if documents is not None and any("documents" in t.tags for t in tasks):
+            await _load_eval_documents(documents)
+        async with pool.connection() as conn:  # scheduled tasks belong to a user: the admin
+            admin = await (
+                await conn.execute(
+                    "SELECT id FROM users WHERE is_admin ORDER BY created_at LIMIT 1"
                 )
-    _reset_side_effects(settings)
-    await _drop_eval_documents(pool)
-    await pool.close()
+            ).fetchone()
+        truth.db["eval_user"] = str(admin["id"]) if admin else None
+        async with open_runtime(
+            settings, checkpointer=InMemorySaver(), documents=documents, pool=pool
+        ) as rt:
+            if truth.db["eval_user"]:
+                rt.hub.note_user(truth.db["eval_user"], True)
+            await progress.phase("Warming up")  # so the first task isn't timed for it
+            await rt.warm_up()
+            for task in tasks:
+                for i in range(repeat):
+                    await progress.phase(f"Running {task.name}")
+                    result, seen = await _run_checked(rt, task, truth, i + 1)
+                    results.append(result)
+                    evidence.append(seen)
+                    await progress.result(result)
+        if judge_model is not None:
+            await _judge_all(judge_model, results, evidence, progress)
+    finally:
+        _reset_side_effects(settings)
+        await _drop_eval_documents(pool)
+        await pool.close()
     return results
+
+
+class Progress:
+    """Told about a run as it goes; the default ignores it."""
+
+    async def phase(self, text: str) -> None: ...
+
+    async def result(self, result: dict[str, Any]) -> None: ...
+
+    async def judged(self, result: dict[str, Any]) -> None: ...
+
+
+async def _run_checked(
+    rt: Runtime, task: Task, truth: Truth, attempt: int
+) -> tuple[dict[str, Any], list[str]]:
+    _reset_side_effects(truth.settings)
+    if task.setup is not None:
+        task.setup(truth)
+    user = truth.db["eval_user"] if "schedules" in task.tags else None
+    truth.db["started"] = dt.datetime.now(dt.UTC)
+    began = time.perf_counter()
+    crashed = False
+    try:
+        outcome = await run_task(rt, task, user)
+        failures = await task.check(outcome, truth)
+    except Exception as exc:
+        crashed = True
+        took = time.perf_counter() - began
+        outcome = Outcome(f"{type(exc).__name__}: {exc}", [], 0, 0, took)
+        failures = [f"crashed: {type(exc).__name__}"]
+    result = {
+        "task": task.name,
+        "run": attempt,
+        "request": "\n".join([*task.before, task.request]),
+        "passed": not failures,
+        "failures": failures,
+        "scores": score_task(
+            task.name,
+            task.tags,
+            passed=not failures,
+            crashed=crashed,
+            tools=outcome.tools,
+            shown=outcome.shown,
+            tool_errors=outcome.tool_errors,
+            seconds=outcome.seconds,
+        ),
+        "reasons": {},
+        "timing": outcome.timing,
+        "steps": outcome.steps,
+        "tool_calls": len(outcome.tools),
+        "tool_errors": outcome.tool_errors,
+        "seconds": round(outcome.seconds, 1),
+        "answer": outcome.answer[:4000],
+        "trace": outcome.trace,
+    }
+    return result, [] if crashed else outcome.evidence
+
+
+async def _judge_all(
+    model: BaseChatModel,
+    results: list[dict[str, Any]],
+    evidence: list[list[str]],
+    progress: Progress,
+) -> None:
+    tags = {t.name: t.tags for t in TASKS}
+    for i, (result, seen) in enumerate(zip(results, evidence, strict=True), 1):
+        if not result["answer"] or not result["timing"]:  # crashed or silent: nothing to judge
+            continue
+        await progress.phase(f"Judging answer {i} of {len(results)}")
+        question, answer = result["request"], result["answer"]
+        checks: dict[str, Awaitable[tuple[float, str]]] = {}
+        # Asking back states no facts and answers nothing yet: only its tone can be judged.
+        if needs(result["task"], tags[result["task"]]):
+            if seen:
+                checks["groundedness"] = judge_grounded(model, question, seen, answer)
+            checks |= {m: judge_quality(model, m, question, answer) for m in RUBRICS}
+        else:
+            checks["tone"] = judge_quality(model, "tone", question, answer)
+        for metric, check in checks.items():
+            try:
+                score, reason = await check
+            except Exception as exc:  # no verdict is not a bad verdict: leave the task out
+                result["reasons"][metric] = f"not judged: {type(exc).__name__}"
+            else:
+                result["scores"][metric], result["reasons"][metric] = score, reason
+        await progress.judged(result)
 
 
 EVAL_PDF = Path(__file__).resolve().parents[3] / "frontend/e2e/fixtures/orion-handbook.pdf"

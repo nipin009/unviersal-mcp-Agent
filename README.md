@@ -1,5 +1,10 @@
 # Hugo: a universal MCP-powered AI agent
 
+[![Watch the Hugo demo: 3 and a half minutes, with narration](docs/demo/hugo-demo-cover.jpg)](docs/demo/hugo-demo-web.mp4)
+
+**[Watch the demo](docs/demo/hugo-demo-web.mp4)** (3:26, with sound): email, calendar, Drive, a
+scanned report, flights, a map and a chart, all from one chat.
+
 Hugo is a self-hosted AI assistant that does real work through
 [Model Context Protocol](https://modelcontextprotocol.io) servers: it queries databases, browses
 the web, reads and writes files, runs Python in a sandbox, analyzes CSV and Excel files,
@@ -32,7 +37,7 @@ by default (Ollama), so your data stays on your machine.
 - **Chat controls:** stop a reply, regenerate the last answer, edit your last message, and
   search past conversations (titles, messages and answers).
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
-  viewer), and an end-to-end evaluation suite.
+  viewer), and an evaluation suite with weighted scores and history (Activity → Evals, admin only).
 
 ## Contents
 
@@ -263,7 +268,7 @@ On a phone the sidebar opens from the menu button at the top left.
 | analysis (Python sandbox, SQL over CSV/Excel/Parquet/JSON files in `workspace/`; ours) | works out of the box | — |
 | maps (places, nearby search, directions by car, bike or foot; OpenStreetMap; ours) | works out of the box | — |
 | reports (charts, Excel spreadsheets, Word and PDF documents in `workspace/reports`; ours) | works out of the box | — |
-| laptop (find and read your own files: Documents, Desktop, Downloads, Pictures, Movies, Music; read-only; ours) | works out of the box | optional `NEXUS_LAPTOP_DIRS` |
+| laptop (find and read your own files: Documents, Desktop, Downloads, Pictures, Movies, Music; create and edit text files, asking every time; ours) | works out of the box | optional `NEXUS_LAPTOP_DIRS` |
 | Scheduled tasks (built in) | works out of the box | — |
 | Git (official reference server; this repository by default) | works out of the box | optional `NEXUS_GIT_REPOSITORY` |
 | Filesystem (sandboxed `workspace/` folder) | works out of the box | — |
@@ -280,7 +285,7 @@ On a phone the sidebar opens from the menu button at the top left.
 | Gmail, Calendar, Drive, Tasks, Docs, Sheets | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 
 The free tools use public APIs that need no key: exchange rates from the European Central Bank
-(frankfurter.dev), weather from Open-Meteo, maps from OpenStreetMap (Nominatim for places,
+(frankfurter.dev), weather from Open-Meteo (MET Norway if it refuses), maps from OpenStreetMap (Nominatim for places,
 FOSSGIS OSRM for
 routes; driving times assume no traffic), Wikipedia, arXiv (with OpenAlex as a fallback when
 arXiv is rate-limiting, which happens often since 2026) and YouTube captions. Python runs in
@@ -291,9 +296,12 @@ environment, read-only access to `workspace/`, 10 s and 256 MB per run, standard
 The laptop tools find your files by name (typos and partial words are fine), by contents
 (macOS Spotlight) and by meaning (a local embedding index of your documents' first pages,
 built in the background: about 10 minutes for 12,000 documents, then only changed files).
-They can only read. Hidden files and folders (`.ssh`, `.env`, `.git`), `Library`,
-dependency folders and files named like keys or credentials are never listed or read. What
-they read is sent to the conversation's model, so with Gemini it leaves your computer.
+They can also create folders and text files, and edit part of a file. Each change waits for your approval, with
+the path and the exact text on the card; "always allow" isn't offered. An edited file's old
+version is kept in `data/laptop-backups`. They never delete, move or replace a whole file, and
+don't edit Word, Excel or PDF files. Hidden files and folders (`.ssh`, `.env`, `.git`), `Library`,
+dependency folders and files named like keys or credentials are never listed, read or changed;
+Hugo's own folder is never changed. What they read is sent to the conversation's model, so with Gemini it leaves your computer.
 On macOS the terminal running Hugo needs access to these folders (System Settings →
 Privacy & Security → Files and Folders).
 
@@ -370,7 +378,8 @@ NEXUS_LLM_ALTERNATIVES=["ollama:qwen3:8b","google_genai:gemini-3.1-flash-lite"]
 Any provider can be the default or an alternative (Anthropic and OpenAI need their API keys).
 Embeddings always come from `NEXUS_EMBEDDING_*` (local `nomic-embed-text` by default), and
 memory extraction uses the default model, so with a local default they stay on your machine.
-Compare models on the evaluation suite with `uv run nexus eval --model provider:model`.
+Compare models on the evaluation suite with `uv run nexus eval --model provider:model` (these
+runs are printed, not saved to the Evals page).
 The planner and self-check features are off by default because they didn't help `qwen3:8b`;
 re-test them with a stronger model.
 
@@ -432,6 +441,8 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 |---|---|---|
 | `NEXUS_LLM_PROVIDER`, `NEXUS_LLM_MODEL` | `ollama`, `qwen3:8b` | the default chat model |
 | `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, Gemini Flash-Lite | models offered in the chat header |
+| `NEXUS_PRIVATE_MODEL` | (off) | `provider:model` that takes over from a hosted model once a conversation has read your own data with a tool (mail, calendar, Drive, Notion, GitHub, laptop files, notes). Your messages and uploaded files still go to the hosted model |
+| `NEXUS_LLM_FREE_PLAN` | `false` | the login page warns that the model's provider may learn from what people write (Gemini's free plan) |
 | `NEXUS_VISION_MODEL` | `ollama:qwen3-vl:8b-instruct` | describes pictures; empty turns it off |
 | `NEXUS_OCR_ENABLED` | `true` | text recognition in pictures and scanned PDFs |
 | `NEXUS_SPEECH_MODEL` | `auto` | Whisper model for voice messages, downloaded on first use: `large-v3-turbo` (1.6 GB) on an Apple Silicon Mac's GPU, `small` (0.5 GB) in Docker and elsewhere; empty turns the microphone off |
@@ -443,7 +454,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_LLM_TIMEOUT_S` | `10` | hosted models (Gemini, OpenAI, Anthropic): seconds without a response before the request is retried once |
 | `NEXUS_LLM_SPARE_AFTER_S` | `1.5` | Gemini: seconds without the first word before a spare request is sent (at most two; the first to answer is used, the rest are cancelled). A hung request then costs a moment instead of 3–12 s, for a little more quota; no spares are sent in a busy minute (10 requests; Google's free plan allows 15) or after a rate limit; `0` = never |
 | `NEXUS_TOOL_RESULT_MAX_CHARS_LOCAL` | `8000` | how much of one tool result a local model reads (hosted models: `NEXUS_TOOL_RESULT_MAX_CHARS`, 30000) |
-| `NEXUS_LAPTOP_DIRS` | Documents, Desktop, Downloads, Pictures, Movies, Music | folders the laptop tools may search and read (comma-separated) |
+| `NEXUS_LAPTOP_DIRS` | Documents, Desktop, Downloads, Pictures, Movies, Music | folders the laptop tools may search, read and, with your approval, write in (comma-separated) |
 | `NEXUS_AGENT_TIMEZONE` | `UTC` | the clock and calendar time zone of the agent |
 | `NEXUS_AGENT_MAX_STEPS` | `15` | model calls per message |
 | `NEXUS_MEMORY_ENABLED` | `true` | long-term memory |
@@ -456,6 +467,8 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_GOOGLE_CLIENT_ID`, `NEXUS_GOOGLE_CLIENT_SECRET` | — | Sign in with Google (see [Public demo](#public-demo)) |
 | `NEXUS_GOOGLE_ALLOWED_EMAILS`, `NEXUS_GOOGLE_ALLOWED_DOMAINS` | `[]`, `[]` | who may sign in with Google besides `NEXUS_ADMIN_EMAIL`; both empty = only the admin |
 | `NEXUS_GOOGLE_ALLOW_ANYONE` | `false` | let any Google account sign in; they get only `guest_tools` and the daily limits (production refuses it without a daily limit) |
+| `NEXUS_VISITORS` | `false` | let people start without signing in: each browser is its own non-admin user (production refuses it without daily limits) |
+| `NEXUS_MAX_ACTIVE_RUNS`, `NEXUS_LLM_REQUESTS_PER_MINUTE` | `0` | answers worked on at once, and Gemini requests a minute; more wait (0 = no limit) |
 | `NEXUS_PASSWORD_LOGIN` | `true` | the email + password sign-in form |
 | `NEXUS_USER_DAILY_MESSAGES` | `10` | questions a non-admin may ask per day, retries and scheduled tasks included (0 = unlimited; admins always are) |
 | `NEXUS_ADMIN_SEES_PRIVATE` | `true` | Activity shows the admin other users' answers and tool results from their linked accounts and uploads |
@@ -538,6 +551,28 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   with no place) and checks each against ground truth. `uv run nexus eval --selection` checks only
   which tools each task's first model call would be shown (about 15 s, no model calls): run it
   after changing tool descriptions or selection, before the full suite.
+- **Eval scores:** the admin finds them in Activity → Evals, and can run or stop the evals there.
+  Runs on that page always use the local Ollama `qwen3:8b`, whatever model the chat uses. The page has
+  a card for each metric, scores over time, a task-by-metric table, where each task's time goes, what
+  changed since the run before, and the setup of each run. A full run passes with an overall score of
+  90% and every metric at its minimum. The weights and minimums are in
+  `backend/src/nexus/eval_score.py`:
+
+  | Metric | Weight | Required | What it measures |
+  |---|---|---|---|
+  | Correctness | 30% | 95% | the answer, file, note or schedule matches the true result |
+  | Groundedness* | 10% | 85% | the answer says only what the tool results support |
+  | Relevance* | 10% | 85% | the answer is about what was asked |
+  | Completeness* | 5% | 85% | every part of the request is answered or done |
+  | Tone* | 5% | 90% | polite, professional and clear |
+  | Understanding | 10% | 80% | it asks when a request is unclear, corrects false premises, follows up |
+  | Tool choice | 10% | 95% | the agent called the kinds of tool the task needs |
+  | Tool retrieval | 5% | 95% | the agent was offered the kinds of tool the task needs |
+  | Tool reliability | 5% | 90% | share of tool calls without an error |
+  | Speed | 10% | 70% | full marks up to 20 s per task, none from 90 s |
+
+  \* Judged by `qwen3:8b` itself, the model being tested: a good hint, not proof. On hand-labelled
+  answers it was right 20 of 21 times for groundedness and 20 of 23 for each of the others.
 
 ## Troubleshooting
 

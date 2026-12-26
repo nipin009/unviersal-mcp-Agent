@@ -6,6 +6,8 @@ interface AuthState {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  /** Start without signing in. */
+  visit: () => Promise<void>;
   logout: () => void;
   /** Save changes to the user's own profile. */
   updateProfile: (changes: { display_name?: string; avatar?: string | null }) => Promise<void>;
@@ -63,9 +65,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.user);
   }, []);
 
+  const visit = useCallback(async () => {
+    const res = await api.visitor();
+    tokenStore.set(res.access_token);
+    setUser(res.user);
+  }, []);
+
   const updateProfile = useCallback(async (changes: { display_name?: string; avatar?: string | null }) => setUser(await api.updateMe(changes)), []);
 
-  return <AuthContext value={{ user, loading, login, logout, updateProfile, loginError }}>{children}</AuthContext>;
+  return <AuthContext value={{ user, loading, login, visit, logout, updateProfile, loginError }}>{children}</AuthContext>;
 }
 
 export function useAuth(): AuthState {

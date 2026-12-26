@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from fakes import FakeHub, ScriptedModel
+from fakes import FakeHub, ScriptedModel, call
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from nexus.agent.graph import build_agent
+from nexus.agent.graph import AgentConfig, build_agent
 from nexus.config import Settings
 from nexus.llm import catalog, factory
 from nexus.llm.catalog import ModelRegistry, model_options, parse_model_id
@@ -97,3 +97,55 @@ async def test_each_run_uses_the_model_it_asks_for() -> None:
 def test_ollama_calls_have_a_time_limit() -> None:
     chat = factory.create_chat_model(_settings(), provider="ollama", model="qwen3:8b")
     assert chat.client_kwargs == {"timeout": 180.0}  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("private_model", ["ollama:local", None])
+async def test_own_data_moves_a_conversation_to_the_private_model(
+    private_model: str | None,
+) -> None:
+    hosted = ScriptedModel(
+        script=[
+            AIMessage("", tool_calls=[call("demo__lookup", {"q": "mail"}, "c1")]),
+            AIMessage("hosted answer"),
+            AIMessage("hosted again"),
+        ]
+    )
+    local = ScriptedModel(script=[AIMessage("local answer"), AIMessage("local again")])
+    hub = FakeHub()
+    hub.private = {"demo__lookup"}
+    agent = build_agent(
+        hosted,
+        hub,  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(private_model=private_model, understand=False, ground=False),
+        checkpointer=InMemorySaver(),
+        models=lambda name: local if name == "ollama:local" else hosted,
+    )
+    cfg: Any = {"configurable": {"thread_id": "t", "user_id": "u"}}
+    first = await agent.ainvoke({"messages": [HumanMessage("my mail?")]}, cfg)
+    second = await agent.ainvoke({"messages": [HumanMessage("and today?")]}, cfg)
+    answers = [first["messages"][-1].content, second["messages"][-1].content]
+    sent = [str(m.content) for seen in hosted.seen for m in seen]
+    if private_model:
+        assert answers == ["local answer", "local again"]
+        assert not any("demo__lookup ok" in text for text in sent)
+    else:
+        assert answers == ["hosted answer", "hosted again"]
+
+
+async def test_public_data_stays_with_the_chosen_model() -> None:
+    hosted = ScriptedModel(
+        script=[
+            AIMessage("", tool_calls=[call("demo__lookup", {"q": "news"}, "c1")]),
+            AIMessage("hosted answer"),
+        ]
+    )
+    agent = build_agent(
+        hosted,
+        FakeHub(),  # type: ignore[arg-type]
+        PolicyEngine(),
+        AgentConfig(private_model="ollama:local", understand=False, ground=False),
+        models=lambda name: ScriptedModel(script=[AIMessage("local answer")]),
+    )
+    out = await agent.ainvoke({"messages": [HumanMessage("news?")]})
+    assert out["messages"][-1].content == "hosted answer"

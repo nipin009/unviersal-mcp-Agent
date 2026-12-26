@@ -1,8 +1,11 @@
-"""laptop: find and read the user's own files on this computer. Read-only.
+"""laptop: find, read, create and edit the user's own files on this computer.
+
+The two tools that write need the user's approval every time (config/policy.yaml); nothing here
+deletes, moves or replaces a whole file, and an edited file's old version is kept.
 
 Folders: NEXUS_LAPTOP_DIRS (comma-separated), else ~/Documents, Desktop, Downloads, Pictures,
 Movies and Music. Hidden files, Library, dependency folders and files named like keys or
-credentials are never listed or read (see laptop.py). Meaning search uses an index kept in
+credentials are never listed, read or written (see laptop.py). Meaning search uses an index kept in
 NEXUS_LAPTOP_INDEX, built in the background with Ollama's embedding model.
 """
 
@@ -18,12 +21,17 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from nexus_core import __version__, laptop
-from nexus_core.common import READ, page, run
+from nexus_core.common import DESTRUCTIVE, READ, WRITE, page, run
 
 ROOTS = laptop.default_roots()
 INDEX_PATH = Path(
     os.environ.get("NEXUS_LAPTOP_INDEX") or Path.home() / ".cache" / "nexus" / "laptop.sqlite"
 )
+BACKUPS = Path(
+    os.environ.get("NEXUS_LAPTOP_BACKUPS") or Path.home() / ".cache" / "nexus" / "laptop-backups"
+)
+# Hugo's own folder (its code, settings and approval rules): never changed from a chat.
+PROTECTED = [Path(p).resolve() for p in [os.environ.get("NEXUS_LAPTOP_PROTECTED", "")] if p]
 OLLAMA = os.environ.get("NEXUS_OLLAMA_BASE_URL", "http://localhost:11434")
 EMBED_MODEL = os.environ.get("NEXUS_EMBEDDING_MODEL", "nomic-embed-text")
 
@@ -31,10 +39,12 @@ mcp = MCPServer(
     name="laptop",
     version=__version__,
     instructions=(
-        "The user's own files on this computer, read-only: "
+        "The user's own files on this computer: "
         + ", ".join(str(r) for r in ROOTS)
         + ". Call find_files with a few words describing the file (name, topic or contents; "
-        "approximate words are fine), then read_file on a path it returns."
+        "approximate words are fine), then read_file on a path it returns. "
+        "create_file makes a new text file, create_folder a folder; edit_file "
+        "changes part of one: read it first."
     ),
 )
 _embed = laptop.ollama_embedder(OLLAMA, EMBED_MODEL)
@@ -123,6 +133,65 @@ async def list_folder(
         return laptop.folder_listing(p, ROOTS)
     except laptop.LaptopError as exc:
         raise ToolError(str(exc)) from exc
+    except OSError as exc:  # macOS keeps some folders to itself (Movies/TV)
+        raise ToolError(f"{path} can't be opened: {exc.strerror}") from exc
+
+
+@mcp.tool(title="Create file", annotations=WRITE)
+async def create_file(
+    path: Annotated[
+        str, Field(description="Full path of the new file, e.g. /Users/me/Desktop/list.txt.")
+    ],
+    content: Annotated[str, Field(description="The whole text of the file.")],
+) -> dict[str, Any]:
+    """Create a new text or code file on the user's computer (Desktop, Documents, Downloads...).
+    Folders missing from the path are made too, so no create_folder is needed first. Never
+    replaces an existing file. The user is asked to approve it: call it directly."""
+    try:
+        p = laptop.writable(path, ROOTS, PROTECTED)
+        laptop.create_file(p, content)
+    except laptop.LaptopError as exc:
+        raise ToolError(str(exc)) from exc
+    return {"created": str(p), "characters": len(content)}
+
+
+@mcp.tool(title="Create folder", annotations=WRITE)
+async def create_folder(
+    path: Annotated[
+        str, Field(description="Full path of the new folder, e.g. /Users/me/Desktop/Trips.")
+    ],
+) -> dict[str, Any]:
+    """Create a new, empty folder on the user's computer (Desktop, Documents, Downloads...).
+    The user is asked to approve it: call it directly."""
+    try:
+        p = laptop.writable(path, ROOTS, PROTECTED)
+        laptop.create_folder(p)
+    except laptop.LaptopError as exc:
+        raise ToolError(str(exc)) from exc
+    return {"created": str(p)}
+
+
+@mcp.tool(title="Edit file", annotations=DESTRUCTIVE)
+async def edit_file(
+    path: Annotated[str, Field(description="Full path, as find_files returned it.")],
+    old_text: Annotated[
+        str,
+        Field(description="The text to replace, exactly as read_file shows it, once in the file."),
+    ],
+    new_text: Annotated[
+        str,
+        Field(description="What to put there. To add text, repeat old_text with the addition."),
+    ],
+    replace_all: Annotated[bool, Field(description="Replace it everywhere in the file.")] = False,
+) -> dict[str, Any]:
+    """Edit an existing text or code file on the user's computer: replaces one piece of text.
+    Read the file first. The user is asked to approve it: call it directly."""
+    try:
+        p = laptop.writable(path, ROOTS, PROTECTED)
+        count, copy = laptop.edit_file(p, old_text, new_text, replace_all, BACKUPS)
+    except laptop.LaptopError as exc:
+        raise ToolError(str(exc)) from exc
+    return {"edited": str(p), "places_changed": count, "old_version": str(copy)}
 
 
 def main() -> None:

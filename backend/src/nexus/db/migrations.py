@@ -277,6 +277,62 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             OR tool LIKE 'documents\\_\\_%';
         """,
     ),
+    (
+        17,
+        "eval runs and their scores (admin page)",
+        """
+        CREATE TABLE eval_runs (
+            id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            status         TEXT NOT NULL DEFAULT 'running' CHECK (status IN
+                               ('running', 'completed', 'failed', 'stopped', 'interrupted')),
+            source         TEXT NOT NULL,          -- 'admin' (the page) or 'cli'
+            model          TEXT NOT NULL,
+            tasks          TEXT[] NOT NULL,
+            repeat         INTEGER NOT NULL DEFAULT 1,
+            is_full        BOOLEAN NOT NULL,       -- every task, so it gets a verdict
+            phase          TEXT,                   -- what it is doing now
+            stop_requested BOOLEAN NOT NULL DEFAULT false,
+            started_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+            heartbeat_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+            ended_at       TIMESTAMPTZ,
+            summary        JSONB,                  -- scores with the weights of that time
+            error          TEXT
+        );
+        -- runs share the workspace, the notes and the model: one at a time
+        CREATE UNIQUE INDEX eval_runs_one_running ON eval_runs (status) WHERE status = 'running';
+        CREATE INDEX eval_runs_started ON eval_runs (started_at DESC);
+        CREATE TABLE eval_results (
+            id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            run_id       UUID NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
+            task         TEXT NOT NULL,
+            attempt      INTEGER NOT NULL,
+            request      TEXT NOT NULL,
+            passed       BOOLEAN NOT NULL,
+            failures     JSONB NOT NULL,
+            scores       JSONB NOT NULL,
+            judge_reason TEXT,
+            seconds      DOUBLE PRECISION NOT NULL,
+            steps        INTEGER NOT NULL,
+            tool_calls   INTEGER NOT NULL,
+            tool_errors  INTEGER NOT NULL,
+            answer       TEXT NOT NULL,
+            trace        JSONB NOT NULL,
+            UNIQUE (run_id, task, attempt)
+        );
+        """,
+    ),
+    (
+        18,
+        "eval runs: the judge's reasons per metric, model time and tokens, the setup",
+        """
+        ALTER TABLE eval_results ADD COLUMN reasons JSONB NOT NULL DEFAULT '{}';
+        ALTER TABLE eval_results ADD COLUMN timing JSONB NOT NULL DEFAULT '{}';
+        UPDATE eval_results SET reasons = jsonb_build_object('groundedness', judge_reason)
+            WHERE judge_reason IS NOT NULL;
+        ALTER TABLE eval_results DROP COLUMN judge_reason;
+        ALTER TABLE eval_runs ADD COLUMN setup JSONB NOT NULL DEFAULT '{}';
+        """,
+    ),
 ]
 
 

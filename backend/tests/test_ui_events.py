@@ -89,3 +89,16 @@ async def test_a_faulty_answer_is_taken_off_the_screen() -> None:
             shown.remove(e["id"])
     assert "bad" not in shown and len(shown) == 1
     await runs.shutdown()
+
+
+async def test_tool_results_say_when_they_are_the_users_own_data() -> None:
+    for private in (set(), {"demo__lookup"}):
+        agent, hub = _agent(
+            [AIMessage("", tool_calls=[call("demo__lookup", {"q": "x"}, "c1")]), AIMessage("done")]
+        )
+        hub.private = private
+        runs = RunManager(agent, hub, PolicyEngine())  # type: ignore[arg-type]
+        events = [e async for e in runs.start("t1", "u1", {"messages": [HumanMessage("look")]})]
+        [result] = [e for e in events if e["type"] == "tool_result"]
+        assert result["own_data"] is bool(private)
+        await runs.shutdown()

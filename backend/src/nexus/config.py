@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # Let any Google account in. Non-admins reach only the tools marked `guest_tools` in the
     # server list, and at most NEXUS_USER_DAILY_MESSAGES questions a day.
     google_allow_anyone: bool = False
+    # Let people in without signing in: the login page offers "Start chatting", which makes a new
+    # non-admin user for that browser, with the same tools and limits as other non-admins.
+    visitors: bool = False
     # The email + password form. Off for a public demo where everyone signs in with Google.
     password_login: bool = True
     # What each non-admin user may do per day (0 = unlimited; admins always are): questions
@@ -82,6 +85,13 @@ class Settings(BaseSettings):
         "ollama:qwen3:8b",
         "google_genai:gemini-3.1-flash-lite",
     ]
+    # "provider:model" that takes over from a hosted model once a conversation has read the
+    # user's own data with a tool (mail, calendar, Drive, Notion, GitHub, laptop files, notes),
+    # so the results never reach the hosted model. Empty = off.
+    private_model: str = ""
+    # The hosted model is on its provider's free plan, whose terms let the provider learn from
+    # what people write (Gemini's do): the login page says so.
+    llm_free_plan: bool = False
     # Keep models loaded between messages (Ollama's default unloads them after 5 idle minutes,
     # and reloading costs seconds). Seconds; -1 = until Ollama stops.
     ollama_keep_alive_s: int = 3600
@@ -94,6 +104,11 @@ class Settings(BaseSettings):
     # first to answer is used). About one request in four hangs for 3-12 s while an identical one
     # is answered in half a second. 0 = never.
     llm_spare_after_s: float = 1.5
+    # Gemini: at most this many requests a minute (0 = no limit); more wait their turn instead
+    # of failing. Google's free plan allows 15.
+    llm_requests_per_minute: int = 0
+    # Answers worked on at the same time (0 = no limit); more wait. For a small machine.
+    max_active_runs: int = 0
     # Ollama: seconds without a response byte before a call fails. Long on purpose (a cold read
     # of a full prompt can take over a minute on a laptop); it only stops a stuck Ollama from
     # hanging a conversation forever.

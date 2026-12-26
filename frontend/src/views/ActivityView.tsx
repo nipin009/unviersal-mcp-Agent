@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { MetricsOverview, TimelinePoint } from "../api/types";
 import { ConversationsView } from "./ConversationsView";
+import { LineChart } from "./charts";
+import { EvalGlance, EvalsView } from "./EvalsView";
 import { TimeBreakdown } from "./TimeBreakdown";
 import { MobileMenuButton } from "../components/shell/ShellContext";
 import { Badge, IconButton, ServerTile, Skeleton, Spinner } from "../components/ui";
@@ -17,6 +19,14 @@ const RANGES = [
 const fmtMs = (ms: number | null | undefined) =>
   ms == null ? "–" : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${(ms / 60_000).toFixed(1)} min`;
 const fmtNum = (n: number | null | undefined) => (n == null ? "–" : n.toLocaleString());
+const fmtCompact = (n: number) => n.toLocaleString([], { notation: "compact", maximumFractionDigits: 1 });
+const fmtAxisMs = (ms: number) => (ms === 0 ? "0 s" : fmtMs(ms));
+const axis = (p: TimelinePoint, bucket: string) => {
+  const at = new Date(p.t);
+  return bucket === "hour"
+    ? { label: at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), title: at.toLocaleString([], { dateStyle: "short", timeStyle: "short" }) }
+    : { label: at.toLocaleDateString([], { month: "short", day: "numeric" }), title: at.toLocaleDateString([], { dateStyle: "medium" }) };
+};
 const pct = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 100)}%`);
 
 /** Activity dashboard: runs, latency, tool reliability, approvals and recent failures. */
@@ -26,7 +36,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
   const [data, setData] = useState<MetricsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState<"overview" | "conversations">("overview");
+  const [tab, setTab] = useState<"overview" | "conversations" | "evals">("overview");
   const [refreshKey, setRefreshKey] = useState(0);
 
   const load = useCallback(() => {
@@ -59,7 +69,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
               <h1 className="display-type text-[22px] leading-tight text-fg">Activity</h1>
             </div>
             <p className="mt-0.5 text-[13px] text-fg-muted">
-              {data?.scope === "all" ? "All users" : "Your runs"} · tool calls, model time, approvals and failures
+              {tab === "evals" ? "How well the agent does on test tasks" : `${data?.scope === "all" ? "All users" : "Your runs"} · tool calls, model time, approvals and failures`}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -76,7 +86,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                 </button>
               ))}
             </div>
-            {isAdmin && (
+            {isAdmin && tab !== "evals" && (
               <label className="flex h-7 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 text-[12.5px] text-fg-muted select-none">
                 <input type="checkbox" className="accent-[var(--c-accent)]" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Only mine
               </label>
@@ -95,7 +105,7 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
           </div>
         </div>
         <div className="mt-3 flex gap-1" role="tablist">
-          {(["overview", "conversations"] as const).map((k) => (
+          {(["overview", "conversations", ...(isAdmin ? (["evals"] as const) : [])] as const).map((k) => (
             <button
               key={k}
               type="button"
@@ -115,10 +125,13 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
           {tab === "conversations" && (
             <ConversationsView days={days} mine={mine} refreshKey={refreshKey} onOpenThread={onOpenThread} />
           )}
+          {tab === "evals" && isAdmin && <EvalsView refreshKey={refreshKey} days={days} />}
           {tab === "overview" && error && <p className="rounded-lg bg-danger-soft p-2.5 text-[12.5px] text-danger">{error}</p>}
           {tab === "overview" && !data && !error && <OverviewSkeleton />}
           {tab === "overview" && data && t && (
             <>
+              {isAdmin && !mine && <EvalGlance onOpen={() => setTab("evals")} />}
+
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Stat label="Runs" value={fmtNum(t.runs)} sub={`${pct(t.success_rate)} completed · ${fmtNum(t.errors)} failed`} />
                 <Stat label="Response time" value={fmtMs(t.p50_ms)} sub={`median · p95 ${fmtMs(t.p95_ms)}`} />
@@ -128,6 +141,10 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
                   value={`${fmtNum(t.llm_calls)} calls`}
                   sub={`${fmtMs(t.llm_ms)} · ${fmtNum(t.input_tokens + t.output_tokens)} tokens`}
                 />
+                <Stat label="Failed runs" value={pct(t.success_rate == null ? null : 1 - t.success_rate)} sub={`${fmtNum(t.errors)} failed · ${fmtNum(t.cancelled)} stopped`} />
+                <Stat label="Failed tool calls" value={pct(toolCalls ? toolErrors / toolCalls : null)} sub={`${fmtNum(toolErrors)} of ${fmtNum(toolCalls)}`} />
+                <Stat label="Tokens per run" value={fmtNum(t.runs ? Math.round((t.input_tokens + t.output_tokens) / t.runs) : null)} sub={`${fmtNum(t.input_tokens)} read · ${fmtNum(t.output_tokens)} written`} />
+                <Stat label="Work per run" value={t.runs ? `${(t.llm_calls / t.runs).toFixed(1)} model calls` : "–"} sub={t.runs ? `${(toolCalls / t.runs).toFixed(1)} tool calls` : "no runs"} />
               </div>
 
               <Section
@@ -147,6 +164,64 @@ export function ActivityView({ isAdmin, onOpenThread }: { isAdmin: boolean; onOp
 
               <Section title={`Runs per ${data.range.bucket}`} hint="Hover a bar for details. Failed runs are the red part of each bar.">
                 <Timeline points={data.timeline} bucket={data.range.bucket} />
+              </Section>
+
+              <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2">
+                <Section title="Response time" hint="Completed answers. p95: 19 of 20 are faster.">
+                  <LineChart
+                    label={`Median and p95 response time per ${data.range.bucket}`}
+                    names={["Median", "p95"]}
+                    format={fmtAxisMs}
+                    points={data.timeline.map((p) => ({ ...axis(p, data.range.bucket), values: [p.p50_ms, p.p95_ms] }))}
+                  />
+                </Section>
+                <Section title="Tokens" hint="Read: prompts with tools and history. Written: answers and tool calls.">
+                  <LineChart
+                    label={`Tokens per ${data.range.bucket}`}
+                    names={["Read", "Written"]}
+                    format={fmtCompact}
+                    points={data.timeline.map((p) => ({ ...axis(p, data.range.bucket), values: [p.input_tokens, p.output_tokens] }))}
+                  />
+                </Section>
+              </div>
+
+              <Section title="Models" hint="Writing speed is reported by local Ollama models only.">
+                {data.models.length === 0 ? (
+                  <Empty>No model calls in this period.</Empty>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[600px] text-[13px] tabular-nums">
+                      <thead>
+                        <tr className="text-[12.5px] text-fg-subtle [&>th]:py-1 [&>th]:text-right [&>th]:font-medium">
+                          <th className="!text-left">Model</th>
+                          <th>Runs</th>
+                          <th>Failed</th>
+                          <th>Median</th>
+                          <th>p95</th>
+                          <th>Calls</th>
+                          <th>Tokens read</th>
+                          <th>Written</th>
+                          <th>Speed</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.models.map((m) => (
+                          <tr key={m.model} className="border-t border-border [&>td]:py-2 [&>td]:text-right">
+                            <td className="!text-left font-mono text-[12.5px] text-fg">{m.model}</td>
+                            <td>{fmtNum(m.runs)}</td>
+                            <td className={m.errors ? "text-danger" : ""}>{fmtNum(m.errors)}</td>
+                            <td>{fmtMs(m.p50_ms)}</td>
+                            <td>{fmtMs(m.p95_ms)}</td>
+                            <td>{fmtNum(m.llm_calls)}</td>
+                            <td>{fmtCompact(m.input_tokens)}</td>
+                            <td>{fmtCompact(m.output_tokens)}</td>
+                            <td>{m.tokens_per_s ? `${m.tokens_per_s} tok/s` : "–"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </Section>
 
               <div className="grid gap-6 lg:grid-cols-2">

@@ -12,7 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from nexus.agent.graph import ApprovalResponse
+from nexus.agent.graph import ApprovalResponse, has_own_data
 from nexus.agent.runs import (
     RunConflictError,
     pending_approval,
@@ -74,9 +74,11 @@ async def get_thread(thread_id: uuid.UUID, user: CurrentUser, request: Request) 
     if thread.get("unread"):  # opened: seen
         await store.set_unread(pool(request), thread_id, False)
         thread["unread"] = False
+    messages = await thread_messages(rt.agent, tid)
     return {
         **thread,
-        "messages": serialize_messages(await thread_messages(rt.agent, tid)),
+        "messages": serialize_messages(messages),
+        "own_data": has_own_data(messages, rt.hub),  # the private model answers, if one is set
         "pending_approval": await pending_approval(rt.agent, tid),
         "running": runs(request).is_running(tid),
     }

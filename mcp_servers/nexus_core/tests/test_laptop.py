@@ -169,3 +169,58 @@ def test_folder_listing_counts_folders_and_files(home: Path) -> None:
 
 def test_name_words() -> None:
     assert laptop.name_words("InvoiceMar_2026-final.pdf") == "invoice mar 2026 final pdf"
+
+
+# ----------------------------------------------------------------------------- writing
+def test_a_new_file_is_created_and_never_replaces_one(home: Path) -> None:
+    roots = [(home / "Documents").resolve()]
+    path = laptop.writable(str(roots[0] / "new" / "list.txt"), roots)
+    laptop.create_file(path, "milk\n")
+    assert path.read_text() == "milk\n"
+    with pytest.raises(laptop.LaptopError, match="already exists"):
+        laptop.create_file(path, "other")
+    assert path.read_text() == "milk\n"
+
+
+def test_a_new_folder(home: Path) -> None:
+    roots = [(home / "Documents").resolve()]
+    path = laptop.writable(str(roots[0] / "NIP" / "boss"), roots)
+    laptop.create_folder(path)
+    assert path.is_dir()
+    with pytest.raises(laptop.LaptopError, match="already exists"):
+        laptop.create_folder(path)
+
+
+def test_an_edit_changes_one_place_and_keeps_the_old_version(home: Path) -> None:
+    path = (home / "Documents" / "run.sh").resolve()
+    path.write_bytes(b"port=1\r\nhost=a\r\nhost=a\r\n")
+    path.chmod(0o755)
+    backups = home / "backups"
+    count, copy = laptop.edit_file(path, "port=1\nhost", "port=2\nhost", False, backups)
+    assert count == 1 and path.read_bytes() == b"port=2\r\nhost=a\r\nhost=a\r\n"
+    assert copy.read_bytes().startswith(b"port=1") and path.stat().st_mode & 0o777 == 0o755
+    for old, why in [("host=a", "2 times"), ("nope", "not in the file"), ("", "not in the file")]:
+        with pytest.raises(laptop.LaptopError, match=why):
+            laptop.edit_file(path, old, "x", False, backups)
+    assert laptop.edit_file(path, "host=a", "host=b", True, backups)[0] == 2
+    assert not [p for p in path.parent.iterdir() if p.name.startswith(".hugo-")]
+
+
+def test_what_may_not_be_written(home: Path) -> None:
+    root = (home / "Documents").resolve()
+    own = root / "hugo"
+    own.mkdir()
+    (root / "link").symlink_to(root / "taxes")
+    for bad in [
+        "notes.txt",  # the card must show the full path
+        str(home.resolve() / "elsewhere.txt"),
+        str(root / ".zshrc"),
+        str(root / ".git" / "hooks" / "pre-commit"),
+        str(root / "aws_credentials.txt"),
+        str(root / "taxes" / ".." / "pasta.txt"),
+        str(root / "link" / "ergo_policy.md"),
+        str(root / "report.docx"),
+        str(own / "config" / "policy.yaml"),
+    ]:
+        with pytest.raises(laptop.LaptopError):
+            laptop.writable(bad, [root], [own])

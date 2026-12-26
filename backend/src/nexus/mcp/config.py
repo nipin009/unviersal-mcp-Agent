@@ -44,7 +44,7 @@ class IdentityConfig(BaseModel):
 
 class ServerConfig(BaseModel):
     name: str
-    transport: Literal["stdio", "http"]
+    transport: Literal["stdio", "http", "inprocess"]
     description: str = ""
     enabled: bool = True
 
@@ -53,6 +53,10 @@ class ServerConfig(BaseModel):
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     cwd: str | None = None
+
+    # inprocess: one of our own servers (a module with an MCPServer named `mcp`) run inside this
+    # process, for hosts too small for one process per server. `env` is set in this process.
+    module: str | None = None
 
     # http
     url: str | None = None
@@ -84,6 +88,8 @@ class ServerConfig(BaseModel):
     # tool -> optional parameters to hide from the model (simplifies schemas for small models;
     # required parameters are never hidden).
     hide_params: dict[str, list[str]] = Field(default_factory=dict)
+    # tool -> parameters always sent with these values, and hidden from the model.
+    fixed_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # tool -> a shorter description for the model, and tool -> parameter -> the same, for tools
     # whose own text is long and mostly about running the server. Tool selection still ranks by
     # the original description.
@@ -119,6 +125,8 @@ class ServerConfig(BaseModel):
             raise ValueError(f"server {self.name!r}: stdio transport needs 'command'")
         if self.transport == "http" and not self.url:
             raise ValueError(f"server {self.name!r}: http transport needs 'url'")
+        if self.transport == "inprocess" and not (self.module or "").startswith("nexus_core."):
+            raise ValueError(f"server {self.name!r}: inprocess needs a 'module' of nexus_core")
         if self.auth == "oauth" and self.transport != "http":
             raise ValueError(f"server {self.name!r}: auth 'oauth' needs the http transport")
         # Empty optional values (`${X:-}`) mean "not configured".

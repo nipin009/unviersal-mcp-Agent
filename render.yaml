@@ -1,0 +1,46 @@
+# Render blueprint: Hugo on the free plan. The database is a free Neon project (Render's own
+# free one is deleted after 30 days). `sync: false` values are asked for in Render's dashboard.
+services:
+  - type: web
+    name: hugo-agent
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: infra/render/Dockerfile
+    # The page, which nginx serves only once the API is ready. Not the API itself: busy on this
+    # slow processor it can miss Render's 5 seconds and be restarted in the middle of answers.
+    healthCheckPath: /
+    autoDeployTrigger: off
+    envVars:
+      - {key: NEXUS_DATABASE_URL, sync: false}
+      - {key: GOOGLE_API_KEY, sync: false}
+      - {key: FIRECRAWL_API_KEY, sync: false}
+      - {key: NEXUS_ADMIN_EMAIL, sync: false}
+      - {key: NEXUS_SECRET_KEY, generateValue: true}
+      - {key: NEXUS_JWT_SECRET, generateValue: true}
+      - {key: NEXUS_ADMIN_PASSWORD, generateValue: true}
+      - {key: NEXUS_ENV, value: prod}
+      - {key: NEXUS_VISITORS, value: "true"}
+      # Optional "Continue with Google" (name and email only). Add NEXUS_GOOGLE_CLIENT_ID and
+      # NEXUS_GOOGLE_CLIENT_SECRET in the dashboard; until then the button isn't shown.
+      - {key: NEXUS_GOOGLE_ALLOW_ANYONE, value: "true"}
+      - {key: NEXUS_ADMIN_SEES_PRIVATE, value: "false"}
+      - {key: NEXUS_LLM_FREE_PLAN, value: "true"}
+      - {key: NEXUS_MCP_CONFIG_PATH, value: /app/config/mcp_servers.light.yaml}
+      - {key: NEXUS_LLM_PROVIDER, value: google_genai}
+      - {key: NEXUS_LLM_MODEL, value: gemini-3.1-flash-lite}
+      - {key: NEXUS_LLM_ALTERNATIVES, value: "[]"}
+      - {key: NEXUS_LLM_REQUESTS_PER_MINUTE, value: "13"}
+      - {key: NEXUS_LLM_TIMEOUT_S, value: "40"}   # the default 10 is short for this processor
+      - {key: NEXUS_LLM_SPARE_AFTER_S, value: "5"}
+      - {key: NEXUS_MAX_ACTIVE_RUNS, value: "2"}
+      - {key: NEXUS_LLM_WARMUP, value: "false"}
+      - {key: NEXUS_VISION_MODEL, value: "google_genai:gemini-3.1-flash-lite"}
+      - {key: NEXUS_EMBEDDING_PROVIDER, value: google_genai}
+      - {key: NEXUS_EMBEDDING_MODEL, value: gemini-embedding-001}
+      - {key: NEXUS_OCR_ENABLED, value: "false"}
+      - {key: NEXUS_SPEECH_MODEL, value: ""}
+      - {key: NEXUS_SCHEDULER_ENABLED, value: "false"}
+      - {key: NEXUS_USER_DAILY_MESSAGES, value: "10"}
+      - {key: NEXUS_GUESTS_DAILY_MESSAGES, value: "200"}
+      - {key: NEXUS_UPLOAD_RETENTION_HOURS, value: "24"}

@@ -1,7 +1,7 @@
 import { Activity, Check, Clock, Contrast, Folder, LayoutGrid, Layers, LogOut, MessageSquare, Monitor, Moon, MoreHorizontal, PanelLeft, Pencil, Plus, Search, Sun, Trash2, UserPen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { Thread, User } from "../api/types";
+import { isVisitor, type Thread, type User } from "../api/types";
 import { groupByDate } from "../lib/format";
 import type { ThemePref } from "../lib/theme";
 import { Avatar } from "./Avatar";
@@ -238,7 +238,7 @@ export function Sidebar({
             </button>
           </MenuTrigger>
           <MenuContent side="top" align="start" className="w-60">
-            <MenuLabel>{user.email}</MenuLabel>
+            <MenuLabel>{isVisitor(user) ? "No account: only this browser opens your chats" : user.email}</MenuLabel>
             <MenuItem icon={<UserPen size={13} />} onSelect={() => onNav("profile")}>
               Edit profile
             </MenuItem>
@@ -255,7 +255,7 @@ export function Sidebar({
             />
             <MenuSeparator />
             <MenuItem icon={<LogOut size={13} />} onSelect={onLogout}>
-              Sign out
+              {isVisitor(user) ? "Leave and lose these chats" : "Sign out"}
             </MenuItem>
           </MenuContent>
         </Menu>

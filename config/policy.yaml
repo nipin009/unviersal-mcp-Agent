@@ -39,12 +39,22 @@ rules:
     reason: "reads the user's own uploaded documents"
 
   # ---------------------------------------------------------------- laptop
-  # The user's own folders, read-only by construction: no tool can write, and hidden files,
-  # Library and key/credential-like names are refused inside the server.
+  # The user's own folders. Hidden files, Library, key/credential-like names and Hugo's own
+  # folder are refused inside the server. Every change is asked for, each time.
+  - server: laptop
+    tool: [find_files, read_file, list_folder]
+    risk: read
+    reason: "reads the user's own files (secrets excluded)"
+  - server: laptop
+    tool: [create_file, create_folder]
+    risk: write
+    approval: always
+    reason: "creates a file or folder in the user's own folders"
   - server: laptop
     tool: "*"
-    risk: read
-    reason: "reads the user's own files (read-only; secrets excluded)"
+    risk: destructive
+    approval: always
+    reason: "changes the user's own files"
 
   # ---------------------------------------------------------------- postgres
   # Postgres MCP Pro publishes no annotations (=> "destructive" by spec default). It runs in

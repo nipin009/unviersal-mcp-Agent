@@ -29,6 +29,7 @@ export interface ThreadView {
   limited: boolean; // the error is "no questions left today", not a failure
   unsent: string | null; // a message the server refused, to put back in the box
   loading: boolean;
+  ownData: boolean; // a tool has read the user's own data here
 }
 
 const EMPTY: ThreadView = {
@@ -44,6 +45,7 @@ const EMPTY: ThreadView = {
   limited: false,
   unsent: null,
   loading: true,
+  ownData: false,
 };
 
 /**
@@ -56,22 +58,32 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
   const idRef = useRef(threadId);
   idRef.current = threadId;
 
+  const loads = useRef(0);
   const load = useCallback(async (id: string) => {
+    const n = ++loads.current;
     try {
       // Durations of earlier tool calls come from the audit log; it's optional.
       const [t, audit] = await Promise.all([api.thread(id), api.threadAudit(id).catch(() => [] as AuditEntry[])]);
-      if (idRef.current !== id) return;
-      setView((v) => ({
-        ...v,
-        timings: { ...auditTimings(audit), ...v.timings }, // this tab's live timings win
-        messages: t.messages,
-        pending: t.pending_approval,
-        running: t.running,
-        draft: t.running ? v.draft : "",
-        loading: false,
-      }));
+      if (idRef.current !== id || loads.current !== n) return;
+      // An answer from before a message was sent doesn't know that message: once the thread is
+      // shown, a live run's own events are newer, and the thread is loaded again when it ends.
+      const live = abortRef.current !== null;
+      setView((v) =>
+        live && !v.loading
+          ? v
+          : {
+              ...v,
+              timings: { ...auditTimings(audit), ...v.timings }, // this tab's live timings win
+              messages: t.messages,
+              pending: t.pending_approval,
+              running: t.running,
+              ownData: t.own_data,
+              draft: t.running ? v.draft : "",
+              loading: false,
+            },
+      );
     } catch (e) {
-      if (idRef.current === id) setView((v) => ({ ...v, error: String(e), loading: false }));
+      if (idRef.current === id && loads.current === n) setView((v) => ({ ...v, error: String(e), loading: false }));
     }
   }, []);
 
@@ -127,6 +139,7 @@ export function useThread(threadId: string | null, onRunFinished?: () => void) {
         case "tool_result":
           return {
             ...v,
+            ownData: v.ownData || e.own_data === true,
             timings: { ...v.timings, [e.tool_call_id]: { start: v.timings[e.tool_call_id]?.start ?? Date.now(), end: Date.now() } },
             activeCalls: v.activeCalls.filter((c) => c.id !== e.tool_call_id),
             messages: [
