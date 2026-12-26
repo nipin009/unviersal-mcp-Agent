@@ -74,7 +74,9 @@ export function ModelPicker({
                     ? m.reason
                     : m.local
                       ? "Runs on this computer; your data stays here."
-                      : "Hosted: paid per use; messages and tool results go to the provider."}
+                      : m.private_model
+                        ? `Hosted: messages go to the provider. Once a chat reads your mail, calendar, notes or files, ${m.private_model} on this computer answers instead (slower). Uploads still go to the provider.`
+                        : "Hosted: paid per use; messages and tool results go to the provider."}
                 </span>
               </span>
               {m.id === current && <Check size={13} className="mt-0.5 text-accent-fg" aria-label="selected" />}

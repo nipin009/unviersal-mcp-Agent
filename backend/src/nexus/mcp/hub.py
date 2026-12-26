@@ -809,6 +809,11 @@ class MCPHub:
             return True
         return isinstance(private, list) and _matches(tool, private)
 
+    def reads_own_data(self, qualified_name: str) -> bool:
+        """The same, for the servers only: not the built-in tools (uploads, schedules)."""
+        server, sep, _ = qualified_name.partition(SEP)
+        return bool(sep) and server not in self._local and self.holds_private_data(qualified_name)
+
     def core_tools(self) -> dict[str, set[str]]:
         """server -> qualified names of its `core_tools` (see ServerConfig)."""
         out = {

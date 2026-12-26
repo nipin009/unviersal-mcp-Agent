@@ -85,6 +85,7 @@ async def test_google_signin_creates_then_finds_the_user(
             "google": True,
             "visitors": False,
             "admin_sees_private": True,
+            "free_plan": False,
         }
         h, user = await token_for(client)
         assert user["email"] == "guest1@gmail.com" and user["is_admin"] is False

@@ -17,4 +17,7 @@ async def list_models(user: CurrentUser, request: Request) -> dict[str, Any]:
     registry = runtime(request).models
     if registry is None:
         return {"default": None, "options": []}
-    return {"default": registry.default_id, "options": [o.as_dict() for o in registry.options()]}
+    # The model that reads the user's own data instead of a hosted one, if any.
+    private = registry.settings.private_model.partition(":")[2] or None
+    options = [{**o.as_dict(), "private_model": private} for o in registry.options()]
+    return {"default": registry.default_id, "options": options}

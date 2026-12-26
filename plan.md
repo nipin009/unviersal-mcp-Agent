@@ -1135,3 +1135,16 @@ The user wants a public link that works with the laptop off, free for good and w
   shared address, so MET Norway stands in.
 - One failed answer froze the app for 134 s there: structlog's pretty traceback renders every local
   variable. Outside a terminal, tracebacks are plain now (they also put users' text into the log).
+
+## Private data stays with the local model (2026-12-26)
+
+Gemini's free plan lets Google learn from what it is sent, and its terms say not to send personal
+information. With `NEXUS_PRIVATE_MODEL=ollama:qwen3:8b`, a conversation on a hosted model moves to
+the local one as soon as a tool of a private server (`hub.reads_own_data`) has answered, for every
+later call in it: answers, summaries, checks. The hosted model still sees the user's messages and
+picks the tool. Uploads aren't covered. If Ollama is down the answer fails; it never falls back.
+
+Public site: Calendar and Tasks were planned for signed-in visitors and dropped. Google's Workspace
+user data policy forbids passing such data to anything that trains AI models, which the free Gemini
+plan does; it needs a paid key. The site offers optional Google sign-in (name and email only), hides
+private results from the admin, and warns against entering personal information.

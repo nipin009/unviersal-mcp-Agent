@@ -102,5 +102,6 @@ servers:
       CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:-}
     cache: {"*": 3600}
 
-  # Google Workspace: every user signs in with their own account, which nobody else can use.
-  # Not shown until GOOGLE_OAUTH_CLIENT_ID and _SECRET are set (docs/connect-accounts.md).
+  # No Google Workspace servers here. Google's user data policy forbids passing Calendar, Tasks,
+  # Mail or Drive data to anything that trains AI models, and Gemini's free plan does. Add them
+  # (see mcp_servers.demo.yaml) only with a paid Gemini key.

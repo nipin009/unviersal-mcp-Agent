@@ -60,6 +60,7 @@ async def providers(request: Request) -> dict[str, bool]:
         "google": enabled(settings),
         "visitors": settings.visitors,
         "admin_sees_private": settings.admin_sees_private,
+        "free_plan": settings.llm_free_plan,
     }
 
 

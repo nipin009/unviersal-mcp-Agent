@@ -17,7 +17,7 @@ export function LoginPage() {
   const [leaving, setLeaving] = useState(false);
   const [example, setExample] = useState("Calendar");
   useEffect(() => {
-    api.authProviders().then(setProviders, () => setProviders({ password: true, google: false, visitors: false, admin_sees_private: true }));
+    api.authProviders().then(setProviders, () => setProviders({ password: true, google: false, visitors: false, free_plan: false, admin_sees_private: true }));
     // Back from Google with the browser's back button: the page may be restored as it was left.
     const back = () => setLeaving(false);
     window.addEventListener("pageshow", back);
@@ -58,6 +58,7 @@ export function LoginPage() {
             )}
             {providers && (
               <p className="mt-5 text-[12px] leading-[1.5] text-fg-subtle">
+                {providers.free_plan && "Please don't enter private or personal information: Hugo runs on Google's free Gemini plan, so Google may use what you write, and people there may read it, to improve its products. "}
                 The person who runs this Hugo can see your questions, the answers and what the tools return
                 {providers.admin_sees_private ? ", including from accounts you link and files you upload." : ". What comes from your linked accounts and files is hidden from them."}
               </p>

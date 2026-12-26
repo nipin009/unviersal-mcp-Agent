@@ -85,6 +85,13 @@ class Settings(BaseSettings):
         "ollama:qwen3:8b",
         "google_genai:gemini-3.1-flash-lite",
     ]
+    # "provider:model" that takes over from a hosted model once a conversation has read the
+    # user's own data with a tool (mail, calendar, Drive, Notion, GitHub, laptop files, notes),
+    # so the results never reach the hosted model. Empty = off.
+    private_model: str = ""
+    # The hosted model is on its provider's free plan, whose terms let the provider learn from
+    # what people write (Gemini's do): the login page says so.
+    llm_free_plan: bool = False
     # Keep models loaded between messages (Ollama's default unloads them after 5 idle minutes,
     # and reloading costs seconds). Seconds; -1 = until Ollama stops.
     ollama_keep_alive_s: int = 3600

@@ -28,7 +28,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -302,6 +302,7 @@ class AgentConfig:
     sticky_tools_max: int = 24
     # Where images that tools return are saved for the chat to show (None: not saved).
     workspace_dir: Path | None = None
+    private_model: str | None = None  # see Settings.private_model
 
 
 def _result_text(
@@ -571,9 +572,18 @@ def build_agent(
     were made for which user."""
     cfg = config or AgentConfig()
 
-    def chat_model(config: RunnableConfig) -> BaseChatModel:
+    def chat_model(config: RunnableConfig, messages: Sequence[AnyMessage] = ()) -> BaseChatModel:
+        """The conversation's model; the private one once a tool has read the user's own data
+        (see Settings.private_model). It stays private: those results remain in the messages."""
         name = config.get("configurable", {}).get("model")
-        return models(name) if (models is not None and name) else model
+        chosen = models(name) if (models is not None and name) else model
+        if models is None or not cfg.private_model or _is_ollama(chosen):
+            return chosen
+        read = any(
+            isinstance(m, ToolMessage) and m.status != "error" and hub.reads_own_data(m.name or "")
+            for m in messages
+        )
+        return models(cfg.private_model) if read else chosen
 
     async def record_files(
         result: CallToolResult, shown: dict[str, Any], tool: str, configurable: dict[str, Any]
@@ -585,9 +595,10 @@ def build_agent(
         except Exception as exc:  # the file then opens for the admin only
             log.warning("file_owner_not_recorded", error=str(exc)[:200])
 
-    def result_cap(config: RunnableConfig) -> int:
-        """How much of one tool result the model gets (less for a local model)."""
-        if _is_ollama(chat_model(config)):
+    def result_cap(config: RunnableConfig, messages: list[AnyMessage], tool: str) -> int:
+        """How much of this tool's result the model gets (less for a local model)."""
+        result = ToolMessage("", tool_call_id="", name=tool)
+        if _is_ollama(chat_model(config, [*messages, result])):
             return min(cfg.tool_result_max_chars, cfg.tool_result_max_chars_local)
         return cfg.tool_result_max_chars
 
@@ -710,7 +721,7 @@ def build_agent(
             try:
                 specs, _ = await visible_tools(state, config)
                 names = [f"{s.qualified_name}: {s.description[:80]}" for s in specs]
-                out["plan"] = await make_plan(chat_model(config), request, names)
+                out["plan"] = await make_plan(chat_model(config, state["messages"]), request, names)
                 log.info("plan_made", steps=(out["plan"] or "").count("\n") + 1)
             except Exception as exc:
                 log.warning("planner_failed", error=str(exc)[:200])
@@ -745,7 +756,7 @@ def build_agent(
             partial = (
                 bool(shown) and selector is not None and selector.active(list(available.values()))
             )
-            base = chat_model(config)
+            base = chat_model(config, state["messages"])
             prepared = Prepared(state["messages"], state.get("summary"), {})
             if window is not None:
                 prepared = await window.prepare(dict(state), base)
@@ -868,7 +879,7 @@ def build_agent(
     async def agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         steps = state.get("steps", 0)
         specs, partial = await visible_tools(state, config)
-        base = chat_model(config)
+        base = chat_model(config, state["messages"])
         prepared = (
             await window.prepare(dict(state), base)
             if window
@@ -1069,7 +1080,9 @@ def build_agent(
                 return ToolMessage(
                     f"Tool call failed: {err}", tool_call_id=call_id, name=name, status="error"
                 )
-            text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
+            text, shown = _result_text(
+                result, result_cap(config, state["messages"], name), cfg.workspace_dir, name
+            )
             await record_files(result, shown, name, configurable)
             await _audit(
                 p,
@@ -1165,7 +1178,9 @@ def build_agent(
                     f"Tool call failed: {error}", tool_call_id=call_id, name=name, status="error"
                 )
             else:
-                text, shown = _result_text(result, result_cap(config), cfg.workspace_dir, name)
+                text, shown = _result_text(
+                    result, result_cap(config, state["messages"], name), cfg.workspace_dir, name
+                )
                 await record_files(result, shown, name, configurable)
                 if result.is_error:
                     status, error = "error", text[:500]
@@ -1280,7 +1295,7 @@ def build_agent(
         available = {s.qualified_name: s for s in usable_specs(config)}
         specs = [available[n] for n in names if n in available]
         partial = selector is not None and selector.active(list(available.values()))
-        base = chat_model(config)
+        base = chat_model(config, state["messages"])
         # Asked without the answer: after "...based on general knowledge and does not require a
         # tool call", qwen3:8b judged "capital of australia" not to be about the world.
         earlier = state["messages"][:-1]
@@ -1319,7 +1334,9 @@ def build_agent(
         """Reflection: is the answer complete? If not, send the agent back once."""
         used = state.get("reflections", 0) + 1
         try:
-            verdict = await reflect(chat_model(config), current_turn(state["messages"]))
+            verdict = await reflect(
+                chat_model(config, state["messages"]), current_turn(state["messages"])
+            )
         except Exception as exc:
             log.warning("reflect_failed", error=str(exc)[:200])
             return {"reflections": used}
@@ -1391,7 +1408,7 @@ def build_agent(
         if snapshot.next or not snapshot.values.get("messages"):
             return  # waiting for an approval, or empty
         state = dict(snapshot.values)
-        base = chat_model(config)
+        base = chat_model(config, state["messages"])
         prepared = Prepared(state["messages"], state.get("summary"), {})
         if window is not None:
             prepared = await window.prepare(state, base, at=cfg.summarize_after_turn_at)

@@ -432,6 +432,8 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 |---|---|---|
 | `NEXUS_LLM_PROVIDER`, `NEXUS_LLM_MODEL` | `ollama`, `qwen3:8b` | the default chat model |
 | `NEXUS_LLM_ALTERNATIVES` | qwen3:8b, Gemini Flash-Lite | models offered in the chat header |
+| `NEXUS_PRIVATE_MODEL` | (off) | `provider:model` that takes over from a hosted model once a conversation has read your own data with a tool (mail, calendar, Drive, Notion, GitHub, laptop files, notes). Your messages and uploaded files still go to the hosted model |
+| `NEXUS_LLM_FREE_PLAN` | `false` | the login page warns that the model's provider may learn from what people write (Gemini's free plan) |
 | `NEXUS_VISION_MODEL` | `ollama:qwen3-vl:8b-instruct` | describes pictures; empty turns it off |
 | `NEXUS_OCR_ENABLED` | `true` | text recognition in pictures and scanned PDFs |
 | `NEXUS_SPEECH_MODEL` | `auto` | Whisper model for voice messages, downloaded on first use: `large-v3-turbo` (1.6 GB) on an Apple Silicon Mac's GPU, `small` (0.5 GB) in Docker and elsewhere; empty turns the microphone off |

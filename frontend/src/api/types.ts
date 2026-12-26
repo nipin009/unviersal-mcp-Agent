@@ -32,6 +32,7 @@ export interface ModelOption {
   default: boolean;
   available: boolean;
   reason: string | null;
+  private_model: string | null; // takes over from a hosted model for the user's own data
 }
 
 export interface ToolCall {
@@ -349,6 +350,7 @@ export interface Schedule {
 export interface AuthProviders {
   password: boolean;
   google: boolean;
+  free_plan: boolean; // the model's provider may learn from what people write
   visitors: boolean; // people may start without signing in
   admin_sees_private: boolean; // the admin's Activity page shows answers from linked accounts and files too
 }

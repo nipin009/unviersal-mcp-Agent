@@ -23,7 +23,7 @@ from nexus.agent.tool_selection import ToolSelector
 from nexus.config import LLMProvider, Settings
 from nexus.documents.library import DocumentLibrary
 from nexus.documents.tools import DocumentTools
-from nexus.llm.catalog import ModelRegistry
+from nexus.llm.catalog import ModelRegistry, parse_model_id
 from nexus.llm.factory import create_chat_model, create_embeddings
 from nexus.mcp.config import load_config, runtime_env
 from nexus.mcp.hub import MCPHub
@@ -184,6 +184,8 @@ async def open_runtime(
     memory = MemoryStore(store, min_score=settings.memory_min_score) if store is not None else None
     chat = chat_model or create_chat_model(settings, provider=provider, model=model)
     models = ModelRegistry(settings, chat)
+    if settings.private_model:
+        parse_model_id(settings.private_model)  # a typing mistake stops the start, not a chat
     selector = ToolSelector(
         embeddings=_embeddings_or_none(settings),
         top_k=settings.tool_retrieval_top_k,
@@ -206,6 +208,7 @@ async def open_runtime(
             context_budget_tokens=settings.context_budget_tokens,
             recall_k=settings.memory_recall_k,
             workspace_dir=settings.workspace_dir,
+            private_model=settings.private_model or None,
         ),
         checkpointer=checkpointer,
         audit=audit,

@@ -21,6 +21,11 @@ services:
       - {key: NEXUS_ADMIN_PASSWORD, generateValue: true}
       - {key: NEXUS_ENV, value: prod}
       - {key: NEXUS_VISITORS, value: "true"}
+      # Optional "Continue with Google" (name and email only). Add NEXUS_GOOGLE_CLIENT_ID and
+      # NEXUS_GOOGLE_CLIENT_SECRET in the dashboard; until then the button isn't shown.
+      - {key: NEXUS_GOOGLE_ALLOW_ANYONE, value: "true"}
+      - {key: NEXUS_ADMIN_SEES_PRIVATE, value: "false"}
+      - {key: NEXUS_LLM_FREE_PLAN, value: "true"}
       - {key: NEXUS_MCP_CONFIG_PATH, value: /app/config/mcp_servers.light.yaml}
       - {key: NEXUS_LLM_PROVIDER, value: google_genai}
       - {key: NEXUS_LLM_MODEL, value: gemini-3.1-flash-lite}

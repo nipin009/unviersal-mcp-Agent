@@ -317,6 +317,7 @@ async def _eval(args: argparse.Namespace) -> None:
         from nexus.llm.catalog import parse_model_id
 
         overrides["llm_provider"], overrides["llm_model"] = parse_model_id(args.model)
+        overrides["private_model"] = ""  # judge the model that was asked for
     settings = settings.model_copy(update=overrides)
     only = args.only.split(",") if args.only else None
     if args.selection:
