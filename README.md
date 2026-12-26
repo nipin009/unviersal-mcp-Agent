@@ -119,17 +119,14 @@ https://github.com/user-attachments/assets/9b9ac39f-d77b-40e9-9fa1-4dffb8391ce2
 ## How it works
 
 ```mermaid
-flowchart TB
-  ui["<b>Web app</b><br>chat, approvals, uploads"] <--> prep["<b>Prepare</b><br>memories, file passages"]
-  prep --> agent["<b>Agent</b> (LangGraph)<br>picks tools, calls the model"]
-  llm["<b>Model</b><br>Ollama or hosted"] <--> agent
-  agent <--> db[("<b>Postgres</b><br>chats, memories, audit log")]
-  agent --> gate{"Policy check"}
-  gate -- "read" --> use["<b>Call the tool</b><br>and log it"]
-  gate -- "change or send" --> ask["<b>Approval card</b><br>you decide"]
-  ask -- "approved" --> use
-  use --> mcp["<b>MCP servers</b><br>Google, Notion, GitHub, web, files, maps, databases"]
-  mcp -- "result" --> agent
+flowchart LR
+  ui["<b>Web app</b><br>chat, approvals"] <--> agent["<b>Agent</b><br>LangGraph"]
+  agent <--> gate{"Policy<br>check"}
+  gate -- "change<br>or send" --> ask["<b>You approve</b>"]
+  gate <-- "read" --> mcp["<b>MCP servers</b><br>mail, files, web, maps, data"]
+  ask --> mcp
+  agent <--> llm["<b>Model</b><br>Ollama or hosted"]
+  agent <--> db[("<b>Postgres</b><br>chats, memories")]
 ```
 
 1. **Prepare.** Your message is matched against your long-term memories and the files
