@@ -48,8 +48,13 @@ def _secret(settings: Settings) -> str:
     return secret
 
 
+VISITOR_DOMAIN = "@visitor.invalid"  # .invalid never exists, so nobody can own the address
+VISITOR_TTL_S = 30 * 24 * 3600  # a visitor can't sign in again: the token is the account
+
+
 def issue_token(settings: Settings, user: User) -> tuple[str, int]:
-    ttl = settings.jwt_ttl_minutes * 60
+    visitor = user.email.endswith(VISITOR_DOMAIN)
+    ttl = VISITOR_TTL_S if visitor else settings.jwt_ttl_minutes * 60
     now = datetime.now(UTC)
     payload = {
         "sub": str(user.id),
@@ -94,6 +99,20 @@ async def create_user(
             "INSERT INTO users (email, password_hash, display_name, is_admin) "
             "VALUES (%s, %s, %s, %s) RETURNING id, email, display_name, is_admin",
             (email, hash_password(password), display_name, is_admin),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return _row_to_user(row)
+
+
+async def create_visitor(pool: Pool) -> User:
+    """A new non-admin user for someone who doesn't sign in; no password, so only the token
+    given to their browser opens it."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO users (email, password_hash, display_name) VALUES (%s, NULL, 'Visitor') "
+            "RETURNING id, email, display_name, is_admin",
+            (f"visitor-{uuid.uuid4().hex[:12]}{VISITOR_DOMAIN}",),
         )
         row = await cur.fetchone()
     assert row is not None

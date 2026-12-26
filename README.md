@@ -456,6 +456,7 @@ Settings are named `NEXUS_` + the setting; the ones you are most likely to chang
 | `NEXUS_GOOGLE_CLIENT_ID`, `NEXUS_GOOGLE_CLIENT_SECRET` | — | Sign in with Google (see [Public demo](#public-demo)) |
 | `NEXUS_GOOGLE_ALLOWED_EMAILS`, `NEXUS_GOOGLE_ALLOWED_DOMAINS` | `[]`, `[]` | who may sign in with Google besides `NEXUS_ADMIN_EMAIL`; both empty = only the admin |
 | `NEXUS_GOOGLE_ALLOW_ANYONE` | `false` | let any Google account sign in; they get only `guest_tools` and the daily limits (production refuses it without a daily limit) |
+| `NEXUS_VISITORS` | `false` | let people start without signing in: each browser is its own non-admin user (production refuses it without daily limits) |
 | `NEXUS_PASSWORD_LOGIN` | `true` | the email + password sign-in form |
 | `NEXUS_USER_DAILY_MESSAGES` | `10` | questions a non-admin may ask per day, retries and scheduled tasks included (0 = unlimited; admins always are) |
 | `NEXUS_ADMIN_SEES_PRIVATE` | `true` | Activity shows the admin other users' answers and tool results from their linked accounts and uploads |

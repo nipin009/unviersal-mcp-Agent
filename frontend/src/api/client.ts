@@ -93,6 +93,8 @@ async function stream(
 export const api = {
   login: (email: string, password: string) =>
     request<{ access_token: string; user: User }>("POST", "/auth/login", { email, password }),
+  /** Start without signing in, where the server allows it. */
+  visitor: () => request<{ access_token: string; user: User }>("POST", "/auth/visitor"),
   me: () => request<User>("GET", "/auth/me"),
   /** Today's questions; `limit` null means unlimited. */
   usage: () => request<{ limit: number | null; used: number }>("GET", "/auth/usage"),

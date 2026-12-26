@@ -58,6 +58,7 @@ async def providers(request: Request) -> dict[str, bool]:
     return {
         "password": settings.password_login,
         "google": enabled(settings),
+        "visitors": settings.visitors,
         "admin_sees_private": settings.admin_sees_private,
     }
 

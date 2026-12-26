@@ -1,3 +1,4 @@
+import { isVisitor } from "../api/types";
 import { Camera, ChevronRight, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../components/Avatar";
@@ -81,7 +82,7 @@ export function ProfileView({ theme, onTheme, onOpenMemory }: { theme: ThemePref
           <div className="min-w-0 flex-1 basis-60">
             <p className="display-type text-[clamp(21px,2.3vw,27px)] leading-[1.08] break-words text-fg">{tidy || user.email.split("@")[0]}</p>
             <p className="mt-1 text-[13.5px] break-words text-fg-muted">
-              {user.email}
+              {isVisitor(user) ? "Visitor without an account" : user.email}
               {user.is_admin && " · Admin"}
             </p>
             {user.avatar && (

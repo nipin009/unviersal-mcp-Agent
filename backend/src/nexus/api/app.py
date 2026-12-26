@@ -168,6 +168,10 @@ def create_app(
         openapi_url="/openapi.json" if public_docs else None,
     )
     app.state.login_throttle = LoginThrottle()
+    # New visitors: 30 an hour from one address (people behind one proxy share it), 200 in all.
+    app.state.visitor_throttle = LoginThrottle(
+        per_account=30, per_client=30, window_s=3600, per_account_anywhere=200
+    )
     app.state.login_codes = LoginCodes()
     app.state.transcriber = (
         Transcriber(settings.speech_model, settings.data_dir / "models", settings.speech_language)

@@ -13,15 +13,12 @@ services:
       - {key: NEXUS_DATABASE_URL, sync: false}
       - {key: GOOGLE_API_KEY, sync: false}
       - {key: FIRECRAWL_API_KEY, sync: false}
-      - {key: NEXUS_GOOGLE_CLIENT_ID, sync: false}
-      - {key: NEXUS_GOOGLE_CLIENT_SECRET, sync: false}
       - {key: NEXUS_ADMIN_EMAIL, sync: false}
       - {key: NEXUS_SECRET_KEY, generateValue: true}
       - {key: NEXUS_JWT_SECRET, generateValue: true}
       - {key: NEXUS_ADMIN_PASSWORD, generateValue: true}
       - {key: NEXUS_ENV, value: prod}
-      - {key: NEXUS_PASSWORD_LOGIN, value: "false"}
-      - {key: NEXUS_GOOGLE_ALLOW_ANYONE, value: "true"}
+      - {key: NEXUS_VISITORS, value: "true"}
       - {key: NEXUS_MCP_CONFIG_PATH, value: /app/config/mcp_servers.light.yaml}
       - {key: NEXUS_LLM_PROVIDER, value: google_genai}
       - {key: NEXUS_LLM_MODEL, value: gemini-3.1-flash-lite}

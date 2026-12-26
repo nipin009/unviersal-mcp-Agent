@@ -1114,3 +1114,17 @@ tool results) but not their data, even as admin. Before, an OAuth server had one
   without explicit consent to specific items, so people are told on the login page and agree before
   linking an account, and the docs say to turn it off before verification.
 - Full eval with the guest guards (before the per-user accounts): 32/32, 1102 s.
+
+## Render's free plan; visitors without an account (2026-12-26)
+
+The user wants a public link that works with the laptop off, free for good and without a card: Render
+(512 MB, sleeps after 15 quiet minutes) and Neon Postgres. See `infra/render` and `render.yaml`.
+
+- `transport: inprocess` runs our MCP servers inside the API; Gemini embeddings (768 dimensions) and
+  hosted Firecrawl search replace Ollama and SearXNG. Measured with 512 MB and 0.1 CPU: 347 MB idle,
+  438 MB peak with three questions at once, 101 s first start, 61 s restart (full demo stack: ~900 MB).
+- `--selection` with this list: 30/32; the misses were false_premise and sales_chart.
+- `NEXUS_VISITORS`: "Start chatting" makes a non-admin user per browser (token for 30 days). Someone can
+  get a new allowance with a new browser; the limit for all non-admins together still holds.
+- Render generates plain base64 keys; Fernet refuses `+` and `/`, so `start.sh` converts the key. Seen as a
+  start that failed at random. A visitor asked for a chart end to end under the same limits.

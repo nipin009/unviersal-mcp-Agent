@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # Let any Google account in. Non-admins reach only the tools marked `guest_tools` in the
     # server list, and at most NEXUS_USER_DAILY_MESSAGES questions a day.
     google_allow_anyone: bool = False
+    # Let people in without signing in: the login page offers "Start chatting", which makes a new
+    # non-admin user for that browser, with the same tools and limits as other non-admins.
+    visitors: bool = False
     # The email + password form. Off for a public demo where everyone signs in with Google.
     password_login: bool = True
     # What each non-admin user may do per day (0 = unlimited; admins always are): questions

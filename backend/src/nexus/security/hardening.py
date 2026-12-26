@@ -126,4 +126,9 @@ def production_problems(settings: Settings) -> list[str]:
                 "NEXUS_USER_DAILY_MESSAGES=0 lets any Google account ask without limit on your "
                 "API key; set a number"
             )
+    if settings.visitors and min(settings.user_daily_messages, settings.guests_daily_messages) <= 0:
+        problems.append(
+            "NEXUS_VISITORS=true lets anyone ask on your API key: set NEXUS_USER_DAILY_MESSAGES "
+            "and NEXUS_GUESTS_DAILY_MESSAGES"
+        )
     return problems

@@ -11,6 +11,9 @@ export interface User {
   avatar: string | null; // data URL
 }
 
+/** Someone who started without signing in; the address is made up. */
+export const isVisitor = (u: User) => u.email.endsWith("@visitor.invalid");
+
 export interface Thread {
   id: string;
   title: string;
@@ -346,5 +349,6 @@ export interface Schedule {
 export interface AuthProviders {
   password: boolean;
   google: boolean;
+  visitors: boolean; // people may start without signing in
   admin_sees_private: boolean; // the admin's Activity page shows answers from linked accounts and files too
 }

@@ -83,6 +83,7 @@ async def test_google_signin_creates_then_finds_the_user(
         assert (await client.get("/auth/providers")).json() == {
             "password": True,
             "google": True,
+            "visitors": False,
             "admin_sees_private": True,
         }
         h, user = await token_for(client)

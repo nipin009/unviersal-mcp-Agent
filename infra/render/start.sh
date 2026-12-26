@@ -6,6 +6,9 @@ url="${RENDER_EXTERNAL_URL:-http://localhost:${PORT:-10000}}"
 export NEXUS_PUBLIC_URL="${NEXUS_PUBLIC_URL:-$url}"
 export NEXUS_APP_URL="$NEXUS_PUBLIC_URL"
 export NEXUS_CORS_ORIGINS="[\"$NEXUS_PUBLIC_URL\"]"
+# Render's generated values are plain base64; the key must be the URL-safe kind.
+NEXUS_SECRET_KEY="$(printf %s "${NEXUS_SECRET_KEY:-}" | tr '+/' '-_')"
+export NEXUS_SECRET_KEY
 
 d=/tmp/nginx
 mkdir -p "$d"
