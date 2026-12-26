@@ -1,18 +1,71 @@
-# Hugo: a universal MCP-powered AI agent
+<h1 align="center"><img src="docs/assets/hugo-banner.svg" alt="Hugo" width="100%"></h1>
+
+<p align="center">
+  <b>A self-hosted AI agent that works through <a href="https://modelcontextprotocol.io">MCP</a> servers.</b><br>
+  Your mail, calendar, files and the web in one chat. It asks before it changes anything.
+</p>
+
+<p align="center">
+  <a href="#quick-start-development"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white"></a>
+  <a href="#how-it-works"><img alt="LangGraph agent" src="https://img.shields.io/badge/agent-LangGraph-1C3C3C?logo=langchain&logoColor=white"></a>
+  <a href="#how-it-works"><img alt="React 19" src="https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white"></a>
+  <a href="#choosing-the-model"><img alt="Local by default: Ollama" src="https://img.shields.io/badge/local_by_default-Ollama-111111?logo=ollama&logoColor=white"></a>
+  <a href="#observability-and-testing"><img alt="32 eval tasks" src="https://img.shields.io/badge/evals-32_tasks-8250DF"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2DA44E"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start-development"><b>Quick start</b></a> ·
+  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#integrations"><b>Integrations</b></a> ·
+  <a href="#security-model"><b>Security</b></a> ·
+  <a href="#observability-and-testing"><b>Evals</b></a> ·
+  <a href="#troubleshooting"><b>Help</b></a>
+</p>
+
+<table>
+<tr>
+<td width="62%" valign="top">
 
 https://github.com/user-attachments/assets/9b9ac39f-d77b-40e9-9fa1-4dffb8391ce2
 
-**The demo** (3:26, with sound; [file](docs/demo/hugo-demo-web.mp4)): email, calendar, Drive, a
-scanned report, flights, a map and a chart, all from one chat.
+</td>
+<td width="38%" valign="top">
 
-Hugo is a self-hosted AI assistant that does real work through
-[Model Context Protocol](https://modelcontextprotocol.io) servers: it queries databases, browses
-the web, reads and writes files, runs Python in a sandbox, analyzes CSV and Excel files,
-looks things up on Wikipedia, in research papers and in YouTube videos, checks the weather,
-reads git history, searches documentation, finds places and routes on the map, makes charts,
-spreadsheets and Word or PDF reports, runs tasks for you on a schedule, answers questions about
-the files and photos you upload and, once you connect your accounts, uses Gmail, Calendar, Drive, Notion and GitHub. It runs on a local model
-by default (Ollama), so your data stays on your machine.
+**The demo, 3:26 with sound**
+
+1. Catch up on email
+2. Check tomorrow's meetings
+3. Schedule a meeting
+4. Plan the day
+5. Find a file in Drive
+6. Read a scan and answer from it
+7. Compare live flights
+8. See the route
+9. Turn a web page into a chart
+
+</td>
+</tr>
+</table>
+
+## What it does
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>Works in your apps</b><br>Gmail, Calendar, Drive, Notion and GitHub, once you connect them.</td>
+<td width="33%" valign="top"><b>Finds things out</b><br>Web, Wikipedia, research papers, YouTube, weather, maps and flights.</td>
+<td width="33%" valign="top"><b>Reads what you upload</b><br>PDFs, scans, photos, Word, PowerPoint and Excel, with the page cited.</td>
+</tr>
+<tr>
+<td valign="top"><b>Makes things</b><br>Charts, diagrams, spreadsheets, and Word and PDF reports.</td>
+<td valign="top"><b>Asks first</b><br>Changes wait for your approval, and every tool call is logged.</td>
+<td valign="top"><b>Stays local</b><br>Runs on Ollama by default. Hosted models are one setting away.</td>
+</tr>
+</table>
+
+<details>
+<summary><b>All features in detail</b></summary>
+<br>
 
 - **Any LLM:** Ollama (default `qwen3:8b`), Anthropic, OpenAI, Google, or any OpenAI-compatible
   endpoint. Switch with one setting.
@@ -39,7 +92,11 @@ by default (Ollama), so your data stays on your machine.
 - **Observability:** a built-in Activity dashboard, OpenTelemetry traces (optional Phoenix
   viewer), and an evaluation suite with weighted scores and history (Activity → Evals, admin only).
 
-## Contents
+</details>
+
+<details>
+<summary><b>Contents</b></summary>
+<br>
 
 - [How it works](#how-it-works)
 - [Quick start (development)](#quick-start-development)
@@ -57,20 +114,26 @@ by default (Ollama), so your data stays on your machine.
 - [Troubleshooting](#troubleshooting)
 - [Layout](#layout)
 
+</details>
+
 ## How it works
 
-```
- Browser (React)                 API (FastAPI)                         MCP servers
- ───────────────     SSE      ─────────────────────────────────      ─────────────────────
- chat, approvals  ◀────────▶  run manager ─▶ agent (LangGraph)  ◀──▶  nexus-core, research,
- uploads, activity            │   prepare: memories, file passages    analysis, filesystem,
-                              │   agent:   pick tools, call model     git, web search,
-                              │   tools:   policy check, approval     browser, postgres,
-                              │            card, call, audit          Context7, Notion,
-                              │   after the reply: summary, read-ahead GitHub, Google
-                              ▼
-                         Postgres + pgvector: users, conversations (checkpoints), memories,
-                         documents and passages, audit log, encrypted OAuth tokens
+```mermaid
+flowchart LR
+  you(["You"]) <--> ui["Web app<br>chat, approvals, uploads"]
+  ui <--> run
+  subgraph api ["API (FastAPI)"]
+    run["Run manager"] --> prep["Prepare<br>memories, file passages"]
+    prep --> agent["Agent (LangGraph)<br>pick tools, call model"]
+    agent --> gate{"Policy check"}
+    gate -- "read" --> call["Call tool, audit"]
+    gate -- "change or send" --> ask["Approval card"]
+    ask -- "approved" --> call
+    call --> agent
+  end
+  agent <--> llm["Model<br>Ollama or hosted"]
+  call <--> mcp["MCP servers<br>Google, Notion, GitHub, web,<br>files, browser, databases, maps"]
+  api <--> db[("Postgres + pgvector<br>chats, memories, documents,<br>audit log, encrypted tokens")]
 ```
 
 1. **Prepare.** Your message is matched against your long-term memories and the files
@@ -94,9 +157,6 @@ Node 22+, and [Ollama](https://ollama.com) 0.40 or later. A Mac with Apple Silic
 memory runs the chat model; 24 GB or more leaves room for the vision model as well.
 Pull these models:
 
-Requirements: Docker Desktop, [uv](https://docs.astral.sh/uv/), Node 22+, and
-[Ollama](https://ollama.com) with these models:
-
 ```bash
 ollama pull qwen3:8b
 ollama pull nomic-embed-text
@@ -114,7 +174,11 @@ make serve              # API on http://localhost:8000
 make web                # UI on http://localhost:5173 (in a second terminal)
 ```
 
-Sign in with `NEXUS_ADMIN_EMAIL` / `NEXUS_ADMIN_PASSWORD`. Things to try:
+Sign in with `NEXUS_ADMIN_EMAIL` / `NEXUS_ADMIN_PASSWORD`. Then try one of these:
+
+<details>
+<summary><b>Example requests</b></summary>
+<br>
 
 - "Which 3 product categories made the most revenue in 2026?" (demo store, read-only SQL)
 - "Open https://example.com in the browser and tell me where its link goes."
@@ -126,6 +190,8 @@ Sign in with `NEXUS_ADMIN_EMAIL` / `NEXUS_ADMIN_PASSWORD`. Things to try:
 - "Put sales.csv in my workspace … which region sold the most?" (SQL over the file)
 - "Use Python to find the sum of all primes below 100000."
 - "Summarize https://www.youtube.com/watch?v=…" · "Find the paper 'Attention Is All You Need'."
+
+</details>
 
 ## Run everything in Docker
 
@@ -246,6 +312,10 @@ fold it to icons. In a new chat, pick an app on the thread to put an idea in the
 - **Model** for each conversation: the menu under the message box.
 - **Theme:** Dark mode / Light mode in the sidebar; System is in the account menu below it.
 
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
+<br>
+
 | Shortcut | Does |
 |---|---|
 | ⌘K / Ctrl+K | Command palette: conversations, pages, new chat, model, theme |
@@ -256,6 +326,8 @@ fold it to icons. In a new chat, pick an app on the thread to put an idea in the
 | Enter / Shift+Enter | Send / new line |
 | ↑ in an empty message box | Edit your last message |
 | Esc | Stop the answer while it is being written |
+
+</details>
 
 On a phone the sidebar opens from the menu button at the top left.
 
@@ -284,6 +356,10 @@ On a phone the sidebar opens from the menu button at the top left.
 | DeepWiki (how a public GitHub repository works) | works out of the box | — |
 | Gmail, Calendar, Drive, Tasks, Docs, Sheets | need a Google OAuth client | see [docs/connect-accounts.md](docs/connect-accounts.md) (free) |
 
+<details>
+<summary><b>Where the free tools get their data</b></summary>
+<br>
+
 The free tools use public APIs that need no key: exchange rates from the European Central Bank
 (frankfurter.dev), weather from Open-Meteo (MET Norway if it refuses), maps from OpenStreetMap (Nominatim for places,
 FOSSGIS OSRM for
@@ -292,6 +368,12 @@ arXiv is rate-limiting, which happens often since 2026) and YouTube captions. Py
 [Monty](https://github.com/pydantic/monty), Pydantic's sandboxed interpreter: no network, no
 environment, read-only access to `workspace/`, 10 s and 256 MB per run, standard library only
 (no numpy or pandas). Data files are queried with DuckDB locked to reading inside `workspace/`.
+
+</details>
+
+<details>
+<summary><b>What the laptop tools can and can't touch</b></summary>
+<br>
 
 The laptop tools find your files by name (typos and partial words are fine), by contents
 (macOS Spotlight) and by meaning (a local embedding index of your documents' first pages,
@@ -304,6 +386,12 @@ dependency folders and files named like keys or credentials are never listed, re
 Hugo's own folder is never changed. What they read is sent to the conversation's model, so with Gemini it leaves your computer.
 On macOS the terminal running Hugo needs access to these folders (System Settings →
 Privacy & Security → Files and Folders).
+
+</details>
+
+<details>
+<summary><b>Reports, scheduled tasks and caching</b></summary>
+<br>
 
 Charts appear in the chat under the tool call, and spreadsheets and documents get a download
 button. The reports tools only ever add files (a taken name gets a numbered suffix), so they
@@ -321,6 +409,8 @@ Hugo was stopped happens once when it starts again.
 Read-only lookups of public data (web search, page reads, Wikipedia, papers, maps, weather,
 exchange rates, Context7) are cached for a while (`cache:` per server in the YAML), so asking
 again is faster and the free APIs' rate limits are spared. Account data is never cached.
+
+</details>
 
 Servers are configured in [`config/mcp_servers.yaml`](config/mcp_servers.yaml), and their risk
 rules in [`config/policy.yaml`](config/policy.yaml). OAuth tokens are stored encrypted (Fernet)
@@ -388,7 +478,11 @@ re-test them with a stronger model.
 On a local model, nearly all response time is the model reading the prompt and writing the
 answer (tools take well under a second). The Activity dashboard shows the split for your runs
 under **Where the time goes**, and hovering a turn's duration in **Conversations** shows it per
-message. Hugo keeps the time down by:
+message.
+
+<details>
+<summary><b>How Hugo keeps the time down</b></summary>
+<br>
 
 - **Reusing Ollama's prompt cache.** Ollama keeps what it has read and reuses the longest
   unchanged start of the next prompt. Hugo orders the prompt for that: system prompt and tool
@@ -410,13 +504,17 @@ message. Hugo keeps the time down by:
 - **Keeping the model loaded** (`NEXUS_OLLAMA_KEEP_ALIVE_S`) and loading it at startup.
 - **Memory extraction after the chat goes quiet**, so it never competes with your next message.
 
+</details>
+
 Measured on an M5 with 24 GB (qwen3:8b, the same 7-message conversation: time zones, small
 talk, weather, a unit conversion, listing files): 77 s in total before, 37 s after; time spent
 reading the prompt fell from 46 s to 11 s. Messages that keep their tools read in 0.1-0.5 s.
 A message that switches topic and needs new tools still reads the conversation once (about
 1 s per 1,000 tokens).
 
-What you can do:
+<details>
+<summary><b>What you can do to speed it up</b></summary>
+<br>
 
 - **Give Ollama memory.** If macOS is swapping (`sysctl vm.swapusage`), everything slows down
   and gets erratic. Lower Docker Desktop's memory limit (Settings → Resources; this stack needs
@@ -431,6 +529,8 @@ What you can do:
   about 35% faster than qwen3:8b here (630 vs 460 tokens/s) and caches them the same way, but
   took more steps per task (evals: 19/20 in 477 s against qwen3:8b's 20/20 in 453 s).
 - A hosted model (Anthropic, OpenAI, …) answers in a few seconds regardless of your machine.
+
+</details>
 
 ## Configuration
 
@@ -572,29 +672,94 @@ only in `.env`, which git ignores. MCP servers are added or changed in
   | Speed | 10% | 70% | full marks up to 20 s per task, none from 90 s |
 
   \* Judged by `qwen3:8b` itself, the model being tested: a good hint, not proof. On hand-labelled
-  answers it was right 20 of 21 times for groundedness and 20 of 23 for each of the others.
+  answers it was right 20 of 21 times for groundedness and 20 of 23 for each of the others. On the
+  real tasks the completeness judge does worse: it often marks correct answers down.
 
 ## Troubleshooting
 
-- **No microphone button.** Browsers allow the microphone only on `https://` and `localhost`.
-  It is also hidden when `NEXUS_SPEECH_MODEL` is empty. The first voice message waits for the
-  model to download.
-- **Voice messages come out in the wrong language.** Set `NEXUS_SPEECH_LANGUAGE` (e.g. `en`).
-- **"Ollama isn't reachable" or "model not found".** Start the Ollama app and pull the models
-  listed in the quick start. In Docker, Ollama must run on the host.
-- **Pictures get only their text, no description.** The vision model isn't pulled
-  (`ollama pull qwen3-vl:8b-instruct`); the upload's tooltip says so.
-- **Replies are slow or erratic.** Check for swapping (`sysctl vm.swapusage`) and see
-  [Performance](#performance). The Activity dashboard shows where the time went.
-- **Gmail, Calendar or Drive return nothing about other people.** Google asks for your
-  permission first: answer the card in the chat (Allow once / Always allow).
-- **A Notion or Google server shows "needs sign-in".** Click **Connect account** on its Integrations page;
-  see [docs/connect-accounts.md](docs/connect-accounts.md).
-- **Paper search is slow.** arXiv often refuses automated queries; Hugo then uses OpenAlex
-  for 5 minutes, without anything to do on your side.
-- **`make prod` refuses to start.** Production mode checks its settings at startup and names
-  the unsafe one (short admin password, wildcard CORS, a non-HTTPS public URL, content capture
-  in traces).
+Open the problem you have.
+
+<details>
+<summary>No microphone button</summary>
+<br>
+
+Browsers allow the microphone only on `https://` and `localhost`.
+It is also hidden when `NEXUS_SPEECH_MODEL` is empty. The first voice message waits for the
+model to download.
+
+</details>
+
+<details>
+<summary>Voice messages come out in the wrong language</summary>
+<br>
+
+Set `NEXUS_SPEECH_LANGUAGE` (e.g. `en`).
+
+</details>
+
+<details>
+<summary>"Ollama isn't reachable" or "model not found"</summary>
+<br>
+
+Start the Ollama app and pull the models
+listed in the quick start. In Docker, Ollama must run on the host.
+
+</details>
+
+<details>
+<summary>Pictures get only their text, no description</summary>
+<br>
+
+The vision model isn't pulled
+(`ollama pull qwen3-vl:8b-instruct`); the upload's tooltip says so.
+
+</details>
+
+<details>
+<summary>Replies are slow or erratic</summary>
+<br>
+
+Check for swapping (`sysctl vm.swapusage`) and see
+[Performance](#performance). The Activity dashboard shows where the time went.
+
+</details>
+
+<details>
+<summary>Gmail, Calendar or Drive return nothing about other people</summary>
+<br>
+
+Google asks for your
+permission first: answer the card in the chat (Allow once / Always allow).
+
+</details>
+
+<details>
+<summary>A Notion or Google server shows "needs sign-in"</summary>
+<br>
+
+Click **Connect account** on its Integrations page;
+see [docs/connect-accounts.md](docs/connect-accounts.md).
+
+</details>
+
+<details>
+<summary>Paper search is slow</summary>
+<br>
+
+arXiv often refuses automated queries; Hugo then uses OpenAlex
+for 5 minutes, without anything to do on your side.
+
+</details>
+
+<details>
+<summary><code>make prod</code> refuses to start</summary>
+<br>
+
+Production mode checks its settings at startup and names
+the unsafe one (short admin password, wildcard CORS, a non-HTTPS public URL, content capture
+in traces).
+
+</details>
 
 ## Layout
 
@@ -608,3 +773,5 @@ docs/                 account setup, observability
 plan.md               design, decisions and progress log
 CLAUDE.md             notes for AI coding assistants: commands, architecture, rules
 ```
+
+<p align="right"><a href="#top">Back to top</a></p>

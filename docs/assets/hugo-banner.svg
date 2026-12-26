@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" role="img" aria-label="Hugo. Say what you need. Hugo gets it done.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c1450"/><stop offset=".55" stop-color="#121a5c"/><stop offset="1" stop-color="#1d4f9c"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#a03a8c" stop-opacity=".65"/><stop offset="1" stop-color="#a03a8c" stop-opacity="0"/></radialGradient>
+    <clipPath id="card"><rect width="1200" height="300" rx="24"/></clipPath>
+  </defs>
+  <style>
+    text { font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #fff; text-anchor: middle }
+    .head { animation: colours 21s infinite }
+    .eye { transform-box: fill-box; transform-origin: center; animation: blink 5s infinite }
+    .look { animation: look 10s ease-in-out infinite }
+    .bead { animation: pop 6s ease-in-out infinite; transform-box: fill-box; transform-origin: center }
+    @keyframes blink { 0%, 94%, 100% { transform: scaleY(1) } 97% { transform: scaleY(.12) } }
+    @keyframes look { 0%, 30%, 100% { transform: translateX(0) } 38%, 55% { transform: translateX(1.8px) } 63%, 80% { transform: translateX(-1.8px) } }
+    @keyframes colours { 0%, 100% { fill: #ffd23f } 25% { fill: #ff8a73 } 50% { fill: #ff7ec0 } 75% { fill: #5fb4f0 } }
+    @keyframes pop { 0%, 20%, 100% { transform: scale(1) } 8% { transform: scale(1.18) } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } .run { display: none } }
+  </style>
+  <g clip-path="url(#card)">
+    <rect width="1200" height="300" fill="url(#bg)"/>
+    <ellipse cx="1100" cy="30" rx="330" ry="220" fill="url(#glow)"/>
+    <path id="thread" d="M-20 190C80 90 150 90 240 160S400 262 600 262 860 230 960 160 1120 90 1220 190" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="3"/>
+    <circle class="run" r="6" fill="#ffd23f"><animateMotion dur="9s" repeatCount="indefinite"><mpath href="#thread"/></animateMotion></circle>
+    <circle class="run" r="6" fill="#ff7ec0"><animateMotion dur="9s" begin="-4.5s" repeatCount="indefinite"><mpath href="#thread"/></animateMotion></circle>
+    <g fill="#17171b" stroke="#fff" stroke-opacity=".85" stroke-width="2">
+      <circle class="bead" cx="95" cy="117" r="27"/><circle class="bead" cx="240" cy="160" r="27" style="animation-delay:1s"/>
+      <circle class="bead" cx="960" cy="160" r="27" style="animation-delay:2s"/><circle class="bead" cx="1105" cy="117" r="27" style="animation-delay:3s"/>
+    </g>
+    <g fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M84 109h22v16H84zM84 110l11 9 11-9"/>
+      <path d="M229 151h22v20h-22zM229 158h22M235 147v6M245 147v6"/>
+      <path d="M960 172c-7-8-9-11-9-15a9 9 0 0 1 18 0c0 4-2 7-9 15z"/><circle cx="960" cy="157" r="2.6"/>
+      <path d="M1095 127v-8M1102 127v-17M1109 127v-12M1116 127v-21"/>
+    </g>
+    <g transform="translate(556 30) scale(2.75)">
+      <circle class="head" cx="16" cy="16" r="16" fill="#ffd23f"/>
+      <g class="look"><path d="M11 16.2Q16 20.6 21 16.2" fill="none" stroke="#17171b" stroke-width="2.9"/>
+      <rect class="eye" x="8.7" y="8.8" width="4.6" height="13.8" rx="2.3" fill="#17171b"/><rect class="eye" x="18.7" y="8.8" width="4.6" height="13.8" rx="2.3" fill="#17171b"/></g>
+    </g>
+    <text x="600" y="176" font-size="50" font-weight="750" letter-spacing="-1.5">Hugo</text>
+    <text x="600" y="217" font-size="25" fill-opacity=".9">Say what you need. Hugo gets it done.</text>
+  </g>
+</svg>
