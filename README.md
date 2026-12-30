@@ -31,12 +31,14 @@
 <tr>
 <td width="62%" valign="top">
 
-https://github.com/user-attachments/assets/9b9ac39f-d77b-40e9-9fa1-4dffb8391ce2
+https://github.com/user-attachments/assets/aa6bd34f-2916-49e2-b13a-df84781646ba
 
 </td>
 <td width="38%" valign="top">
 
-**The demo in 3:26** (it starts muted: click the speaker for the narration)
+**The demo in 2:21** (it starts muted: click the speaker for the narration)
+
+Three quick questions first, then one real session:
 
 1. Catch up on email
 2. Check tomorrow's meetings
